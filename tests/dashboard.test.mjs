@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, store } from '../web/js/store.js'
 import { VirtualTable } from '../web/js/virtual-table.js'
-import { sortDashboardDevices } from '../web/js/dashboard-sort.js'
+import { preferredSignal, signalColumns, sortDashboardDevices } from '../web/js/dashboard-sort.js'
 
 test('dashboard labels follow the channel across legacy slots', () => {
   for (const [frequency, label] of [
@@ -165,6 +165,49 @@ test('virtual rows use the page viewport below both sticky headers', t => {
 function sortedIds(devices, sortColumn, sortDirection = 'asc', structuredSort = false) {
   return sortDashboardDevices(devices, { sortColumn, sortDirection, structuredSort }).map(d => d.id)
 }
+
+test('downlink is visible first and sorts independently of uplink in both modes', () => {
+  assert.deepEqual(signalColumns.filter(c => store.columns[c.key]).map(c => c.label),
+    ['STA 60G', 'STA RX', 'AP 60G', 'AP RX'])
+  assert.deepEqual(signalColumns.map(c => c.key),
+    ['sta60', 'sta5', 'sta5c0', 'sta5c1', 'signal60', 'signal5', 'signal5c0', 'signal5c1'])
+  const ap = { id: 1, hostname: 'AP' }
+  const a = { id: 2, parent_id: 1, hostname: 'A',
+    radio_5ghz: { signal_combined: -50, remote_signal: -84, remote_signal_combined: -81, remote_signal_quality: 'poor' } }
+  const b = { id: 3, parent_id: 1, hostname: 'B', radio_ltu: { signal_combined: -86, remote_signal: -51 } }
+  const c = { id: 4, parent_id: 1, hostname: 'C', signal_airmax: -65 }
+  const devices = [ap, b, c, a]
+  assert.deepEqual(preferredSignal(a), { signal: -81, band: '5ghz', label: 'STA RX', quality: 'poor' })
+  assert.equal(preferredSignal(b).signal, -51)
+  assert.equal(preferredSignal(c).label, 'AP RX')
+  assert.deepEqual(sortedIds(devices, 'sta_5ghz'), [2, 3, 1, 4])
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz'), [3, 4, 2, 1])
+  assert.deepEqual(sortedIds(devices, 'sta_5ghz', 'desc', true), [1, 3, 2, 4])
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz', 'desc', true), [1, 2, 4, 3])
+})
+
+test('downlink summaries keep the selected band and never duplicate the main radio on backup', () => {
+  const wave = {
+    id: 1, radio_60ghz: { id: 'main', signal: -70, signal_quality: 'poor',
+      remote_signal_combined: -51, remote_signal_quality: 'good' },
+    radio_5ghz: { id: 'backup', signal: -48 },
+    remote_signal: -51, remote_signal_per_chain: [-52, -54]
+  }
+  const legacy = { id: 2, platform: 'airmax', remote_signal: -74, remote_signal_per_chain: [-78, -76] }
+  assert.deepEqual(preferredSignal(wave), { signal: -51, band: '60ghz', label: 'STA 60G', quality: 'good' })
+  for (const key of ['sta_5ghz', 'sta_5ghz_c0', 'sta_5ghz_c1']) {
+    assert.deepEqual(sortedIds([wave, legacy], key, 'desc'), [2, 1])
+  }
+  wave.radio_5ghz.remote_signal_combined = -69
+  wave.radio_5ghz.remote_signal_quality = 'fair'
+  assert.deepEqual(sortedIds([wave, legacy], 'sta_5ghz', 'desc'), [1, 2])
+  delete wave.radio_60ghz.remote_signal_combined
+  delete wave.remote_signal
+  assert.deepEqual(preferredSignal(wave), { signal: -69, band: '5ghz', label: 'STA RX', quality: 'fair' })
+  delete wave.radio_5ghz.remote_signal_combined
+  assert.deepEqual(preferredSignal(wave), { signal: -70, band: '60ghz', label: 'AP 60G', quality: 'poor' })
+  assert.equal(preferredSignal({}).signal, 0)
+})
 
 test('whole-dashboard sorting uses the displayed values and puts blanks last in either direction', () => {
   // IDs, model prefixes and fallback fields deliberately disagree with the visible values.

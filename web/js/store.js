@@ -56,8 +56,6 @@ function rebuildChildIndex(devices) {
 }
 
 
-// Default visible columns
-
 export const RADIO_BAND_LABELS = {
   band900: '900 MHz',
   band2: '2.4 GHz',
@@ -237,17 +235,17 @@ const defaultColumns = {
   name: true,
   ip: true,
   mac: false,  // Hidden by default, but searchable
+  // Station receive (downlink) first, then AP receive (uplink).
+  sta60: true,
+  sta5: true,      // Shared airMAX, airFiber, LTU and Wave 5 GHz columns
+  sta5c0: false,
+  sta5c1: false,
+  signal60: true,
+  signal5: true,
+  signal5c0: false,
+  signal5c1: false,
   product: true,
   site: true,
-  signal60: true,   // AP 60GHz
-  sta60: false,     // STA 60GHz - what STA receives from AP
-  // Shared airMAX, airFiber, LTU and Wave 5 GHz signal columns.
-  signal5: true,      // AP RX (MRC) - what AP receives from STA
-  signal5c0: false,   // AP RX Chain 0
-  signal5c1: false,   // AP RX Chain 1
-  sta5: false,        // STA RX (MRC) - what STA receives from AP
-  sta5c0: false,      // STA RX Chain 0
-  sta5c1: false,      // STA RX Chain 1
   dir: false,         // Directional RF diagnosis (DL/UL)
   health: false,      // Signal quality bars
   distance: true,

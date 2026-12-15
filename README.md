@@ -36,9 +36,13 @@ Above 500 devices, the table renders the visible rows and a buffer on each side.
 
 ### Sort the dashboard
 
+The first two signal columns show **downlink**, the signal received by the station. Use **STA 60G** for 60 GHz and **STA RX** for the other links. The **AP 60G** and **AP RX** columns show uplink. Use **Columns** to hide either direction or add individual chains.
+
+Health bars, Quality and the map use downlink when available and fall back to uplink. The direction-specific columns show a dash for a missing reading.
+
 Click a column heading to sort all visible radios together. Click again to reverse the order and a third time to return to the AP tree. Missing readings stay at the bottom in either direction.
 
-Turn on **By AP** beside Focus and Columns for structured sorting. APs stay in alphabetical order while the selected column sorts stations within each AP. For example, sort **AP RX** ascending to see the weakest station first under each AP. Turn off **By AP** to compare the same readings across the whole dashboard.
+Turn on **By AP** beside Focus and Columns for structured sorting. APs stay in alphabetical order while the selected column sorts stations within each AP. For example, sort **STA RX** ascending to see the weakest downlink first under each AP. Turn off **By AP** to compare the same readings across the whole dashboard.
 
 ### Hide radios while sorting
 

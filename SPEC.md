@@ -4961,9 +4961,9 @@ Understanding signal perspectives is critical for wireless monitoring:
 - `remote[].linkQuality.signalPerChain[]` - Per-chain signals
 
 **Dashboard Display:**
-- Main signal column shows AP RX signal (`peer.Radio*.Signal`)
-- Detail panel shows both AP RX and STA RX perspectives side by side
-- Per-chain signals available when reported by device
+- Display station receive signal (downlink) first in the dashboard, column picker and radio details. Show both directions by default. Per-chain columns are optional.
+- Sort STA RX and AP RX independently. Missing values sort last. The legacy Wave main-radio summary must never populate a missing backup signal or its chains.
+- Health bars, map links and Quality use station receive signal where available, preferring 60 GHz, then fall back to AP receive signal. Use the band and quality of the selected reading.
 
 #### RSSI to dBm Conversion (airMAX Only)
 

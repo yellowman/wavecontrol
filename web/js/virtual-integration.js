@@ -10,8 +10,8 @@
 //
 
 export { VirtualTable, placeRows } from './virtual-table.js?v=12'
-import { store } from './store.js?v=20'
-import { sortDashboardDevices } from './dashboard-sort.js?v=1'
+import { store } from './store.js?v=21'
+import { sortDashboardDevices } from './dashboard-sort.js?v=2'
 
 // =============================================================================
 // CONFIGURATION

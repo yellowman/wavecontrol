@@ -1,11 +1,16 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=20'
+import { store } from './store.js?v=21'
+import { preferredSignal } from './dashboard-sort.js?v=2'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=74'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=75'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=20'
+} from './virtual-integration.js?v=21'
+
+const remoteSignalFields = [
+  'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
+]
 
 // Debounced renderTree - prevents excessive re-renders with many devices
 let renderTreeTimeout = null
@@ -1006,9 +1011,11 @@ ws.on(msg => {
 
               // AirMAX-style signal fields
               if (typeof peer.signal === 'number') staUpdate.signal_airmax = peer.signal
-              if (typeof peer.remote_signal === 'number') staUpdate.remote_signal = peer.remote_signal
-              if (typeof peer.remote_noise_floor === 'number') staUpdate.remote_noise_floor = peer.remote_noise_floor
-              if (Array.isArray(peer.remote_signal_per_chain)) staUpdate.remote_signal_per_chain = peer.remote_signal_per_chain
+              // Peer radio snapshots omit absent readings. Clear the old
+              // summary so it cannot fill a newly missing downlink.
+              if (peer.radio_5ghz || peer.radio_ltu || peer.radio_60ghz || peer.signal != null || peer.remote_signal != null || peer.remote_signal_combined != null) {
+                for (const field of remoteSignalFields) staUpdate[field] = peer[field] ?? null
+              }
 
               // GPS
               if (peer.gps) {
@@ -1537,12 +1544,6 @@ function computeActiveWarnings() {
   }
 
   return warnings
-}
-
-// Determine which band a device primarily uses
-function getDeviceBand(device) {
-  if (device.signal_60ghz || device.radio_60ghz?.signal) return '60ghz'
-  return '5ghz'  // Default to 5GHz for LTU, airMAX, Wave backup
 }
 
 // Get signal quality level: 'good', 'fair', 'poor', or '' if no signal
@@ -5751,12 +5752,13 @@ function initMap() {
       })
       
       const productInfo = device.product || device.model || ''
+      const reading = preferredSignal(device)
       const marker = L.marker([device.gps_lat, device.gps_lon], { icon })
         .addTo(mapMarkersLayer)
         .bindPopup(`
           <strong>${escapeHTML(device.hostname || device.ip_address)}</strong><br>
           ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}IP: ${escapeHTML(device.ip_address)}<br>
-          Signal: ${getDeviceSignal(device) || 'N/A'} dBm
+          ${reading.label} · ${reading.signal ? `${reading.signal} dBm` : 'N/A'}
         `)
       
       markers.push(marker)
@@ -5777,11 +5779,8 @@ function initMap() {
       if (!parentMarker) return
       
       const parentLatLng = parentMarker.getLatLng()
-      const signal = getDeviceSignal(device) || -70
-      const band = getDeviceBand(device)
-      // Prefer server-computed quality (Go > JS)
-      const serverQuality = device.radio_60ghz?.signal_quality || device.radio_5ghz?.signal_quality || device.radio_ltu?.signal_quality
-      const quality = serverQuality || getSignalQuality(signal, band)
+      const { signal, band, quality: serverQuality } = preferredSignal(device)
+      const quality = serverQuality || getSignalQuality(signal || -70, band)
       const color = quality === 'excellent' || quality === 'good' ? '#00c853' : quality === 'fair' ? '#ffc107' : '#f44336'
       
       L.polyline(
@@ -5834,7 +5833,7 @@ function generateKML(devices, title) {
     const name = device.hostname || device.ip_address || 'Unknown'
     const isAP = !device.parent_id
     const isOnline = store.getStatus(device) === 'online'
-    const signal = getDeviceSignal(device)
+    const { signal } = preferredSignal(device)
     
     // Build description with device details
     const descParts = [
@@ -6032,30 +6031,19 @@ function renderAssociationsPage(container) {
   document.getElementById('assocSort')?.addEventListener('change', () => renderAssociationsContent())
 }
 
-// Helper to get best signal value from any device type
-function getDeviceSignal(device) {
-  // Check flattened signal fields first, then radio objects
-  // signal_level is set by API for all STAs from parent AP's peer list
-  return device.signal_60ghz || device.signal_5ghz || device.signal_ltu || device.signal_airmax || 
-         device.signal_level ||
-         device.radio_60ghz?.signal || device.radio_5ghz?.signal || device.radio_ltu?.signal ||
-         device.signal || 0
-}
-
 function getSTAQualityBuckets(stas) {
   const buckets = { good: [], fair: [], poor: [], offline: [] }
   
   for (const sta of stas) {
     const status = store.getStatus(sta)
-    const signal = getDeviceSignal(sta)
-    
+    const { signal, band } = preferredSignal(sta)
+
     // Treat as offline if:
     // 1. Status is not online, OR
     // 2. Signal is 0, null, or -100 (no reading / unreachable)
     if (status !== 'online' || !signal || signal <= -100) {
       buckets.offline.push(sta)
     } else {
-      const band = getDeviceBand(sta)
       const quality = getSignalQuality(signal, band)
       if (quality === 'good') {
         buckets.good.push(sta)
@@ -6178,13 +6166,13 @@ function computeAPData(aps) {
   return aps.map(ap => {
     const stas = store.getSTAs(ap.id)
     const buckets = getSTAQualityBuckets(stas)
-  const onlineCount = stas.length - buckets.offline.length
-    const signals = [...buckets.good, ...buckets.fair, ...buckets.poor]
-      .map(s => getDeviceSignal(s))
-      .filter(s => s && s > -100)  // Only include valid signal readings
-    const worstSignal = signals.length > 0 ? Math.min(...signals) : 0
-    const avgSignal = signals.length > 0 ? Math.round(signals.reduce((a,b) => a+b, 0) / signals.length) : 0
-    
+    const onlineCount = stas.length - buckets.offline.length
+    const readings = [...buckets.good, ...buckets.fair, ...buckets.poor].map(preferredSignal)
+    const worst = readings.reduce((lowest, sample) => !lowest || sample.signal < lowest.signal ? sample : lowest, null)
+    const worstSignal = worst?.signal || 0
+    const worstQuality = getSignalQuality(worstSignal, worst?.band)
+    const avgSignal = readings.length ? Math.round(readings.reduce((sum, r) => sum + r.signal, 0) / readings.length) : 0
+
     // Health score: weighted by quality buckets
     const healthScore = stas.length === 0 ? 100 :
       Math.round(((buckets.good.length * 100) + (buckets.fair.length * 60) + (buckets.poor.length * 20)) / 
@@ -6193,7 +6181,7 @@ function computeAPData(aps) {
     // Poor percentage
     const poorPct = onlineCount > 0 ? Math.round((buckets.poor.length / onlineCount) * 100) : 0
     
-    return { ap, stas, buckets, worstSignal, avgSignal, healthScore, onlineCount, poorPct }
+    return { ap, stas, buckets, worstSignal, worstQuality, avgSignal, healthScore, onlineCount, poorPct }
   })
 }
 
@@ -7225,6 +7213,7 @@ function renderAssociationsContent() {
           <span class="legend-item"><span class="legend-dot fair"></span> Fair</span>
           <span class="legend-item"><span class="legend-dot poor"></span> Poor</span>
           <span class="legend-item"><span class="legend-dot offline"></span> Offline</span>
+          <span class="legend-item" title="Use uplink only when downlink is unavailable">Downlink first</span>
           <span class="legend-item legend-thresholds">5GHz: ${getThresholdLabel('5ghz').good}/${getThresholdLabel('5ghz').fair}/${getThresholdLabel('5ghz').poor}</span>
           <span class="legend-item legend-thresholds">60GHz: ${getThresholdLabel('60ghz').good}/${getThresholdLabel('60ghz').fair}/${getThresholdLabel('60ghz').poor}</span>
         </div>
@@ -7317,13 +7306,10 @@ function renderAPTable(container, apData) {
 }
 
 function renderAPRow(data) {
-  const { ap, stas, buckets, worstSignal, avgSignal, healthScore, onlineCount, poorPct } = data
+  const { ap, stas, buckets, worstSignal, worstQuality, avgSignal, healthScore, onlineCount, poorPct } = data
   const status = store.getStatus(ap)
   const isExpanded = window.assocExpandedAPs?.has(ap.id)
   
-  // Determine band from AP (STAs inherit the same band)
-  const band = getDeviceBand(ap)
-  const worstQuality = getSignalQuality(worstSignal, band)
   const worstSignalClass = worstQuality === 'poor' ? 'text-danger' : worstQuality === 'fair' ? 'text-warning' : ''
   
   // Distribution bar
@@ -7345,8 +7331,8 @@ function renderAPRow(data) {
   if (isExpanded) {
     const worstClients = [...buckets.poor, ...buckets.fair, ...buckets.good]
       .sort((a, b) => {
-        const sigA = getDeviceSignal(a) || -100
-        const sigB = getDeviceSignal(b) || -100
+        const sigA = preferredSignal(a).signal || -100
+        const sigB = preferredSignal(b).signal || -100
         return sigA - sigB
       })
       .slice(0, 10)
@@ -7374,15 +7360,14 @@ function renderAPRow(data) {
                 <tbody>
                   ${worstClients.map(sta => {
                     const staStatus = store.getStatus(sta)
-                    const signal = getDeviceSignal(sta)
-                    const band = getDeviceBand(sta)
+                    const { signal, band, label } = preferredSignal(sta)
                     const signalClass = getSignalQuality(signal, band)
                     return `
                       <tr class="assoc-client-row" data-id="${sta.id}">
                         <td><span class="status-dot ${staStatus}"></span></td>
                         <td>${escapeHTML(sta.hostname || sta.mac || 'Unknown')}</td>
                         <td class="mono">${escapeHTML(sta.ip_address || '—')}</td>
-                        <td class="${signalClass}">${signal ? `${signal} dBm` : '—'}</td>
+                        <td class="${signalClass}" title="${label}">${signal ? `${signal} dBm` : '—'}</td>
                         <td>${sta.distance ? `${(sta.distance/1000).toFixed(2)} km` : '—'}</td>
                         <td>${escapeHTML(sta.product || sta.model || '—')}</td>
                       </tr>
@@ -7591,10 +7576,9 @@ function renderIssuesQueue(container, apDataSignal = [], apDataMod = []) {
   ;(apDataSignal || []).forEach(sd => {
     const ap = sd.ap
     ;(sd.buckets?.poor || []).forEach(sta => {
-      const signal = getDeviceSignal(sta)
+      const { signal, band } = preferredSignal(sta)
       if (!signal || signal <= -100) return
 
-      const band = getDeviceBand(sta)
       const poorThreshold = SIGNAL_THRESHOLDS[band]?.fair || -70
       const criticalThreshold = poorThreshold - 10
       if (signal < criticalThreshold) {
@@ -7762,8 +7746,8 @@ function showAllClientsPanel(apId, mode = 'signal') {
       return 0
     }
 
-    const sigA = getDeviceSignal(a) || -100
-    const sigB = getDeviceSignal(b) || -100
+    const sigA = preferredSignal(a).signal || -100
+    const sigB = preferredSignal(b).signal || -100
     // More negative signal = worse
     return sigA - sigB
   })
@@ -7799,14 +7783,13 @@ function showAllClientsPanel(apId, mode = 'signal') {
               `
             }
 
-            const signal = getDeviceSignal(sta)
-            const band = getDeviceBand(sta)
+            const { signal, band, label } = preferredSignal(sta)
             const signalClass = getSignalQuality(signal, band)
             return `
               <div class="assoc-all-row" data-id="${sta.id}">
                 <span class="status-dot ${staStatus}"></span>
                 <span class="assoc-all-name">${escapeHTML(sta.hostname || sta.ip_address || sta.mac || 'Unknown')}</span>
-                <span class="assoc-all-signal ${signalClass}">${signal ? `${signal} dBm` : '—'}</span>
+                <span class="assoc-all-signal ${signalClass}" title="${label}">${signal ? `${signal} dBm` : '—'}</span>
               </div>
             `
           }).join('')}
@@ -12335,11 +12318,15 @@ async function pollDevices() {
         }
       }
 
+      for (const field of remoteSignalFields) {
+        if ((d[field] ?? null) !== (c[field] ?? null)) patch[field] = d[field] ?? null
+      }
+
       const fields = [
         'online','status','status_reason','db_status','db_status_reason','last_error',
         'peer_count','temperature','cpu','ram',
         'signal_60ghz','capacity_60ghz','signal_5ghz','capacity_5ghz','signal_per_chain',
-        'signal_ltu','capacity_ltu','signal_airmax','remote_signal','remote_signal_combined','remote_signal_per_chain',
+        'signal_ltu','capacity_ltu','signal_airmax',
         'firmware','firmware_version',
         'ip_address','mac','product','model','ssid',
         'distance','tx_rate','rx_rate','link_score'

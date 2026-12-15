@@ -979,6 +979,11 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
   z-index: 5;
 }
 
+/* A menu may need to open over the navigation on short screens. */
+.device-table thead:has(.column-dropdown:not(.hidden), .dashboard-scope-dropdown:not(.hidden)) {
+  z-index: 101;
+}
+
 .device-table tbody {
   display: block;
   position: relative;
@@ -1055,7 +1060,9 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 .device-table .cell-mac { flex: 1 0 118px; font-family: var(--font-mono); font-size: 0.8rem; }
 .device-table .cell-product { flex: 2 0 89px; }
 .device-table .cell-site { flex: 1 0 50px; }
-.device-table .cell-signal { flex: 0.6 0 57px; text-align: center; }
+.device-table .cell-signal { flex: 0.6 0 61px; text-align: center; }
+.device-table th.cell-signal[aria-sort] { padding-inline: 2px 11px; letter-spacing: 0; }
+.device-table td.cell-signal { padding-inline: 2px; }
 .device-table .cell-health { flex: 0.5 0 52px; }
 .device-table .cell-dir { flex: 0.5 0 58px; }
 .device-table .cell-distance { flex: 0.5 0 56px; }
@@ -8922,6 +8929,9 @@ body.drilldown-active .main-content {
 }
 
 .column-dropdown {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 500;
   position: fixed;
   top: calc(100% + 0.4rem);
   right: 0;
@@ -8954,6 +8964,7 @@ body.drilldown-active .main-content {
   }
 
   .column-dropdown label {
+    gap: 0.3rem;
     break-inside: avoid;
     padding-inline: 0.25rem;
   }
