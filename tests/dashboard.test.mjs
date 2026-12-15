@@ -374,3 +374,24 @@ test('structured sorting keeps APs alphabetical, separates groups by ID and reta
   devices[3].signal_5ghz = -92
   assert.deepEqual(sortedIds(devices, 'signal_5ghz', 'asc', true), [9, 2, 4, 7, 6, 8, 3, 1, 5])
 })
+
+test('shared addresses never choose a station for a live update', () => {
+  const before = store.devices
+  const a = { id: 11, mac: '02:00:00:00:00:0a', ip_address: '192.0.2.8', parent_id: 1 }
+  const b = { id: 12, mac: '02:00:00:00:00:0b', ip_address: a.ip_address, parent_id: 1, managed: true }
+  const c = { id: 13, mac: '02:00:00:00:00:0c', ip_address: '192.0.2.9' }
+  try {
+    store.set({ devices: [a, b, c] })
+    assert.equal(store.statsTarget(null, '', a.ip_address), undefined)
+    assert.equal(store.statsTarget(null, '', c.ip_address), c)
+    assert.equal(store.statsTarget(11, b.mac, a.ip_address), b)
+    assert.equal(store.statsTarget(11, '02:00:00:00:00:0d', a.ip_address), undefined)
+    assert.equal(store.statsTarget(11, '02:00:00:00:00:0d', a.ip_address, a.mac), a)
+    assert.equal(store.statsTarget(15, '', c.ip_address), undefined)
+    assert.deepEqual(store.getInventorySTAs(1), [a])
+    store.invalidateChildIndex()
+    assert.deepEqual(store.getInventorySTAs(1), [a])
+  } finally {
+    store.set({ devices: before })
+  }
+})

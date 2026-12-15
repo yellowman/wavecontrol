@@ -371,8 +371,8 @@ func (p *Poller) enrichPeersWithMAC(peers []*stats.PeerStats) {
 	}
 
 	for _, peer := range peers {
-		// Skip if already has MAC
-		if peer.MAC != "" {
+		// Never replace a reported identity with an IP-based guess.
+		if peer == nil || peer.MAC != "" {
 			continue
 		}
 
@@ -381,9 +381,13 @@ func (p *Poller) enrichPeersWithMAC(peers []*stats.PeerStats) {
 			continue
 		}
 
-		// Look up MAC by IP
+		// A management prefix says the IP is eligible, not that it is
+		// unique. Only a single station can establish a missing MAC.
 		var mac string
-		err := p.db.QueryRow(`SELECT mac FROM devices WHERE host(ip_address) = $1`, peer.IP).Scan(&mac)
+		err := p.db.QueryRow(`
+			SELECT MIN(mac) FROM devices WHERE host(ip_address) = $1
+			HAVING COUNT(*) = 1 AND bool_and(role = 'sta')
+		`, peer.IP).Scan(&mac)
 		if err == nil && mac != "" {
 			peer.MAC = mac
 			p.logDebug("Enriched peer IP %s with MAC %s from database", peer.IP, mac)

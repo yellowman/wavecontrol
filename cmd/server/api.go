@@ -435,8 +435,7 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	parentIPs := make(map[int64]string)
-	parentMACs := make(map[int64]string)
+	parents := make(map[int64]*stats.DeviceStats)
 	var devices []map[string]any
 
 	for rows.Next() {
@@ -482,11 +481,6 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			"ssid":             ssid.String}
 		if parentID.Valid {
 			d["parent_id"] = parentID.Int64
-		} else {
-			parentIPs[id] = ipHost
-			if mac.Valid {
-				parentMACs[id] = mac.String
-			}
 		}
 		if parentMAC.Valid {
 			d["parent_mac"] = parentMAC.String
@@ -570,6 +564,9 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			liveStats = a.Stats.Get(ipHost)
 		}
 
+		if !parentID.Valid {
+			parents[id] = liveStats
+		}
 		if liveStats != nil {
 			d["online"] = liveStats.Online
 			d["status"] = string(liveStats.Status)
@@ -640,160 +637,122 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		devices = append(devices, d)
 	}
 
-	// Add STA signal from parent AP peer stats
-	// Check if management prefixes are configured - if so, IPs are trustworthy for matching
-	var mgmtPrefixesEnabled bool
-	var prefixJSON string
-	if a.DB.QueryRow(`SELECT value FROM settings WHERE key = 'management_prefixes'`).Scan(&prefixJSON) == nil {
-		var prefixes []string
-		if json.Unmarshal([]byte(prefixJSON), &prefixes) == nil && len(prefixes) > 0 {
-			mgmtPrefixesEnabled = true
-		}
-	}
-
+	// Compare with the same AP snapshot used for the parent row. Never
+	// borrow another station's readings just because its IP is shared.
 	for i, d := range devices {
 		parentID, ok := d["parent_id"].(int64)
-		if !ok {
+		if !ok || d["managed"] == true {
 			continue
 		}
-		var parentStats *stats.DeviceStats
-		if mac := parentMACs[parentID]; mac != "" {
-			parentStats = a.Stats.GetByMAC(mac)
-		} else {
-			parentStats = a.Stats.Get(parentIPs[parentID])
-		}
+		parentStats := parents[parentID]
 		if parentStats == nil {
-			// Parent AP not being polled - can't determine STA status
 			continue
 		}
-		mac := d["mac"].(string)
-		ip := d["ip_address"].(string)
-		platform, _ := d["platform"].(string)
-		found := false
-		for _, peer := range parentStats.CurrentPeers() {
-			if peer == nil {
-				continue
+		if peer := parentStats.CurrentPeer(d["mac"].(string)); peer != nil {
+			devices[i]["online"] = true
+			devices[i]["status"] = "online"
+			devices[i]["db_status"] = "online"
+			devices[i]["status_reason"] = ""
+			devices[i]["db_status_reason"] = ""
+			devices[i]["signal_level"] = getPeerSignal(peer)
+			devices[i]["signal_per_chain"] = getPeerSignalPerChain(peer)
+			devices[i]["distance"] = peer.Distance
+			devices[i]["tx_rate"] = peer.TxRate
+			devices[i]["rx_rate"] = peer.RxRate
+			devices[i]["uptime"] = peer.Uptime
+
+			// New fields
+			if peer.PowerTime > 0 {
+				devices[i]["power_time"] = peer.PowerTime
 			}
-			// peer.MAC from AP is authoritative - match on MAC first
-			matched := false
-			peerMAC := stats.NormalizeMAC(peer.MAC)
-			if peerMAC != "" && peerMAC == mac {
-				matched = true
-			} else if mgmtPrefixesEnabled && platform == "airmax" && peer.IP != "" && peer.IP == ip {
-				// IP fallback only for airMAX when management prefixes are enabled
-				// (prefixes ensure stored IPs are trustworthy management addresses)
-				matched = true
+			if peer.ServiceUptime > 0 {
+				devices[i]["service_uptime"] = peer.ServiceUptime
+			}
+			if peer.NetMode != "" {
+				devices[i]["net_mode"] = peer.NetMode
+			}
+			devices[i]["carrier_drop"] = peer.CarrierDrop
+
+			// Orientation
+			if peer.Orientation != nil {
+				devices[i]["orientation"] = peer.Orientation
 			}
 
-			if matched {
-				found = true
-				devices[i]["online"] = true
-				devices[i]["status"] = "online"
-				devices[i]["db_status"] = "online"
-				devices[i]["status_reason"] = ""
-				devices[i]["db_status_reason"] = ""
-				devices[i]["signal_level"] = getPeerSignal(peer)
-				devices[i]["signal_per_chain"] = getPeerSignalPerChain(peer)
-				devices[i]["distance"] = peer.Distance
-				devices[i]["tx_rate"] = peer.TxRate
-				devices[i]["rx_rate"] = peer.RxRate
-				devices[i]["uptime"] = peer.Uptime
-
-				// New fields
-				if peer.PowerTime > 0 {
-					devices[i]["power_time"] = peer.PowerTime
-				}
-				if peer.ServiceUptime > 0 {
-					devices[i]["service_uptime"] = peer.ServiceUptime
-				}
-				if peer.NetMode != "" {
-					devices[i]["net_mode"] = peer.NetMode
-				}
-				devices[i]["carrier_drop"] = peer.CarrierDrop
-
-				// Orientation
-				if peer.Orientation != nil {
-					devices[i]["orientation"] = peer.Orientation
-				}
-
-				// Hardware stats
-				if len(peer.CPU) > 0 {
-					devices[i]["cpu"] = peer.CPU
-				}
-				if peer.RAM.Total > 0 {
-					devices[i]["ram"] = peer.RAM
-				}
-				if peer.Temperature > 0 {
-					devices[i]["temperature"] = peer.Temperature
-				}
-
-				// Interfaces
-				if len(peer.Interfaces) > 0 {
-					devices[i]["interfaces"] = peer.Interfaces
-				}
-
-				if peer.LinkScore != nil {
-					devices[i]["link_score"] = peer.LinkScore
-				}
-				if peer.Radio60GHz != nil {
-					devices[i]["radio_60ghz"] = peer.Radio60GHz
-					// Use SignalCombined (MRC computed) for consistency
-					if peer.Radio60GHz.SignalCombined != 0 {
-						devices[i]["signal_60ghz"] = peer.Radio60GHz.SignalCombined
-					} else {
-						devices[i]["signal_60ghz"] = peer.Radio60GHz.Signal
-					}
-					if peer.Radio60GHz.Capacity != nil {
-						devices[i]["capacity_60ghz"] = peer.Radio60GHz.Capacity.Combined
-					}
-				}
-				if peer.Radio5GHz != nil {
-					devices[i]["radio_5ghz"] = peer.Radio5GHz
-					// Use SignalCombined (MRC computed) for consistency
-					if peer.Radio5GHz.SignalCombined != 0 {
-						devices[i]["signal_5ghz"] = peer.Radio5GHz.SignalCombined
-					} else {
-						devices[i]["signal_5ghz"] = peer.Radio5GHz.Signal
-					}
-					if peer.Radio5GHz.Capacity != nil {
-						devices[i]["capacity_5ghz"] = peer.Radio5GHz.Capacity.Combined
-					}
-				}
-				if peer.RadioLTU != nil {
-					devices[i]["radio_ltu"] = peer.RadioLTU
-					// Use SignalCombined (MRC computed) for consistency
-					if peer.RadioLTU.SignalCombined != 0 {
-						devices[i]["signal_ltu"] = peer.RadioLTU.SignalCombined
-					} else {
-						devices[i]["signal_ltu"] = peer.RadioLTU.Signal
-					}
-					if peer.RadioLTU.Capacity != nil {
-						devices[i]["capacity_ltu"] = peer.RadioLTU.Capacity.Combined
-					}
-				}
-				// airMAX AC direct signal (separate from Wave 5GHz)
-				if peer.Signal != 0 {
-					devices[i]["signal_airmax"] = peer.Signal
-				}
-				// airMAX remote signal (what STA receives from AP)
-				if peer.RemoteSignal != 0 {
-					devices[i]["remote_signal"] = peer.RemoteSignal
-					if peer.RemoteNoiseFloor != 0 {
-						devices[i]["remote_noise_floor"] = peer.RemoteNoiseFloor
-					}
-					if len(peer.RemoteSignalPerChain) > 0 {
-						devices[i]["remote_signal_per_chain"] = peer.RemoteSignalPerChain
-					}
-				}
-				// GPS from peer
-				if peer.GPS.Fix && (peer.GPS.Lat != 0 || peer.GPS.Lon != 0) {
-					devices[i]["gps_lat"] = peer.GPS.Lat
-					devices[i]["gps_lon"] = peer.GPS.Lon
-				}
-				break
+			// Hardware stats
+			if len(peer.CPU) > 0 {
+				devices[i]["cpu"] = peer.CPU
 			}
-		}
-		if !found {
+			if peer.RAM.Total > 0 {
+				devices[i]["ram"] = peer.RAM
+			}
+			if peer.Temperature > 0 {
+				devices[i]["temperature"] = peer.Temperature
+			}
+
+			// Interfaces
+			if len(peer.Interfaces) > 0 {
+				devices[i]["interfaces"] = peer.Interfaces
+			}
+
+			if peer.LinkScore != nil {
+				devices[i]["link_score"] = peer.LinkScore
+			}
+			if peer.Radio60GHz != nil {
+				devices[i]["radio_60ghz"] = peer.Radio60GHz
+				// Use SignalCombined (MRC computed) for consistency
+				if peer.Radio60GHz.SignalCombined != 0 {
+					devices[i]["signal_60ghz"] = peer.Radio60GHz.SignalCombined
+				} else {
+					devices[i]["signal_60ghz"] = peer.Radio60GHz.Signal
+				}
+				if peer.Radio60GHz.Capacity != nil {
+					devices[i]["capacity_60ghz"] = peer.Radio60GHz.Capacity.Combined
+				}
+			}
+			if peer.Radio5GHz != nil {
+				devices[i]["radio_5ghz"] = peer.Radio5GHz
+				// Use SignalCombined (MRC computed) for consistency
+				if peer.Radio5GHz.SignalCombined != 0 {
+					devices[i]["signal_5ghz"] = peer.Radio5GHz.SignalCombined
+				} else {
+					devices[i]["signal_5ghz"] = peer.Radio5GHz.Signal
+				}
+				if peer.Radio5GHz.Capacity != nil {
+					devices[i]["capacity_5ghz"] = peer.Radio5GHz.Capacity.Combined
+				}
+			}
+			if peer.RadioLTU != nil {
+				devices[i]["radio_ltu"] = peer.RadioLTU
+				// Use SignalCombined (MRC computed) for consistency
+				if peer.RadioLTU.SignalCombined != 0 {
+					devices[i]["signal_ltu"] = peer.RadioLTU.SignalCombined
+				} else {
+					devices[i]["signal_ltu"] = peer.RadioLTU.Signal
+				}
+				if peer.RadioLTU.Capacity != nil {
+					devices[i]["capacity_ltu"] = peer.RadioLTU.Capacity.Combined
+				}
+			}
+			// airMAX AC direct signal (separate from Wave 5GHz)
+			if peer.Signal != 0 {
+				devices[i]["signal_airmax"] = peer.Signal
+			}
+			// airMAX remote signal (what STA receives from AP)
+			if peer.RemoteSignal != 0 {
+				devices[i]["remote_signal"] = peer.RemoteSignal
+				if peer.RemoteNoiseFloor != 0 {
+					devices[i]["remote_noise_floor"] = peer.RemoteNoiseFloor
+				}
+				if len(peer.RemoteSignalPerChain) > 0 {
+					devices[i]["remote_signal_per_chain"] = peer.RemoteSignalPerChain
+				}
+			}
+			// GPS from peer
+			if peer.GPS.Fix && (peer.GPS.Lat != 0 || peer.GPS.Lon != 0) {
+				devices[i]["gps_lat"] = peer.GPS.Lat
+				devices[i]["gps_lon"] = peer.GPS.Lon
+			}
+		} else {
 			status, reason := stats.MissingPeerStatus(parentStats.Status)
 			devices[i]["online"] = false
 			devices[i]["status"] = string(status)

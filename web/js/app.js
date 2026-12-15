@@ -1,14 +1,14 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store, liveStatusPatch } from './store.js?v=25'
+import { store, liveStatusPatch } from './store.js?v=26'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=80'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=81'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=25'
+} from './virtual-integration.js?v=26'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -808,7 +808,7 @@ ws.on(msg => {
         // Identity: prefer device_id, then device_mac, then device_ip (fallback only)
         const rawStats = msg.data
         const deviceId = msg.device_id
-        const deviceMac = msg.device_mac
+        const deviceMac = msg.device_mac || rawStats?.mac
         const deviceIp = msg.device_ip
         
         // Safety check - skip if no data or no usable identity
@@ -916,20 +916,8 @@ ws.on(msg => {
           break
         }
         
-        // Resolve target device in store.
-        // Prefer device_id/device_mac (authoritative). IP is fallback only.
-        const macNorm = deviceMac ? String(deviceMac).toLowerCase() : ''
-        let target = null
-        if (deviceId) target = store.getDeviceById(deviceId)
-        if (!target && macNorm) target = store.getDeviceByMac(macNorm)
-        if (!target && deviceIp) target = store.getDeviceByIp(deviceIp)
-
-        // If we matched by id but MAC disagrees, prefer the MAC match.
-        // This prevents stale rows from being updated when an IP is reused for a different device.
-        if (target && macNorm && target.mac && String(target.mac).toLowerCase() !== macNorm) {
-          const byMac = store.getDeviceByMac(macNorm)
-          if (byMac) target = byMac
-        }
+        const target = store.statsTarget(deviceId, deviceMac, deviceIp, rawStats.old_mac)
+        if (!target) break
 
         // If this is an AP update, propagate peer-derived updates to STA rows.
         // This keeps STA metrics/status fresh in real time without requiring
@@ -1069,61 +1057,38 @@ ws.on(msg => {
         // Fast path for large datasets: update the device object in place (O(1)) and let
         // the virtual table batcher handle DOM updates. Avoid store.set() per message.
         if (shouldUseVirtualTable()) {
-          if (target) {
-            Object.assign(target, updatedDevice)
-            markDeviceRealtime(target.id)
-            // Batch DOM updates - flushes after 100ms
-            wsBatcher.add(target.id, updatedDevice)
+          const oldMac = target.mac
+          Object.assign(target, updatedDevice)
+          if (target.mac !== oldMac) store.reindexDevices()
+          markDeviceRealtime(target.id)
+          // Batch DOM updates - flushes after 100ms
+          wsBatcher.add(target.id, updatedDevice)
 
-            // If this is an AP update, also update child STAs from the peer list
-            applyAPPeerUpdates(target, true)
+          // If this is an AP update, also update child STAs from the peer list
+          applyAPPeerUpdates(target, true)
 
-            // Incremental update of detail panel if this device is selected
-            if (store.selectedDevice && target.id === store.selectedDevice) {
-              updateDetailPanel(target)
-            }
-	          }
-	          // Derived views (e.g., Quality) are not row-based; ensure they refresh.
-	          scheduleAssociationsRefresh('stats_update')
+          // Incremental update of detail panel if this device is selected
+          if (store.selectedDevice && target.id === store.selectedDevice) {
+            updateDetailPanel(target)
+          }
+          // Derived views (e.g., Quality) are not row-based; ensure they refresh.
+          scheduleAssociationsRefresh('stats_update')
           break
         }
 
-        // Small dataset: keep existing reactive update behavior.
-        if (target) {
-          Object.assign(target, updatedDevice)
-          markDeviceRealtime(target.id)
-          // Trigger store listeners (counts, detail panel) with minimal allocations.
-          store.set({ devices: store.devices })
-
-          // Apply peer-derived updates for APs (small dataset mode)
-          applyAPPeerUpdates(target, false)
-        } else {
-          // Fallback - should be rare (e.g., device list not refreshed yet)
-          const devices = store.devices.map(d => {
-            if (deviceId && d.id === deviceId) return { ...d, ...updatedDevice }
-            if (!deviceId && macNorm && String(d.mac || '').toLowerCase() === macNorm) return { ...d, ...updatedDevice }
-            if (!deviceId && !macNorm && deviceIp && d.ip_address === deviceIp) return { ...d, ...updatedDevice }
-            return d
-          })
-          store.set({ devices })
-          // Try to resolve target after update
-          if (deviceId) target = store.getDeviceById(deviceId)
-          else if (macNorm) target = store.getDeviceByMac(macNorm)
-          else if (deviceIp) target = store.getDeviceByIp(deviceIp)
-
-          if (target) applyAPPeerUpdates(target, false)
-        }
-
-        // Incremental DOM update - only update the row that changed
-        const rowId = target ? target.id : deviceId
-        updateDeviceRow(rowId, deviceIp, updatedDevice)
+        // Small datasets update immediately from the same identity lookup.
+        Object.assign(target, updatedDevice)
+        markDeviceRealtime(target.id)
+        store.set({ devices: store.devices })
+        applyAPPeerUpdates(target, false)
+        updateDeviceRow(target.id, deviceIp, updatedDevice)
         // Update counts (cheap operation)
-	        updateCounts()
-	        // Derived views (e.g., Quality) are not row-based; ensure they refresh.
-	        scheduleAssociationsRefresh('stats_update')
+        updateCounts()
+        // Refresh aggregate views as well as individual rows.
+        scheduleAssociationsRefresh('stats_update')
 
         // Incremental update of detail panel if this device is selected
-        if (store.selectedDevice && target && target.id === store.selectedDevice) {
+        if (store.selectedDevice && target.id === store.selectedDevice) {
           updateDetailPanel(target)
         }
         
@@ -1808,7 +1773,7 @@ function buildUltraTargets(buffers) {
 
   // Host-only buffers (not tied to a known device id)
   for (const [host, buf] of hostBufByHost.entries()) {
-    const device = store.getDeviceByIP ? store.getDeviceByIP(host) : store.devices.find(d => d.ip_address === host)
+    const device = store.getDeviceByIp(host)
     const name = device?.hostname || device?.name
     const label = name ? `${host} (${name})` : host
     targets.push({

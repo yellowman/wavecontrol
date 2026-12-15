@@ -36,3 +36,19 @@ func TestStationStatusRequiresCurrentAPObservation(t *testing.T) {
 		t.Fatalf("missing station on a responding AP is %q (%s)", status, reason)
 	}
 }
+
+func TestCurrentPeerRequiresMatchingMAC(t *testing.T) {
+	first := &PeerStats{MAC: "02:00:00:00:00:0a", IP: "192.0.2.9"}
+	second := &PeerStats{MAC: "02:00:00:00:00:0b", IP: first.IP}
+	parent := &DeviceStats{Status: StatusOnline, Peers: []*PeerStats{nil, first, second}}
+	if got := parent.CurrentPeer("02:00:00:00:00:0B"); got != second {
+		t.Fatal("shared address displaced exact MAC")
+	}
+	if parent.CurrentPeer("02:00:00:00:00:0c") != nil || parent.CurrentPeer("") != nil {
+		t.Fatal("unseen station appeared associated")
+	}
+	parent.Status = StatusUnknown
+	if parent.CurrentPeer(second.MAC) != nil {
+		t.Fatal("stale peer was used after the AP stopped reporting")
+	}
+}

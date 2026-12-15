@@ -20,11 +20,14 @@ function rebuildDeviceIndexes(devices) {
   if (!Array.isArray(devices)) return
 
   for (const d of devices) {
-    if (d && d.ip_address) deviceByIp.set(d.ip_address, d)
+    if (d?.ip_address) {
+      const ip = d.ip_address
+      deviceByIp.set(ip, deviceByIp.has(ip) ? undefined : d)
+    }
     if (d && d.id !== undefined && d.id !== null) deviceById.set(d.id, d)
     if (d && d.mac) deviceByMac.set(String(d.mac).toLowerCase(), d)
 
-    if (d && d.parent_id) {
+    if (d && d.parent_id && !d.managed) {
       const pid = d.parent_id
       let kids = childrenByParentId.get(pid)
       if (!kids) {
@@ -396,6 +399,15 @@ export const store = {
   getDeviceByIp(ip) { return deviceByIp.get(ip) },
   getDeviceById(id) { return deviceById.get(id) },
   getDeviceByMac(mac) { return deviceByMac.get(String(mac || '').toLowerCase()) },
+  statsTarget(id, mac, ip, previousMac) {
+    const row = id ? this.getDeviceById(id) : undefined
+    if (mac) {
+      const current = String(row?.mac || '').toLowerCase()
+      if (row && (!current || current === String(mac).toLowerCase() || current === String(previousMac || '').toLowerCase())) return row
+      return this.getDeviceByMac(mac)
+    }
+    return id ? row : this.getDeviceByIp(ip)
+  },
   reindexDevices() { rebuildDeviceIndexes(state.devices) },
   invalidateChildIndex() { childIndexDirty = true },
   

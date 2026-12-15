@@ -976,7 +976,7 @@ func (s *Store) Get(ip string) *DeviceStats {
 
 ```go
 // Prefer MAC match (authoritative).
-// If MAC is missing (rare), fall back to management IP match (filtered).
+// Only fill a missing MAC from an allowed management IP unique to one STA.
 for _, peer := range parentStats.Peers {
     if peer.MAC != "" && peer.MAC == deviceMAC {
         // Found - populate live stats

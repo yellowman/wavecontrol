@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"net"
 	"testing"
 	"time"
 
@@ -106,5 +107,31 @@ func TestStationInventoryWritesPostgres(t *testing.T) {
 	p.syncLastSeenToDB()
 	if first != version(peers[0].MAC) {
 		t.Fatal("checkpoint without new data rewrote a row")
+	}
+}
+
+func TestMissingMACNeedsUniqueManagementIPPostgres(t *testing.T) {
+	db := testdb.Open(t)
+	_, err := db.Exec(`CREATE TEMP TABLE devices (mac text, ip_address inet, role text);
+		INSERT INTO devices VALUES
+		('02:00:00:00:00:01','192.0.2.1','ap'),
+		('02:00:00:00:00:02','192.0.2.2','sta'),
+		('02:00:00:00:00:03','192.0.2.2','sta'),
+		('02:00:00:00:00:04','192.0.2.4','sta'),
+		('02:00:00:00:00:05','192.0.2.205','sta')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, prefix, err := net.ParseCIDR("192.0.2.0/25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Poller{db: db, mgmtPrefixes: []*net.IPNet{prefix}}
+	peers := []*stats.PeerStats{nil, {IP: "192.0.2.1"}, {IP: "192.0.2.2"}, {IP: "192.0.2.4"}, {IP: "192.0.2.205"}, {IP: "192.0.2.4", MAC: "02:00:00:00:00:06"}}
+	p.enrichPeersWithMAC(peers)
+	for i, want := range []string{"", "", "02:00:00:00:00:04", "", "02:00:00:00:00:06"} {
+		if peers[i+1].MAC != want {
+			t.Errorf("peer %d: MAC %q, want %q", i+1, peers[i+1].MAC, want)
+		}
 	}
 }

@@ -58,6 +58,21 @@ func (d *DeviceStats) CurrentPeers() []*PeerStats {
 	return d.Peers
 }
 
+// CurrentPeer resolves only an exact radio identity. When eligible, the
+// poller has already filled a missing MAC from a unique management address.
+func (d *DeviceStats) CurrentPeer(mac string) *PeerStats {
+	mac = NormalizeMAC(mac)
+	if mac == "" {
+		return nil
+	}
+	for _, peer := range d.CurrentPeers() {
+		if peer != nil && NormalizeMAC(peer.MAC) == mac {
+			return peer
+		}
+	}
+	return nil
+}
+
 // Store holds real-time device statistics in memory
 type Store struct {
 	Mismatches IdentityWarnings

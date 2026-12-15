@@ -18,7 +18,7 @@ func (p *Poller) updateChildrenStatus(apID int64, parentStatus string) {
 		SELECT id, COALESCE(lower(mac), ''), COALESCE(host(ip_address), ''), COALESCE(site_id, 0)
 		FROM devices
 		WHERE parent_id = $1
-		  AND role = 'sta'
+		  AND role = 'sta' AND NOT managed
 	`, apID)
 	if err != nil {
 		p.logDebug("updateChildrenStatus: failed to load children of AP %d: %v", apID, err)
@@ -367,7 +367,7 @@ func (p *Poller) markMissingSTAsOffline(apID int64, associatedMACs []string) {
 		SELECT id, COALESCE(lower(mac), ''), COALESCE(host(ip_address), ''), COALESCE(site_id, 0)
 		FROM devices
 		WHERE parent_id = $1
-		  AND role = 'sta'
+		  AND role = 'sta' AND NOT managed
 		  AND NOT (lower(mac) = ANY($2::text[]))
 	`, apID, pq.Array(associatedMACs))
 	if err != nil {
