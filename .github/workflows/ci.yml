@@ -23,8 +23,17 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Go tests
-        run: go test ./...
+      - name: Go tests with isolated PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(pg_config --bindir):$PATH"
+          tmp="$(mktemp -d)"
+          initdb -D "$tmp/db" --auth-local=trust --auth-host=reject --no-locale --encoding=UTF8 > "$tmp/init.log"
+          pg_ctl -D "$tmp/db" -l "$tmp/server.log" -o "-k $tmp -c listen_addresses=''" -w start
+          trap 'pg_ctl -D "$tmp/db" -m fast -w stop' EXIT
+          export WAVECONTROL_TEST_DATABASE="host=$tmp dbname=postgres sslmode=disable"
+          go test ./...
 
       - name: Build server
         run: go build ./cmd/server

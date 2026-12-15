@@ -322,6 +322,11 @@ make check
 
 `make check` verifies Go formatting, confirms that the three distributed environment templates are identical, runs `go test ./...`, and runs `go vet ./...`.
 
+Set `WAVECONTROL_TEST_DATABASE` to the connection string of a local PostgreSQL
+test database to include the inventory, timestamp and alert persistence tests.
+Each test uses a private session with temporary tables. CI starts a temporary
+PostgreSQL instance that only listens on a local Unix socket.
+
 With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard sorting, radio filters, and virtual scrolling.
 
 Install from the same source tree after a successful build:
