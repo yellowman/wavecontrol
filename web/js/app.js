@@ -3660,27 +3660,27 @@ async function renderSettingsPage(container) {
             <div class="credentials-grid">
               <div class="form-group">
                 <label for="settAPUser1">Username 1</label>
-                <input type="text" id="settAPUser1" value="${settings.ap_cred1_user || ''}" />
+                <input type="text" id="settAPUser1" value="${escapeAttr(settings.ap_cred1_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settAPPass1">Password 1</label>
-                <input type="password" id="settAPPass1" value="${settings.ap_cred1_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settAPPass1" value="${escapeAttr(settings.ap_cred1_pass || '')}" autocomplete="new-password" />
               </div>
               <div class="form-group">
                 <label for="settAPUser2">Username 2</label>
-                <input type="text" id="settAPUser2" value="${settings.ap_cred2_user || ''}" />
+                <input type="text" id="settAPUser2" value="${escapeAttr(settings.ap_cred2_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settAPPass2">Password 2</label>
-                <input type="password" id="settAPPass2" value="${settings.ap_cred2_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settAPPass2" value="${escapeAttr(settings.ap_cred2_pass || '')}" autocomplete="new-password" />
               </div>
               <div class="form-group">
                 <label for="settAPUser3">Username 3</label>
-                <input type="text" id="settAPUser3" value="${settings.ap_cred3_user || ''}" />
+                <input type="text" id="settAPUser3" value="${escapeAttr(settings.ap_cred3_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settAPPass3">Password 3</label>
-                <input type="password" id="settAPPass3" value="${settings.ap_cred3_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settAPPass3" value="${escapeAttr(settings.ap_cred3_pass || '')}" autocomplete="new-password" />
               </div>
             </div>
           </div>
@@ -3691,27 +3691,27 @@ async function renderSettingsPage(container) {
             <div class="credentials-grid">
               <div class="form-group">
                 <label for="settSTAUser1">Username 1</label>
-                <input type="text" id="settSTAUser1" value="${settings.sta_cred1_user || ''}" />
+                <input type="text" id="settSTAUser1" value="${escapeAttr(settings.sta_cred1_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settSTAPass1">Password 1</label>
-                <input type="password" id="settSTAPass1" value="${settings.sta_cred1_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settSTAPass1" value="${escapeAttr(settings.sta_cred1_pass || '')}" autocomplete="new-password" />
               </div>
               <div class="form-group">
                 <label for="settSTAUser2">Username 2</label>
-                <input type="text" id="settSTAUser2" value="${settings.sta_cred2_user || ''}" />
+                <input type="text" id="settSTAUser2" value="${escapeAttr(settings.sta_cred2_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settSTAPass2">Password 2</label>
-                <input type="password" id="settSTAPass2" value="${settings.sta_cred2_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settSTAPass2" value="${escapeAttr(settings.sta_cred2_pass || '')}" autocomplete="new-password" />
               </div>
               <div class="form-group">
                 <label for="settSTAUser3">Username 3</label>
-                <input type="text" id="settSTAUser3" value="${settings.sta_cred3_user || ''}" />
+                <input type="text" id="settSTAUser3" value="${escapeAttr(settings.sta_cred3_user || '')}" />
               </div>
               <div class="form-group">
                 <label for="settSTAPass3">Password 3</label>
-                <input type="password" id="settSTAPass3" value="${settings.sta_cred3_pass || ''}" autocomplete="new-password" />
+                <input type="password" id="settSTAPass3" value="${escapeAttr(settings.sta_cred3_pass || '')}" autocomplete="new-password" />
               </div>
             </div>
           </div>
@@ -3722,11 +3722,11 @@ async function renderSettingsPage(container) {
             <div class="form-row">
               <div class="form-group">
                 <label for="settFirmwarePath">Firmware Directory</label>
-                <input type="text" id="settFirmwarePath" value="${settings.firmware_path || 'firmware'}" />
+                <input type="text" id="settFirmwarePath" value="${escapeAttr(settings.firmware_path || 'firmware')}" />
               </div>
               <div class="form-group">
                 <label for="settBackupDir">Backup Directory</label>
-                <input type="text" id="settBackupDir" value="${settings.backup_dir || 'backups'}" />
+                <input type="text" id="settBackupDir" value="${escapeAttr(settings.backup_dir || 'backups')}" />
               </div>
             </div>
           </div>
@@ -3735,7 +3735,7 @@ async function renderSettingsPage(container) {
             <h4>Server</h4>
             <div class="form-group">
               <label for="settListenAddr">Listen Address <small>(requires restart)</small></label>
-              <input type="text" id="settListenAddr" value="${settings.listen_addr || '127.0.0.1:8080'}" />
+              <input type="text" id="settListenAddr" value="${escapeAttr(settings.listen_addr || '127.0.0.1:8080')}" />
             </div>
           </div>
 
@@ -3839,11 +3839,11 @@ async function renderSettingsPage(container) {
             </div>
             <div class="form-group">
               <label for="settZabbixListen">Zabbix Listen Address</label>
-              <input type="text" id="settZabbixListen" value="${settings.zabbix_listen || '127.0.0.1:10050'}" />
+              <input type="text" id="settZabbixListen" value="${escapeAttr(settings.zabbix_listen || '127.0.0.1:10050')}" />
             </div>
             <div class="form-group">
               <label for="settZabbixAllowedHosts">Allowed Hosts <small>(comma-separated IPs/CIDRs, empty = allow all)</small></label>
-              <input type="text" id="settZabbixAllowedHosts" value="${settings.zabbix_allowed_hosts || ''}" placeholder="10.0.0.5,192.168.1.0/24" />
+              <input type="text" id="settZabbixAllowedHosts" value="${escapeAttr(settings.zabbix_allowed_hosts || '')}" placeholder="192.0.2.10,192.0.2.0/24" />
             </div>
           </div>
 
@@ -3892,7 +3892,7 @@ async function renderSettingsPage(container) {
             <p class="settings-note">Only learn device IPs that match these CIDR prefixes. Filters out unreliable airMAX IPs. Leave empty to learn all IPs.</p>
             <div class="form-group">
               <label for="settMgmtPrefixes">Allowed Prefixes <small>(one CIDR per line)</small></label>
-              <textarea id="settMgmtPrefixes" rows="3" class="prefix-list" placeholder="172.24.0.0/16&#10;10.0.0.0/8">${parsePrefixesForDisplay(settings.management_prefixes)}</textarea>
+              <textarea id="settMgmtPrefixes" rows="3" class="prefix-list" placeholder="192.0.2.0/24">${escapeHTML(parsePrefixesForDisplay(settings.management_prefixes))}</textarea>
             </div>
           </div>
 
@@ -3902,11 +3902,11 @@ async function renderSettingsPage(container) {
             <div class="form-grid">
               <div class="form-group">
                 <label for="settInterferenceWarnPct">Interference warning (%)</label>
-                <input id="settInterferenceWarnPct" type="number" min="0" max="100" step="0.1" value="${settings.interference_warning_pct || DEFAULT_INTERFERENCE_THRESHOLDS.warning}" />
+                <input id="settInterferenceWarnPct" type="number" min="0" max="100" step="0.1" value="${escapeAttr(settings.interference_warning_pct || DEFAULT_INTERFERENCE_THRESHOLDS.warning)}" />
               </div>
               <div class="form-group">
                 <label for="settInterferenceCritPct">Interference critical (%)</label>
-                <input id="settInterferenceCritPct" type="number" min="0" max="100" step="0.1" value="${settings.interference_critical_pct || DEFAULT_INTERFERENCE_THRESHOLDS.critical}" />
+                <input id="settInterferenceCritPct" type="number" min="0" max="100" step="0.1" value="${escapeAttr(settings.interference_critical_pct || DEFAULT_INTERFERENCE_THRESHOLDS.critical)}" />
               </div>
             </div>
           </div>
@@ -3917,11 +3917,11 @@ async function renderSettingsPage(container) {
             <div class="form-grid">
               <div class="form-group">
                 <label for="settChainThresholdDb">Chain imbalance threshold (dB)</label>
-                <input id="settChainThresholdDb" type="number" min="1" max="40" step="1" value="${settings.chain_imbalance_threshold_db || 5}" />
+                <input id="settChainThresholdDb" type="number" min="1" max="40" step="1" value="${escapeAttr(settings.chain_imbalance_threshold_db || 5)}" />
               </div>
               <div class="form-group">
                 <label for="settRxMismatchThresholdDb">RX level mismatch threshold (dB)</label>
-                <input id="settRxMismatchThresholdDb" type="number" min="1" max="40" step="1" value="${settings.rx_mismatch_threshold_db || 8}" />
+                <input id="settRxMismatchThresholdDb" type="number" min="1" max="40" step="1" value="${escapeAttr(settings.rx_mismatch_threshold_db || 8)}" />
               </div>
             </div>
           </div>
@@ -3943,6 +3943,20 @@ async function renderSettingsPage(container) {
     loadUserManagement()
     loadSitesRegionsManager()
 
+    // Keep the same form mounted so a status refresh preserves unsaved edits.
+    const refreshChannelStatus = async () => {
+      try {
+        const refreshed = await api.alertChannelStatuses()
+        if (!content.isConnected) return
+        alertChannelStatusesCache = Array.isArray(refreshed) ? refreshed : []
+        content.querySelector('#sysmonSettingsStatus').innerHTML = renderAlertChannelStatuses(
+          alertChannelStatusesCache.filter(item => item.channel === 'sysmon'), false,
+        )
+      } catch (err) {
+        console.warn('Could not refresh delivery status:', err)
+      }
+    }
+
     document.getElementById('testSysmonSettings')?.addEventListener('click', async e => {
       const btn = e.currentTarget
       btn.disabled = true
@@ -3950,9 +3964,10 @@ async function renderSettingsPage(container) {
       try {
         await api.testSysmonAlerter()
         showToast('sysmon-web TLS handshake, authentication, PING, and QUIT passed', 'success')
-        renderSettingsPage(container)
+        await refreshChannelStatus()
       } catch (err) {
         showToast('sysmon-web test failed: ' + err.message, 'error')
+      } finally {
         btn.disabled = false
         btn.textContent = 'Test saved configuration'
       }
@@ -4043,25 +4058,13 @@ async function renderSettingsPage(container) {
         
         const settingResult = await api.updateSettings(updates)
 
-        try {
-          const refreshedStatuses = await api.alertChannelStatuses()
-          alertChannelStatusesCache = Array.isArray(refreshedStatuses) ? refreshedStatuses : []
-          const statusContainer = document.getElementById('sysmonSettingsStatus')
-          if (statusContainer) {
-            statusContainer.innerHTML = renderAlertChannelStatuses(
-              alertChannelStatusesCache.filter(item => item.channel === 'sysmon'),
-              false,
-            )
-          }
-        } catch (statusErr) {
-          console.warn('Could not refresh alert channel status after saving settings:', statusErr)
-        }
-        
+        await refreshChannelStatus()
+
 	        // Update client-side cached settings so other pages use new values without a reload
 	        const prev = (store.getState && store.getState().settings) ? store.getState().settings : {}
 	        store.set({ settings: { ...prev, ...updates } })
 
-	        const saved = document.getElementById('settingsSaved')
+        const saved = content.querySelector('#settingsSaved')
         saved.classList.remove('hidden')
         setTimeout(() => saved.classList.add('hidden'), 2000)
         
