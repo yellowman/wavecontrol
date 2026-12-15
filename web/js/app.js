@@ -1,14 +1,14 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store, liveStatusPatch } from './store.js?v=24'
+import { store, liveStatusPatch } from './store.js?v=25'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=79'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=80'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=24'
+} from './virtual-integration.js?v=25'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -834,7 +834,6 @@ ws.on(msg => {
         }
 
         Object.assign(updatedDevice, liveStatusPatch(rawStats, msg.timestamp))
-        if (Object.prototype.hasOwnProperty.call(rawStats, 'identity_mismatch')) updatedDevice.identity_mismatch = rawStats.identity_mismatch || null
         if (rawStats.mac) updatedDevice.mac = rawStats.mac
         if (rawStats.last_error) updatedDevice.last_error = rawStats.last_error
 

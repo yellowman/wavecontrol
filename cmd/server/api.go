@@ -1769,6 +1769,7 @@ func (a *API) DeleteDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database error", 500)
 		return
 	}
+	a.Stats.Mismatches.Clear(id)
 	a.Stats.RemoveByMAC(mac)
 	// Changelog is non-critical
 	if claims := getClaims(r); claims != nil {

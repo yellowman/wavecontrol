@@ -5,8 +5,8 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/lib/pq"
 	"github.com/yellowman/wavecontrol/internal/stats"
 )
 
@@ -154,57 +154,17 @@ func (p *Poller) handleMACMismatch(job pollJob, api string, observed []string) p
 	p.store.SetStatusByMAC(job.MAC, job.IP, stats.StatusUnknown, "mac_mismatch", errMsg, false)
 	p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 
+	mismatch := stats.IdentityMismatch{
+		DeviceID: job.DeviceID, ExpectedMAC: expected, ObservedMACs: observed, ObservedIP: job.IP,
+		Source: strings.ToLower(api), ObservedAt: time.Now(), LastError: errMsg,
+	}
+	p.store.Mismatches.Record(mismatch)
 	if p.wsHub != nil {
 		p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), expected, job.IP, map[string]any{
-			"online":        false,
-			"status":        "unknown",
-			"db_status":     "unknown",
-			"status_reason": "mac_mismatch",
-			"last_error":    errMsg,
-			"identity_mismatch": map[string]any{
-				"device_id":     job.DeviceID,
-				"expected_mac":  expected,
-				"observed_macs": observed,
-				"observed_ip":   job.IP,
-				"source":        strings.ToLower(api),
-			},
+			"online": false, "status": "unknown", "db_status": "unknown",
+			"status_reason": "mac_mismatch", "last_error": errMsg, "identity_mismatch": mismatch,
 		})
 	}
-
-	// Persist durable mismatch evidence, not runtime status.
-	p.persistIdentityMismatch(job, api, expected, observed, errMsg)
 	p.updateChildrenStatus(job.DeviceID, "unknown")
-
 	return pollFailed
-}
-
-// persistIdentityMismatch records the observed replacement identity so the UI can
-// present an explicit, auditable "learn replacement MAC" action.
-func (p *Poller) persistIdentityMismatch(job pollJob, api, expected string, observed []string, errMsg string) {
-	if p == nil || p.db == nil || job.DeviceID == 0 || expected == "" || len(observed) == 0 || strings.TrimSpace(job.IP) == "" {
-		return
-	}
-
-	_, err := dbExecCtx(p.db, dbCtxForJob(job, api+"_identity_mismatch"), `
-		INSERT INTO device_identity_mismatches
-		    (device_id, expected_mac, observed_macs, observed_ip, source, observed_at, last_error)
-		VALUES ($1, $2, $3, $4::inet, $5, NOW(), $6)
-		ON CONFLICT (device_id) DO UPDATE SET
-		    expected_mac = EXCLUDED.expected_mac,
-		    observed_macs = EXCLUDED.observed_macs,
-		    observed_ip = EXCLUDED.observed_ip,
-		    source = EXCLUDED.source,
-		    observed_at = NOW(),
-		    last_error = EXCLUDED.last_error`,
-		job.DeviceID, expected, pq.Array(observed), job.IP, strings.ToLower(api), errMsg)
-	if err != nil {
-		log.Printf("WARN: failed to persist identity mismatch for device id=%d host=%s: %v", job.DeviceID, job.IP, err)
-	}
-}
-
-func (p *Poller) clearIdentityMismatch(deviceID int64) {
-	if p == nil || p.db == nil || deviceID == 0 {
-		return
-	}
-	dbExecIgnoreCtx(p.db, dbCtxForDevice(deviceID, "clear_identity_mismatch"), `DELETE FROM device_identity_mismatches WHERE device_id = $1`, deviceID)
 }

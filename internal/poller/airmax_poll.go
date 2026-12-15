@@ -172,6 +172,7 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	}
 
 	// Update memory store - returns true if state changed (offline->online).
+	p.store.Mismatches.Clear(job.DeviceID)
 	becameOnline := p.store.Update(job.IP, deviceStats)
 	p.store.TrackStabilityStatus(job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
 
@@ -212,9 +213,6 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	if becameOnline || hostnameChanged || needsPlatformUpdate {
 		// Device came online or info changed - full sync to DB
 		p.updateAirMAXDeviceInfo(job.DeviceID, job.IP, status, client, deviceStats.MAC)
-		if becameOnline {
-			p.clearIdentityMismatch(job.DeviceID)
-		}
 	}
 	// If already online and nothing changed, no DB write needed
 

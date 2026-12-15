@@ -902,7 +902,7 @@ To prevent this, the poller enforces a **canonical MAC** per poll job:
   - Do **not** apply the stats/peers update to the expected device
   - Mark the expected device unknown with reason `mac_mismatch` **in memory/WebSocket state only**
   - Do **not** advance `last_seen` for the expected device (we did not see it)
-  - Persist `device_identity_mismatches` with expected MAC, observed MAC candidates, observed IP, source, timestamp, and last error
+  - Keep expected MAC, observed candidates, IP, source, observation time and error in memory until a successful poll, explicit replacement, or process restart
   - Broadcast a WebSocket patch containing `identity_mismatch` context for the selected detail pane
   - Log a warning once with IP, expected MAC, and observed MAC candidates
 
@@ -913,7 +913,7 @@ A MAC mismatch is never auto-healed. AP or directly managed STA replacement must
 The operator may resolve a confirmed AP or managed STA swap through `POST /api/wavecontrol/devices/{id}/learn-mac`. The server must:
 
 1. Require editor/administrator permission.
-2. Verify a persisted `device_identity_mismatches` row exists for the device.
+2. Require an observation from this running process. Recheck it at commit so a cleared or superseded warning cannot authorize a replacement.
 3. Verify its expected MAC still matches the current inventory MAC.
 4. Verify the requested new MAC is one of the observed MAC candidates.
 5. Verify the observed IP still matches the device row IP.

@@ -60,6 +60,8 @@ func (d *DeviceStats) CurrentPeers() []*PeerStats {
 
 // Store holds real-time device statistics in memory
 type Store struct {
+	Mismatches IdentityWarnings
+
 	mu      sync.RWMutex
 	devices map[string]*DeviceStats // keyed by MAC (lowercase) when available; devices without MAC are keyed by "ip:<addr>"
 	byMAC   map[string]string       // MAC -> IP lookup (effective management IP)

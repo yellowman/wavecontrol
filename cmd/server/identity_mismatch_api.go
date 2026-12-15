@@ -3,26 +3,16 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/lib/pq"
+	"github.com/yellowman/wavecontrol/internal/stats"
 )
-
-type identityMismatchResponse struct {
-	DeviceID     int64     `json:"device_id"`
-	ExpectedMAC  string    `json:"expected_mac"`
-	ObservedMACs []string  `json:"observed_macs"`
-	ObservedIP   string    `json:"observed_ip"`
-	Source       string    `json:"source,omitempty"`
-	ObservedAt   time.Time `json:"observed_at"`
-	LastError    string    `json:"last_error,omitempty"`
-}
 
 func writeJSONStatus(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -48,31 +38,11 @@ func containsMAC(macs []string, mac string) bool {
 	return false
 }
 
-func scanIdentityMismatch(row *sql.Row, deviceID int64) (*identityMismatchResponse, error) {
-	var observed pq.StringArray
-	var source, lastError sql.NullString
-	var out identityMismatchResponse
-	out.DeviceID = deviceID
-	err := row.Scan(&out.ExpectedMAC, &observed, &out.ObservedIP, &source, &out.ObservedAt, &lastError)
-	if err != nil {
-		return nil, err
+func (a *API) identityMismatch(id int64) *stats.IdentityMismatch {
+	if a == nil || a.Stats == nil {
+		return nil
 	}
-	out.ObservedMACs = make([]string, 0, len(observed))
-	for _, m := range observed {
-		if canon, err := normalizeCanonicalMAC(m); err == nil {
-			out.ObservedMACs = append(out.ObservedMACs, canon)
-		}
-	}
-	if source.Valid {
-		out.Source = source.String
-	}
-	if lastError.Valid {
-		out.LastError = lastError.String
-	}
-	if canon, err := normalizeCanonicalMAC(out.ExpectedMAC); err == nil {
-		out.ExpectedMAC = canon
-	}
-	return &out, nil
+	return a.Stats.Mismatches.Get(id)
 }
 
 func (a *API) GetDeviceIdentityMismatch(w http.ResponseWriter, r *http.Request) {
@@ -84,16 +54,9 @@ func (a *API) GetDeviceIdentityMismatch(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid device id", http.StatusBadRequest)
 		return
 	}
-	mm, err := scanIdentityMismatch(a.DB.QueryRowContext(r.Context(), `
-		SELECT lower(expected_mac), observed_macs, host(observed_ip), source, observed_at, last_error
-		FROM device_identity_mismatches
-		WHERE device_id = $1`, id), id)
-	if err == sql.ErrNoRows {
+	mm := a.identityMismatch(id)
+	if mm == nil {
 		http.Error(w, "identity mismatch not found", http.StatusNotFound)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, mm)
@@ -146,27 +109,15 @@ func (a *API) LearnDeviceMAC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var observed pq.StringArray
-	var expectedMAC, observedIP string
-	var source, lastError sql.NullString
-	var observedAt time.Time
-	err = tx.QueryRowContext(r.Context(), `
-		SELECT lower(expected_mac), observed_macs, host(observed_ip), source, observed_at, last_error
-		FROM device_identity_mismatches
-		WHERE device_id = $1
-		FOR UPDATE`, id).Scan(&expectedMAC, &observed, &observedIP, &source, &observedAt, &lastError)
-	if err == sql.ErrNoRows {
+	mm := a.identityMismatch(id)
+	if mm == nil {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{
 			"error":   "identity_mismatch_not_recorded",
 			"message": "refresh the device to capture the observed replacement MAC before learning it",
 		})
 		return
 	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
+	expectedMAC, observedIP, observed := mm.ExpectedMAC, mm.ObservedIP, mm.ObservedMACs
 	oldCanon, err := normalizeCanonicalMAC(oldMAC.String)
 	if err != nil {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "current_device_mac_invalid"})
@@ -203,11 +154,11 @@ func (a *API) LearnDeviceMAC(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "new_mac_matches_current_mac"})
 		return
 	}
-	if !containsMAC([]string(observed), newCanon) {
+	if !containsMAC(observed, newCanon) {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{
 			"error":         "new_mac_not_observed",
 			"new_mac":       newCanon,
-			"observed_macs": []string(observed),
+			"observed_macs": observed,
 		})
 		return
 	}
@@ -261,10 +212,6 @@ func (a *API) LearnDeviceMAC(w http.ResponseWriter, r *http.Request) {
 		}
 		childParentRefsUpdated, _ = res.RowsAffected()
 	}
-	if _, err := tx.ExecContext(r.Context(), `DELETE FROM device_identity_mismatches WHERE device_id = $1`, id); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
 
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
@@ -280,14 +227,15 @@ func (a *API) LearnDeviceMAC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := a.Stats.Mismatches.CommitIfCurrent(*mm, tx.Commit); errors.Is(err, stats.ErrIdentityChanged) {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "identity_mismatch_stale"})
+		return
+	} else if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	if a.Stats != nil {
-		a.Stats.RemoveByMAC(oldCanon)
-	}
+	a.Stats.RemoveByMAC(oldCanon)
 	if a.WSHub != nil {
 		a.WSHub.BroadcastStatsUpdate(int(id), newCanon, ipAddr.String, map[string]any{
 			"id":                id,
@@ -315,7 +263,7 @@ func (a *API) LearnDeviceMAC(w http.ResponseWriter, r *http.Request) {
 		"hostname":                  hostname.String,
 		"role":                      effectiveRole,
 		"child_parent_refs_updated": childParentRefsUpdated,
-		"observed_at":               observedAt,
+		"observed_at":               mm.ObservedAt,
 	})
 }
 
@@ -328,82 +276,22 @@ func strconvParseID(raw string) (int64, error) {
 }
 
 func (a *API) attachIdentityMismatch(device map[string]any, deviceID int64) {
-	if device == nil || a == nil || a.DB == nil || deviceID == 0 {
+	if device == nil {
 		return
 	}
-	mm, err := scanIdentityMismatch(a.DB.QueryRow(`
-		SELECT lower(expected_mac), observed_macs, host(observed_ip), source, observed_at, last_error
-		FROM device_identity_mismatches
-		WHERE device_id = $1`, deviceID), deviceID)
-	if err == nil && mm != nil {
+	mac, _ := device["mac"].(string)
+	if mm := a.identityMismatch(deviceID); mm != nil && strings.EqualFold(mm.ExpectedMAC, mac) && mm.ObservedIP == device["ip_address"] {
 		device["identity_mismatch"] = mm
 	}
 }
 
 func (a *API) attachIdentityMismatches(devices []map[string]any) {
-	if len(devices) == 0 || a == nil || a.DB == nil {
-		return
-	}
-	ids := make([]int64, 0, len(devices))
-	for _, d := range devices {
-		switch v := d["id"].(type) {
+	for _, device := range devices {
+		switch id := device["id"].(type) {
 		case int64:
-			ids = append(ids, v)
+			a.attachIdentityMismatch(device, id)
 		case int:
-			ids = append(ids, int64(v))
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-
-	rows, err := a.DB.Query(`
-		SELECT device_id, lower(expected_mac), observed_macs, host(observed_ip), source, observed_at, last_error
-		FROM device_identity_mismatches
-		WHERE device_id = ANY($1)`, pq.Array(ids))
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-
-	byID := make(map[int64]*identityMismatchResponse)
-	for rows.Next() {
-		var id int64
-		var expected, observedIP string
-		var observed pq.StringArray
-		var source, lastError sql.NullString
-		var observedAt time.Time
-		if err := rows.Scan(&id, &expected, &observed, &observedIP, &source, &observedAt, &lastError); err != nil {
-			continue
-		}
-		mm := &identityMismatchResponse{DeviceID: id, ExpectedMAC: expected, ObservedIP: observedIP, ObservedAt: observedAt}
-		for _, m := range observed {
-			if canon, err := normalizeCanonicalMAC(m); err == nil {
-				mm.ObservedMACs = append(mm.ObservedMACs, canon)
-			}
-		}
-		if canon, err := normalizeCanonicalMAC(mm.ExpectedMAC); err == nil {
-			mm.ExpectedMAC = canon
-		}
-		if source.Valid {
-			mm.Source = source.String
-		}
-		if lastError.Valid {
-			mm.LastError = lastError.String
-		}
-		byID[id] = mm
-	}
-
-	for _, d := range devices {
-		var id int64
-		switch v := d["id"].(type) {
-		case int64:
-			id = v
-		case int:
-			id = int64(v)
-		}
-		if mm := byID[id]; mm != nil {
-			d["identity_mismatch"] = mm
+			a.attachIdentityMismatch(device, int64(id))
 		}
 	}
 }

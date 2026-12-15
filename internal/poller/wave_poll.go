@@ -312,7 +312,8 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 	}
 
 	// Update memory store - returns true if state changed (offline->online).
-	becameOnline := p.store.Update(job.IP, deviceStats)
+	p.store.Mismatches.Clear(job.DeviceID)
+	p.store.Update(job.IP, deviceStats)
 	p.store.TrackStabilityStatus(job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
 
 	// Only an authoritative AP snapshot may replace peers or mutate child rows.
@@ -374,10 +375,6 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 		}
 	}
 
-	// Only write to DB on state transition or hostname change (not every poll)
-	if becameOnline {
-		p.clearIdentityMismatch(job.DeviceID)
-	}
 	if hostnameChanged {
 		dbExecIgnoreCtx(p.db, dbCtxForJob(job, "wave_update_hostname"), `UPDATE devices SET hostname = $2 WHERE id = $1 AND hostname IS DISTINCT FROM $2`, job.DeviceID, deviceStats.Hostname)
 	}

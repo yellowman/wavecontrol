@@ -346,6 +346,12 @@ export function liveStatusPatch(stats, timestamp) {
     const reason = status === 'online' ? '' : stats.status_reason ?? stats.db_status_reason ?? ''
     patch.status_reason = patch.db_status_reason = reason
   }
+  if (patch.online) {
+    patch.identity_mismatch = null
+    patch.last_error = ''
+  } else if (Object.prototype.hasOwnProperty.call(stats, 'identity_mismatch')) {
+    patch.identity_mismatch = stats.identity_mismatch || null
+  }
   if (stats.last_seen) patch.last_seen = stats.last_seen
   else if (patch.online) {
     const seen = stats.timestamp ?? timestamp
