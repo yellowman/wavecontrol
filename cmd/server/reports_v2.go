@@ -14,7 +14,7 @@ import (
 	"github.com/yellowman/wavecontrol/internal/stats"
 )
 
-const reportSchemaVersion = 2
+const reportSchemaVersion = 3
 
 var reportTypeLabels = map[string]string{
 	"health":      "Network Health",
@@ -309,15 +309,15 @@ func reportPlatformName(key string) string {
 	return key
 }
 
-func reportPlatformMetricType(key string) string {
-	switch key {
-	case "wave60", "wavemlo", "wave":
-		return "throughput"
-	case "ltu", "airmaxac", "airmaxm", "airmax", "af11", "af24", "af2x", "af5x":
-		return "capacity"
-	default:
-		return "unknown"
-	}
+type reportRates struct {
+	TxRate, RxRate int64
+	RateSamples    int
+}
+
+func (r *reportRates) add(w *stats.WirelessStats) {
+	r.TxRate += w.TxRate
+	r.RxRate += w.RxRate
+	r.RateSamples++
 }
 
 type reportSiteAggregate struct {
@@ -333,8 +333,7 @@ type reportSiteAggregate struct {
 	SignalSamples int
 	PoorSignal    int
 	HighCPU       int
-	TxRate        int64
-	RxRate        int64
+	reportRates
 }
 
 // All report types count every inventory row, including devices for which
@@ -401,6 +400,7 @@ func reportSiteRows(aggregates map[string]*reportSiteAggregate) []map[string]any
 			"signal_samples": s.SignalSamples,
 			"poor_signal":    s.PoorSignal,
 			"high_cpu":       s.HighCPU,
+			"rate_samples":   s.RateSamples,
 			"tx_rate":        s.TxRate,
 			"rx_rate":        s.RxRate,
 		})
@@ -752,9 +752,8 @@ func (a *API) buildInventoryReport(ctx context.Context) (map[string]any, error) 
 type reportPlatformAggregate struct {
 	Key         string
 	Name        string
-	MetricType  string
-	TxRate      int64
-	RxRate      int64
+	traffic     reportRates
+	capacity    reportRates
 	APCount     int
 	STACount    int
 	Good        int
@@ -777,6 +776,7 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 func performanceReportData(generatedAt time.Time, inventory []reportInventoryDevice, liveByMAC map[string]*stats.DeviceStats, history []stats.ThroughputSample) map[string]any {
 	peers := indexReportPeers(inventory, liveByMAC)
 	parentNames := make(map[int]string, len(inventory))
+	parentRadios := make(map[int]*stats.WirelessStats)
 	clientCounts := make(map[int]int)
 	inventoryAPs, inventorySTAs := 0, 0
 	for _, device := range inventory {
@@ -786,6 +786,9 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			clientCounts[device.ParentID]++
 		} else {
 			inventoryAPs++
+			if ap := liveByMAC[reportMAC(device.MAC)]; reportLiveStatus(ap) == "online" {
+				parentRadios[device.ID] = &ap.Wireless
+			}
 		}
 	}
 
@@ -797,7 +800,7 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 	measuredClients, poorClients := make(map[int]int), make(map[int]int)
 	metricDevices, signalSamples := 0, 0
 	goodSignal, fairSignal, poorSignal, noSignal := 0, 0, 0, 0
-	var totalTx, totalRx, apTx, apRx, staTx, staRx int64
+	var total, aps, stations reportRates
 	var noReadings stats.DeviceStats
 	signalSum := 0
 
@@ -826,7 +829,7 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 		platform := platformAggregates[platformKey]
 		if platform == nil {
 			platform = &reportPlatformAggregate{
-				Key: platformKey, Name: reportPlatformName(platformKey), MetricType: reportPlatformMetricType(platformKey),
+				Key: platformKey, Name: reportPlatformName(platformKey),
 			}
 			platformAggregates[platformKey] = platform
 		}
@@ -880,6 +883,15 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			}
 		}
 
+		// Keep raw device rates for inspection, but exclude an old station
+		// copy when its inventory parent no longer reports that link.
+		rates := &current.Wireless
+		if current.ParentMAC != "" {
+			rates = &noReadings.Wireless
+			if peer != nil {
+				rates = &stats.WirelessStats{RateType: peer.RateType, TxRate: peer.TxRate, RxRate: peer.RxRate}
+			}
+		}
 		hardware := reportHardwareReadings(current, peer)
 		if hardware.cpu > 80 {
 			site.HighCPU++
@@ -888,7 +900,7 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			"id": device.ID, "ip": device.IP, "hostname": device.DisplayName(), "product": device.Product,
 			"flavor": device.Flavor, "platform": platformKey, "site": siteKey, "region": device.Region,
 			"is_sta": device.IsSTA(), "status": status, "online": status == "online",
-			"tx_rate": current.Wireless.TxRate, "rx_rate": current.Wireless.RxRate,
+			"tx_rate": rates.TxRate, "rx_rate": rates.RxRate, "rate_type": rates.RateType,
 			"signal": radio.Signal, "signal_quality": quality, "capacity": radio.Capacity,
 			"band": radio.Band,
 		}
@@ -907,20 +919,28 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			row["parent_hostname"] = parentNames[device.ParentID]
 		}
 
-		totalTx += current.Wireless.TxRate
-		totalRx += current.Wireless.RxRate
-		site.TxRate += current.Wireless.TxRate
-		site.RxRate += current.Wireless.RxRate
-		platform.TxRate += current.Wireless.TxRate
-		platform.RxRate += current.Wireless.RxRate
+		// The AP and the stations can describe the very same traffic.
+		// Keep role subtotals separate, and count each link once in rollups.
+		included := rates.CountsThroughput(parentRadios[device.ParentID])
+		row["included_in_throughput"] = included
+		if included {
+			total.add(rates)
+			site.add(rates)
+			platform.traffic.add(rates)
+		}
 		if device.IsSTA() {
-			staTx += current.Wireless.TxRate
-			staRx += current.Wireless.RxRate
+			if rates.RateType == stats.RateThroughput {
+				stations.add(rates)
+			}
 			platform.STACount++
 			staDevices = append(staDevices, row)
 		} else {
-			apTx += current.Wireless.TxRate
-			apRx += current.Wireless.RxRate
+			switch rates.RateType {
+			case stats.RateThroughput:
+				aps.add(rates)
+			case stats.RateCapacity:
+				platform.capacity.add(rates)
+			}
 			platform.APCount++
 			apDevices = append(apDevices, row)
 		}
@@ -951,6 +971,7 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 		}
 		return getString(capacityRisk[i], "hostname") < getString(capacityRisk[j], "hostname")
 	})
+	capacityRiskCount := len(capacityRisk)
 	if len(capacityRisk) > 50 {
 		capacityRisk = capacityRisk[:50]
 	}
@@ -991,9 +1012,16 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 		if platform.SignalCount > 0 {
 			avgSignal = platform.SignalSum / platform.SignalCount
 		}
+		rates, metric := platform.traffic, stats.RateThroughput
+		if rates.RateSamples == 0 {
+			rates, metric = platform.capacity, stats.RateCapacity
+		}
+		if rates.RateSamples == 0 {
+			metric = "unknown"
+		}
 		row := map[string]any{
-			"key": key, "name": platform.Name, "metric_type": platform.MetricType,
-			"tx_rate": platform.TxRate, "rx_rate": platform.RxRate,
+			"key": key, "name": platform.Name, "metric_type": metric,
+			"tx_rate": rates.TxRate, "rx_rate": rates.RxRate, "rate_samples": rates.RateSamples,
 			"ap_count": platform.APCount, "sta_count": platform.STACount,
 			"good": platform.Good, "fair": platform.Fair, "poor": platform.Poor,
 			"no_signal": platform.NoSignal, "avg_signal": avgSignal,
@@ -1008,8 +1036,9 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 	}
 	data := baseReportData("performance", generatedAt)
 	data["summary"] = map[string]any{
-		"total_tx_rate": totalTx, "total_rx_rate": totalRx,
-		"ap_tx_rate": apTx, "ap_rx_rate": apRx, "sta_tx_rate": staTx, "sta_rx_rate": staRx,
+		"total_tx_rate": total.TxRate, "total_rx_rate": total.RxRate, "rate_samples": total.RateSamples,
+		"capacity_risk_count": capacityRiskCount,
+		"ap_tx_rate":          aps.TxRate, "ap_rx_rate": aps.RxRate, "sta_tx_rate": stations.TxRate, "sta_rx_rate": stations.RxRate,
 		"avg_signal": avgSignal, "device_count": len(inventory),
 		"metrics_device_count": metricDevices, "ap_count": len(apDevices), "sta_count": len(staDevices),
 		"inventory_ap_count": inventoryAPs, "inventory_sta_count": inventorySTAs,
@@ -1154,7 +1183,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 		}
 
 	case "performance":
-		if err := write("Type", "Hostname", "IP", "Site", "Parent AP", "Product", "Flavor", "Platform", "Band", "Status", "Online", "TX Rate bps", "RX Rate bps", "Signal dBm", "Signal Quality", "Capacity bps", "CPU %", "RAM %", "Last Seen", "Signal Source"); err != nil {
+		if err := write("Type", "Hostname", "IP", "Site", "Parent AP", "Product", "Flavor", "Platform", "Band", "Status", "Online", "TX Rate bps", "RX Rate bps", "Signal dBm", "Signal Quality", "Capacity bps", "CPU %", "RAM %", "Last Seen", "Signal Source", "Rate Type", "Included in Throughput"); err != nil {
 			return err
 		}
 		devices := append([]any{}, getSlice(reportData, "ap_devices")...)
@@ -1172,6 +1201,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 				anyToString(device["online"]), anyToString(device["tx_rate"]), anyToString(device["rx_rate"]),
 				anyToString(device["signal"]), getString(device, "signal_quality"), anyToString(device["capacity"]),
 				anyToString(device["cpu"]), anyToString(device["ram"]), reportLastSeenCSV(device["last_seen"]), getString(device, "signal_source"),
+				getString(device, "rate_type"), anyToString(device["included_in_throughput"]),
 			); err != nil {
 				return err
 			}

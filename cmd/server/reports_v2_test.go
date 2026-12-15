@@ -377,3 +377,52 @@ func TestPerformanceUsesCurrentStationReceiverAndResources(t *testing.T) {
 		t.Errorf("direct station reading = %#v", station)
 	}
 }
+
+func TestPerformanceCountsTrafficOnceAndLabelsCapacity(t *testing.T) {
+	t.Parallel()
+	inventory := []reportInventoryDevice{
+		{ID: 2, MAC: "sta", ParentID: 1, Platform: "wave"},
+		{ID: 1, MAC: "ap", Platform: "wave"},
+		{ID: 3, MAC: "cap", Platform: "airmax"},
+		{ID: 4, MAC: "link", ParentID: 3, Platform: "airmax"},
+		{ID: 5, MAC: "ltu", Platform: "ltu"},
+		{ID: 6, MAC: "peer", ParentID: 5, Platform: "ltu"},
+	}
+	sample := func(kind string, tx, rx int64) *stats.DeviceStats {
+		return &stats.DeviceStats{Status: stats.StatusOnline, Wireless: stats.WirelessStats{RateType: kind, TxRate: tx, RxRate: rx}}
+	}
+	live := map[string]*stats.DeviceStats{
+		"ap": sample(stats.RateThroughput, 100, 50), "sta": sample(stats.RateThroughput, 99, 50),
+		"cap": sample(stats.RateCapacity, 8000, 9000), "link": sample(stats.RateLink, 400, 600),
+		"ltu": sample("", 0, 0), "peer": sample(stats.RateThroughput, 20, 10),
+	}
+	data := performanceReportData(time.Now(), inventory, live, nil)
+	summary := getMap(data, "summary")
+	site := data["site_summary"].([]map[string]any)[0]
+	if summary["total_tx_rate"] != int64(120) || summary["total_rx_rate"] != int64(60) || summary["rate_samples"] != 2 ||
+		summary["sta_tx_rate"] != int64(119) || summary["ap_tx_rate"] != int64(100) ||
+		site["tx_rate"] != int64(120) || site["rx_rate"] != int64(60) || site["rate_samples"] != 2 {
+		t.Errorf("summary = %v, site = %v", summary, site)
+	}
+	platforms := data["platform_breakdown"].(map[string]map[string]any)
+	if wave := platforms["wave"]; wave["tx_rate"] != int64(100) || wave["metric_type"] != "throughput" {
+		t.Errorf("Wave = %v", wave)
+	}
+	if ltu := platforms["ltu"]; ltu["tx_rate"] != int64(20) || ltu["metric_type"] != "throughput" {
+		t.Errorf("LTU = %v", ltu)
+	}
+	if cap := platforms["airmax"]; cap["tx_rate"] != int64(8000) || cap["metric_type"] != "capacity" {
+		t.Errorf("airMAX = %v", cap)
+	}
+
+	// An idle counter is a measurement. A missing counter is not.
+	idle := []reportInventoryDevice{{ID: 7, MAC: "idle"}}
+	live["idle"] = sample(stats.RateThroughput, 0, 0)
+	if got := getMap(performanceReportData(time.Now(), idle, live, nil), "summary")["rate_samples"]; got != 1 {
+		t.Errorf("idle = %v", got)
+	}
+	live["idle"] = sample("", 0, 0)
+	if got := getMap(performanceReportData(time.Now(), idle, live, nil), "summary")["rate_samples"]; got != 0 {
+		t.Errorf("missing = %v", got)
+	}
+}

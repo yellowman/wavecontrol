@@ -195,6 +195,9 @@ func (p *Poller) parseStats(data []byte, platform string) (*stats.DeviceStats, [
 		// Link quality
 		if lq, ok := wireless["linkQuality"].(map[string]any); ok {
 			if counters, ok := lq["counters"].(map[string]any); ok {
+				if counters["txRate"] != nil || counters["rxRate"] != nil {
+					ds.Wireless.RateType = stats.RateThroughput
+				}
 				ds.Wireless.TxRate = int64(getFloat(counters, "txRate"))
 				ds.Wireless.RxRate = int64(getFloat(counters, "rxRate"))
 			}
@@ -445,6 +448,9 @@ func (p *Poller) parsePeer(pm map[string]any, platform string, radioSlotByID map
 	if counters, ok := common["counters"].(map[string]any); ok {
 		peer.TxBytes = int64(getFloat(counters, "txBytes"))
 		peer.RxBytes = int64(getFloat(counters, "rxBytes"))
+		if counters["txRate"] != nil || counters["rxRate"] != nil {
+			peer.RateType = stats.RateThroughput
+		}
 		peer.TxRate = int64(getFloat(counters, "txRate"))
 		peer.RxRate = int64(getFloat(counters, "rxRate"))
 		peer.TxPackets = int64(getFloat(counters, "txPackets"))

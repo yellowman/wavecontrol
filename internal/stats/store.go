@@ -192,11 +192,21 @@ type OrientationStats struct {
 	Roll24 float64 `json:"roll24,omitempty"` // 24h average
 }
 
+// The same API rate fields carry different measurements on different
+// protocols. Preserve the values for device views and track their source
+// internally so nominal rates never contribute to measured traffic.
+const (
+	RateThroughput = "throughput"
+	RateCapacity   = "capacity"
+	RateLink       = "link_rate"
+)
+
 type WirelessStats struct {
 	ServiceUptime   int64 `json:"service_uptime"`
 	ServiceDowntime int64 `json:"service_downtime"`
 
 	// Aggregate link quality
+	RateType  string     `json:"-"`
 	TxRate    int64      `json:"tx_rate"`
 	RxRate    int64      `json:"rx_rate"`
 	LinkScore *LinkScore `json:"link_score,omitempty"`
@@ -400,12 +410,13 @@ type PeerStats struct {
 	RemoteSignalPerChain []int  `json:"remote_signal_per_chain,omitempty"`
 
 	// Counters
-	TxBytes   int64 `json:"tx_bytes"`
-	RxBytes   int64 `json:"rx_bytes"`
-	TxRate    int64 `json:"tx_rate"`
-	RxRate    int64 `json:"rx_rate"`
-	TxPackets int64 `json:"tx_packets"`
-	RxPackets int64 `json:"rx_packets"`
+	RateType  string `json:"-"`
+	TxBytes   int64  `json:"tx_bytes"`
+	RxBytes   int64  `json:"rx_bytes"`
+	TxRate    int64  `json:"tx_rate"`
+	RxRate    int64  `json:"rx_rate"`
+	TxPackets int64  `json:"tx_packets"`
+	RxPackets int64  `json:"rx_packets"`
 
 	// Traffic shaping (if configured)
 	DLRateLimit int64 `json:"dl_rate_limit,omitempty"`
@@ -516,11 +527,12 @@ type MCSStats struct {
 
 // ThroughputSample holds a point-in-time network throughput measurement
 type ThroughputSample struct {
-	Timestamp time.Time `json:"timestamp"`
-	TxRate    int64     `json:"tx_rate"`
-	RxRate    int64     `json:"rx_rate"`
-	Online    int       `json:"online"`
-	Offline   int       `json:"offline"`
+	RateSamples int       `json:"rate_samples"`
+	Timestamp   time.Time `json:"timestamp"`
+	TxRate      int64     `json:"tx_rate"`
+	RxRate      int64     `json:"rx_rate"`
+	Online      int       `json:"online"`
+	Offline     int       `json:"offline"`
 }
 
 // StabilityStats tracks flapping and reboots for a device
@@ -867,7 +879,8 @@ func (s *Store) UpdatePeers(apMAC, apIP string, peers []*PeerStats) map[string]s
 		sta.ParentMAC = apMAC
 		sta.Uptime = peer.Uptime
 
-		// Copy throughput rates
+		// Keep the rate provenance when materializing a station from its AP.
+		sta.Wireless.RateType = peer.RateType
 		sta.Wireless.TxRate = peer.TxRate
 		sta.Wireless.RxRate = peer.RxRate
 
@@ -1463,30 +1476,58 @@ func (s *Store) SetStaleTimeout(d time.Duration) {
 	s.staleTimeout = d
 }
 
-// RecordThroughputSample records current network throughput to history
+// CountsThroughput selects one source per AP. Some platforms provide
+// traffic only in peer counters and leave the AP total empty or at zero.
+func (w *WirelessStats) CountsThroughput(parent *WirelessStats) bool {
+	if w.RateType != RateThroughput {
+		return false
+	}
+	return parent == nil || parent.RateType != RateThroughput || (parent.TxRate == 0 && parent.RxRate == 0)
+}
+
+// RecordThroughputSample records current network throughput to history.
 func (s *Store) RecordThroughputSample() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	var totalTx, totalRx int64
-	var online, offline int
-
-	for _, stats := range s.devices {
-		if stats.Online {
-			online++
-			totalTx += stats.Wireless.TxRate
-			totalRx += stats.Wireless.RxRate
-		} else {
+	var online, offline, samples int
+	add := func(w, parent *WirelessStats) {
+		if w.CountsThroughput(parent) {
+			totalTx += w.TxRate
+			totalRx += w.RxRate
+			samples++
+		}
+	}
+	for _, d := range s.devices {
+		if !d.Online {
 			offline++
+			continue
+		}
+		online++
+		if d.ParentMAC != "" {
+			continue
+		}
+		add(&d.Wireless, nil)
+		// Select only stations that still appear in this AP's latest poll.
+		for _, peer := range d.Peers {
+			if peer == nil || d.MAC == "" {
+				continue
+			}
+			sta := s.devices[NormalizeMAC(peer.MAC)]
+			if sta != nil && sta.Online && sta.ParentMAC == d.MAC {
+				add(&sta.Wireless, &d.Wireless)
+			}
 		}
 	}
 
 	sample := ThroughputSample{
-		Timestamp: time.Now(),
-		TxRate:    totalTx,
-		RxRate:    totalRx,
-		Online:    online,
-		Offline:   offline,
+		RateSamples: samples,
+		Timestamp:   time.Now(),
+		TxRate:      totalTx,
+		RxRate:      totalRx,
+		Online:      online,
+		Offline:     offline,
 	}
 
 	s.throughputHistory[s.throughputIndex] = sample

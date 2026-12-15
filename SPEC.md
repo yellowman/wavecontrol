@@ -4027,6 +4027,11 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 - STA signal grading uses 60 GHz thresholds for 60 GHz links and the standard 5 GHz/LTU thresholds for other supported bands.
 - Offender, weak-signal, chain, RX-mismatch, capacity-risk, flap, and reboot lists are deterministically severity-ranked.
 
+**Performance rates (report version 3):**
+- Network and site throughput include traffic counters only. Use the online AP total when it carries traffic, otherwise use its station counters. Use the same rule for the throughput history. A measured zero remains distinguishable from no samples.
+- AP and STA subtotals describe their respective counters and can overlap. The per-device rows and CSV retain reported rates, their type and whether the row contributed to throughput. Platform totals show throughput where available or explicitly labeled AP capacity. Radio link rates and airMAX capacity are excluded from traffic totals.
+- The full count of capacity-risk APs is stored before limiting the list to 50. The missing-metric list includes up to 100 devices.
+
 **Performance history:**
 - The stats store retains approximately 60 samples, nominally 30 minutes at a 30-second interval.
 - `performance` generation copies that ring into `throughput_history` inside the report JSON.

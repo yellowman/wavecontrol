@@ -324,6 +324,7 @@ func (p *Poller) convertAirMAXStats(status *airmax.Status) *stats.DeviceStats {
 
 	// Polling/AirMAX stats
 	if polling := status.Wireless.GetPollingInfo(); polling != nil {
+		ds.Wireless.RateType = stats.RateCapacity
 		ds.Wireless.TxRate = int64(polling.DCap * 1000) // Convert to bps
 		ds.Wireless.RxRate = int64(polling.UCap * 1000)
 	}
@@ -440,6 +441,10 @@ func (p *Poller) convertAirMAXPeers(status *airmax.Status) []*stats.PeerStats {
 			TxPackets:  sta.GetTXPackets(),
 			RxPackets:  sta.GetRXPackets(),
 			Uptime:     sta.GetUptime(),
+		}
+
+		if peer.TxRate > 0 || peer.RxRate > 0 {
+			peer.RateType = stats.RateLink
 		}
 
 		// Per-chain signal for the airMAX radio
