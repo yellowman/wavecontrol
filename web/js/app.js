@@ -1,14 +1,14 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=22'
+import { store } from './store.js?v=23'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from './report-data.js?v=2'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=77'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=78'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=22'
+} from './virtual-integration.js?v=23'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'

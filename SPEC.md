@@ -5135,10 +5135,11 @@ Devices using the Wave API (Wave, Wave MLO, LTU) are detected primarily by firmw
 
 | Prefix | Platform | Notes |
 |--------|----------|-------|
-| `GMC.`, `GMP.`, `MGMP.`, `MW.` | wave | Wave API devices (includes classic Wave and Wave MLO). **Radio-band assignment must be inferred from API payloads** (do not hardcode 60/5 based on prefix). |
+| `GMC.`, `GMP.`, `MGMP.`, `GP.`, `MW.` | wave | Wave API devices include AF60 and Wave MLO. Match firmware before using a model prefix. **Radio-band assignment must be inferred from API payloads** (do not hardcode 60/5 based on prefix). |
 | `AFLTU`, `AFLTUROCKET`, `AF5XHD` | ltu | LTU API devices. Single 5 GHz radio. |
 
 **Why this matters:**
+- AF60 stations use the Wave API even with an AF model prefix. Other airFiber models still use their own firmware families.
 - Classic Wave devices generally have **60 GHz main + 5 GHz backup** radios (older mapping: `main→60`, `backup→5`).
 - Wave MLO devices (MLO5/MLO6) expose **two radios without 60 GHz** (e.g., 5+5 or 5+6), and may still use firmware prefixes like `MW.`.
 - Therefore: **never assume `id == "main"` implies 60 GHz**. Infer the band from the radio data itself.

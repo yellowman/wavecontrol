@@ -1,4 +1,4 @@
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=22'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=23'
 import { api } from './api.js?v=28'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
@@ -12,7 +12,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=22'
+} from './virtual-integration.js?v=23'
 
 
 async function requestConfirmation(message, options = {}) {

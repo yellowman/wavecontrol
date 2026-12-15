@@ -46,6 +46,21 @@ test('dashboard includes every category by default and matches any selected band
   assert.deepEqual(store.filteredDevices, devices)
 })
 
+test('AF60 stations use the Wave 60 selection even with an older airMAX inventory label', async () => {
+  const { store } = await import('../web/js/store.js?af60')
+  const station = { id: 1, platform: 'airmax', model: 'AF60-HD', flavor: 'GMP' }
+  const other = { id: 2, platform: 'airmax', model: 'AF11', flavor: 'AF11' }
+  store.set({ devices: [station, other] })
+  store.setDashboardIncluded('types', 'airmax', false)
+  assert.deepEqual(store.filteredDevices, [station, other])
+  store.setDashboardIncluded('types', 'wave60', false)
+  assert.deepEqual(store.filteredDevices, [other])
+  store.resetDashboardInclusions()
+  store.setDashboardIncluded('bands', null, false)
+  store.setDashboardIncluded('bands', 'band60', true)
+  assert.deepEqual(store.filteredDevices, [station])
+})
+
 test('airMAX band selections use the matching AP channel for a station without frequency', () => {
   const ap = { id: 1, platform: 'airmax', product: 'Rocket 2AC Prism', radio_5ghz: { id: 'ath0', frequency: 2432 } }
   const sta = { id: 2, platform: 'airmax', parent_id: 1, radio_5ghz: { id: 'ath0', signal: -76 } }

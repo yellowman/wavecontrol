@@ -357,26 +357,27 @@ func getBool(m map[string]any, key string) bool {
 	return false
 }
 
-func extractFlavor(firmware string) string {
-	parts := strings.Split(firmware, ".")
-	if len(parts) > 0 {
-		prefix := strings.ToUpper(parts[0])
-		switch prefix {
-		// Wave flavors (includes AF60 which uses Wave API)
-		case "GMC", "GMP", "MGMP", "GP", "MW":
-			return prefix
-		// LTU flavors (includes AF5XHD which uses LTU API)
-		case "AFLTUROCKET", "AFLTU", "AF5XHD":
-			return prefix
-		// AirMAX prefixes (AC: XC/WA, M: XM/XW/TI)
-		case "XC", "WA", "2XC", "2WA", "XM", "XW", "TI":
-			return prefix
-		// AirFiber prefixes (AF2/AF3/AF5/AF11 use AirMAX-style API)
-		case "AF11", "AF5X", "AF5U", "AF5", "AF3X", "AF2X":
-			return prefix
-		}
+func firmwarePlatform(flavor string) string {
+	if strings.HasPrefix(flavor, "AFLTU") || strings.HasPrefix(flavor, "AF5XHD") {
+		return "ltu"
+	}
+	switch flavor {
+	case "GMC", "GMP", "MGMP", "GP", "MW":
+		return "wave"
+	case "XC", "WA", "2XC", "2WA", "XM", "XW", "TI",
+		"AF11", "AF5X", "AF5U", "AF5", "AF3X", "AF2X":
+		return "airmax"
 	}
 	return ""
+}
+
+func extractFlavor(firmware string) string {
+	prefix, _, _ := strings.Cut(strings.TrimSpace(firmware), ".")
+	flavor := strings.ToUpper(prefix)
+	if firmwarePlatform(flavor) == "" {
+		return ""
+	}
+	return flavor
 }
 
 // RuntimeConfig holds runtime-configurable poller settings

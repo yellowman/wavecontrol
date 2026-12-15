@@ -58,6 +58,27 @@ func (p *Poller) updateChildrenStatus(apID int64, status string) {
 	}
 }
 
+// AF60 models speak the Wave API. Check the reported firmware family
+// before using the broad AF model fallback for older airFiber radios.
+func peerPlatform(flavor, model, parentPlatform string) string {
+	if platform := firmwarePlatform(flavor); platform != "" {
+		return platform
+	}
+	model = strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(model), "-", ""), " ", "")
+	switch {
+	case strings.HasPrefix(model, "af60"), strings.Contains(model, "airfiber60"):
+		return "wave"
+	case strings.HasPrefix(model, "af5xhd"), strings.Contains(model, "airfiber5xhd"):
+		return "ltu"
+	case strings.HasPrefix(model, "af"), strings.Contains(model, "airfiber"):
+		return "airmax"
+	case parentPlatform != "":
+		return parentPlatform
+	default:
+		return "wave"
+	}
+}
+
 func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges map[string]string) {
 	// Get AP's MAC, site_id, SSID and platform for inheritance
 	var apMAC sql.NullString
@@ -100,37 +121,7 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			fwDetect = peer.FirmwareFull
 		}
 		flavor := extractFlavor(fwDetect)
-		platform := ""
-		fwLower := strings.ToLower(fwDetect)
-		if strings.HasPrefix(fwLower, "afltu") || strings.HasPrefix(fwLower, "af5xhd") {
-			platform = "ltu"
-		} else if strings.HasPrefix(fwLower, "xc.") || strings.HasPrefix(fwLower, "2xc.") ||
-			strings.HasPrefix(fwLower, "wa.") || strings.HasPrefix(fwLower, "2wa.") ||
-			strings.HasPrefix(fwLower, "xm.") || strings.HasPrefix(fwLower, "xw.") ||
-			strings.HasPrefix(fwLower, "ti.") {
-			platform = "airmax"
-		} else if strings.HasPrefix(fwLower, "af11.") || strings.HasPrefix(fwLower, "af5x.") ||
-			strings.HasPrefix(fwLower, "af5u.") || strings.HasPrefix(fwLower, "af5.") ||
-			strings.HasPrefix(fwLower, "af3x.") || strings.HasPrefix(fwLower, "af2x.") {
-			platform = "airmax" // AirFiber with prefixed firmware
-		} else {
-			// Check model name for AirFiber with plain "v4.x" firmware
-			modelLower := strings.ToLower(peer.Model)
-			if strings.Contains(modelLower, "airfiber") || strings.HasPrefix(modelLower, "af") {
-				platform = "airmax"
-			}
-		}
-
-		// If platform couldn't be determined from firmware/model, inherit from parent AP
-		// This handles "stuck" STAs that report empty remote data
-		if platform == "" {
-			if apPlatform.Valid && apPlatform.String != "" {
-				platform = apPlatform.String
-				p.logDebug("STA %s: inheriting platform %q from parent AP", peerMAC, platform)
-			} else {
-				platform = "wave" // Final fallback
-			}
-		}
+		platform := peerPlatform(flavor, peer.Model, apPlatform.String)
 
 		// Check if device exists - lookup by MAC
 		var existingID sql.NullInt64

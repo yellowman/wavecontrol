@@ -170,6 +170,7 @@ function detectDeviceType(device) {
 
   if (text.includes('mlo6')) return 'waveMlo6'
   if (text.includes('mlo5')) return 'waveMlo5'
+  if (/^(gmc|gmp|mgmp|gp)$/.test(flavor) || /\b(?:af|airfiber)[ -]?60/.test(text)) return 'wave60'
   if (text.includes('airfiber') || /\baf(2|3|5|11|24|24hd|5u|5x|5xhd)\b/.test(text) || text.includes('11fx')) return 'airfiber'
   if (text.includes('ltu')) return 'ltu'
   if (text.includes('wave')) return 'wave60'
@@ -195,7 +196,7 @@ function getDeviceBands(device) {
     if (/\b2\b|2\.4|2ghz|2ac|\bm2\b/.test(text) || /^2(xc|wa)$/i.test(device?.flavor)) set.add('band2')
     if (/5ac|5x|5u|5ghz|5 g|mlo5/.test(text)) set.add('band5')
     if (!set.size && /rocket|powerbeam|nanobeam|litebeam/.test(text)) set.add('band5')
-    if (/wave|60ghz|60 g/.test(text) && !text.includes('mlo')) set.add('band60')
+    if (/wave|60ghz|60 g|\b(?:af|airfiber)[ -]?60/.test(text) && !text.includes('mlo')) set.add('band60')
     if (/mlo6/.test(text)) set.add('band6')
   }
   return set
