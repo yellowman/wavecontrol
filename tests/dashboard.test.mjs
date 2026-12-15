@@ -32,6 +32,113 @@ test('airMAX focus filters use the matching AP channel for a station without fre
   assert.equal(getLinkRadio({ ...sta, radio_5ghz: { id: 'another' } }).frequency, undefined)
 })
 
+test('hiding radios filters the dashboard without changing inventory, status totals or live station lookups', () => {
+  const ap = { id: 1, online: true }
+  const sta = { id: 2, parent_id: 1, online: true }
+  const other = { id: 3, parent_id: 1, online: false }
+  const devices = [ap, sta, other]
+  store.resetDashboardExclusions()
+  store.set({ devices, currentPage: 'dashboard', selectedDevice: 2, sortColumn: 'hostname', sortDirection: 'desc' })
+  store.setBulkSelected(2, true)
+  store.setBulkSelected(3, true)
+  store.setRadiosHidden([2, 2, 99], true)
+  assert.equal(store.hiddenRadioCount, 1)
+  assert.deepEqual(store.filteredDevices, [ap, other])
+  assert.deepEqual(store.getSTAs(1), [other])
+  assert.deepEqual(store.getInventorySTAs(1), [sta, other])
+  assert.deepEqual(store.bulkSelectedDeviceIds, [3])
+  assert.equal(store.selectedDevice, null)
+  assert.deepEqual(store.counts, { online: 2, offline: 1, unknown: 0 })
+
+  store.setRadiosHidden([1], true)
+  assert.deepEqual(store.aps, [other])
+  store.toggleHiddenRadios()
+  assert.deepEqual(store.filteredDevices, [ap, sta])
+  assert.deepEqual(store.bulkSelectedDeviceIds, [])
+  store.setRadiosHidden([1], false)
+  assert.deepEqual(store.aps, [sta])
+  store.setBulkSelected(2, true)
+  store.setRadiosHidden([2], false)
+  assert.equal(store.reviewingHiddenRadios, false)
+  assert.deepEqual(store.bulkSelectedDeviceIds, [])
+  assert.deepEqual(store.filteredDevices, devices)
+  assert.equal(store.sortColumn, 'hostname')
+  assert.equal(store.sortDirection, 'desc')
+})
+
+test('review shows every hidden radio and restores the working sort and filters on exit', async () => {
+  const { store } = await import('../web/js/store.js?review')
+  const radio = { id: 7, online: false, platform: 'airmax', radio_5ghz: { frequency: 2432 } }
+  const other = { id: 9, online: true }
+  const filters = { online: true, offline: false, unknown: true }
+  store.set({ devices: [radio, other], currentPage: 'devices', treeFilter: 'tower', filters,
+    sortColumn: 'signal_5ghz', sortDirection: 'desc' })
+  store.setRadiosHidden([7], true)
+  store.setDashboardExclusion('types', 'airmax', true)
+  store.setDashboardExclusion('bands', 'band2', true)
+  assert.deepEqual(store.filteredDevices, [other])
+  assert.equal(store.dashboardExclusionCount, 3)
+  store.toggleHiddenRadios()
+  assert.deepEqual(store.filteredDevices, [radio])
+  assert.equal(store.treeFilter, '')
+  store.set({ sortColumn: 'ip', sortDirection: 'asc' })
+  store.toggleHiddenRadios()
+  assert.equal(store.sortColumn, 'signal_5ghz')
+  assert.equal(store.sortDirection, 'desc')
+  assert.equal(store.treeFilter, 'tower')
+  assert.deepEqual(store.filters, filters)
+  assert.equal(store.hiddenRadioCount, 1)
+
+  store.toggleHiddenRadios()
+  store.set({ currentPage: 'map' })
+  assert.equal(store.reviewingHiddenRadios, false)
+  assert.deepEqual(store.dashboardScopedDevices, [radio, other])
+  store.set({ currentPage: 'dashboard' })
+  store.restoreAllRadios()
+  assert.equal(store.dashboardExclusions.types.airmax, true)
+  assert.equal(store.dashboardExclusions.bands.band2, true)
+  assert.equal(store.hiddenRadioCount, 0)
+  store.setRadiosHidden([9], true)
+  store.resetDashboardExclusions()
+  assert.equal(store.dashboardExclusionCount, 0)
+  assert.deepEqual(store.dashboardScopedDevices, [radio, other])
+})
+
+test('hide lists survive a reload by inventory ID, stay local to each account and ignore removed radios', async t => {
+  const storage = new Map()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value)
+  } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete globalThis.localStorage
+  })
+
+  const user = { id: 11 }
+  const devices = [{ id: 7, hostname: 'old', ip_address: '192.0.2.1' }, { id: 8 }]
+  const first = (await import('../web/js/store.js?first')).store
+  first.set({ user, devices })
+  first.setRadiosHidden([7], true)
+  first.toggleHiddenRadios()
+  first.set({ user: null, devices: [] })
+
+  const reloaded = (await import('../web/js/store.js?reload')).store
+  const renamed = { id: 7, hostname: 'new', ip_address: '192.0.2.99' }
+  reloaded.set({ user: { id: 12 }, devices: [renamed, devices[1]] })
+  assert.equal(reloaded.hiddenRadioCount, 0)
+  reloaded.set({ user })
+  assert.equal(reloaded.reviewingHiddenRadios, false)
+  assert.deepEqual(reloaded.filteredDevices, [devices[1]])
+  reloaded.toggleHiddenRadios()
+  assert.deepEqual(reloaded.filteredDevices, [renamed])
+  reloaded.set({ devices: [devices[1]] })
+  assert.equal(reloaded.reviewingHiddenRadios, false)
+  assert.equal(reloaded.hiddenRadioCount, 0)
+  assert.deepEqual(reloaded.filteredDevices, [devices[1]])
+})
+
 test('virtual rows use the page viewport below both sticky headers', t => {
   globalThis.window = { innerHeight: 760 }
   t.after(() => { delete globalThis.window })

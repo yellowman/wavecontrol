@@ -1,4 +1,4 @@
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=18'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=19'
 import { api } from './api.js?v=28'
 import { 
   VirtualTable, 
@@ -8,7 +8,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=18'
+} from './virtual-integration.js?v=19'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -129,38 +129,33 @@ const DASHBOARD_SCOPE_TYPE_OPTIONS = [
 
 const DASHBOARD_SCOPE_BAND_OPTIONS = Object.entries(RADIO_BAND_LABELS).map(([key, label]) => ({ key, label }))
 
-function countActiveDashboardScope(exclusions = store.dashboardExclusions) {
-  if (!exclusions) return 0
-  return [...Object.values(exclusions.types || {}), ...Object.values(exclusions.bands || {})].filter(Boolean).length
-}
-
 function formatDashboardCount(value) {
   return Number(value || 0).toLocaleString()
 }
 
-function getDashboardScopeSummary(visibleCount, totalCount) {
-  const visible = Math.max(0, Number(visibleCount || 0))
-  const total = Math.max(0, Number(totalCount || 0))
-  const hidden = Math.max(0, total - visible)
-  if (hidden > 0) return `${formatDashboardCount(visible)} • ${formatDashboardCount(hidden)} / ${formatDashboardCount(total)}`
-  return `${formatDashboardCount(total)}`
+function hiddenRadiosButton() {
+  const label = store.reviewingHiddenRadios
+    ? 'Back to dashboard'
+    : `View ${formatDashboardCount(store.hiddenRadioCount)} hidden`
+  return `<button type="button" class="js-view-hidden-radios" title="${store.reviewingHiddenRadios ? 'Return to the dashboard without restoring radios' : 'Show only radios you hid'}">${label}</button>`
 }
 
 function buildDashboardScopeFooter(visibleCount, totalCount) {
-  const visible = Math.max(0, Number(visibleCount || 0))
-  const total = Math.max(0, Number(totalCount || 0))
-  const hidden = Math.max(0, total - visible)
-  const compact = getDashboardScopeSummary(visible, total)
-  const title = hidden > 0
-    ? `${formatDashboardCount(visible)} visible, ${formatDashboardCount(hidden)} hidden of ${formatDashboardCount(total)}`
-    : `${formatDashboardCount(total)} total`
-  return `<div class="dashboard-status-foot" title="${escapeAttr(title)}">${escapeHTML(compact)}</div>`
+  const reviewing = store.reviewingHiddenRadios
+  const total = reviewing ? store.hiddenRadioCount : totalCount
+  const visible = formatDashboardCount(visibleCount)
+  const filtered = formatDashboardCount(total - visibleCount)
+  const summary = visibleCount === total ? visible : `${visible} • ${filtered} / ${formatDashboardCount(total)}`
+  const label = reviewing ? `Hidden radios · ${summary}` : summary
+  return `<div class="dashboard-status-foot">
+    <span title="${visible} visible, ${filtered} filtered out">${label}</span>
+    ${store.hiddenRadioCount ? hiddenRadiosButton() : ''}
+  </div>`
 }
 
-
 function buildDashboardScopeControl() {
-  const exclusions = store.dashboardExclusions || { types: {}, bands: {} }
-  const activeCount = countActiveDashboardScope(exclusions)
+  const exclusions = store.dashboardExclusions
+  const activeCount = store.dashboardExclusionCount
   const renderOption = (group, opt) => {
     const active = !!exclusions[group]?.[opt.key]
     return `
@@ -172,13 +167,26 @@ function buildDashboardScopeControl() {
   const titleText = activeCount > 0 ? `Exclude from dashboard · ${activeCount} active` : 'Exclude from dashboard'
   return `
     <div class="dashboard-scope">
-      <button class="btn btn-subtle toolbar-mini-btn js-toggle-dashboard-scope ${activeCount ? 'active' : ''}" title="Focus filters" aria-label="Focus filters" type="button">
+      <button class="btn btn-subtle toolbar-mini-btn js-toggle-dashboard-scope ${activeCount ? 'active' : ''}" title="Focus filters" aria-label="Focus filters" aria-expanded="false" type="button">
         <span class="toolbar-mini-icon">◉</span>
       </button>
       <div class="dashboard-scope-dropdown hidden">
+        ${store.reviewingHiddenRadios ? `
+        <div class="scope-header">
+          <div class="scope-title">Hidden radios · ${formatDashboardCount(store.hiddenRadioCount)}</div>
+          <button type="button" class="scope-reset js-restore-all-radios">Restore all radios</button>
+        </div>
+        <div class="scope-radios">${hiddenRadiosButton()}<span>Your dashboard filters will resume.</span></div>
+        ` : `
         <div class="scope-header">
           <div class="scope-title">${escapeHTML(titleText)}</div>
-          <button class="scope-reset js-reset-dashboard-scope" type="button" title="Turn all exclusions off">Clear all</button>
+          <button class="scope-reset js-reset-dashboard-scope" type="button" title="Clear type and band filters and restore all hidden radios">Clear all</button>
+        </div>
+        <div class="scope-section scope-radios">
+          <div class="scope-section-title">Radios</div>
+          ${store.hiddenRadioCount
+            ? `${hiddenRadiosButton()}<button type="button" class="scope-reset js-restore-all-radios">Restore all radios</button>`
+            : '<span>Check rows or right-click a radio to hide it.</span>'}
         </div>
         <div class="scope-section">
           <div class="scope-section-title">Type</div>
@@ -191,7 +199,7 @@ function buildDashboardScopeControl() {
           <div class="scope-chip-grid">
             ${DASHBOARD_SCOPE_BAND_OPTIONS.map(opt => renderOption('bands', opt)).join('')}
           </div>
-        </div>
+        </div>`}
       </div>
     </div>
   `
@@ -270,11 +278,21 @@ function setupDashboardHeaderHandlers(container) {
       return
     }
 
-    if (e.target.closest('.js-reset-dashboard-scope')) {
+    const restore = e.target.closest('.btn-restore-radio')
+    if (restore) {
       closeMenu()
-      store.resetDashboardExclusions()
-      renderTree()
-      renderDevices(container)
+      store.setRadiosHidden([Number(restore.dataset.id)], false)
+      return
+    }
+
+    const action = e.target.closest('.js-view-hidden-radios, .js-restore-all-radios, .js-reset-dashboard-scope')
+    if (action) {
+      e.preventDefault()
+      e.stopPropagation()
+      closeMenu()
+      if (action.matches('.js-view-hidden-radios')) store.toggleHiddenRadios()
+      else if (action.matches('.js-restore-all-radios')) store.restoreAllRadios()
+      else store.resetDashboardExclusions()
       return
     }
 
@@ -284,9 +302,7 @@ function setupDashboardHeaderHandlers(container) {
       e.stopPropagation()
       const group = scopeChip.dataset.scopeGroup
       const key = scopeChip.dataset.scopeKey
-      store.setDashboardExclusion(group, key, !store.dashboardExclusions?.[group]?.[key])
-      renderTree()
-      renderDevices(container)
+      store.setDashboardExclusion(group, key, !store.dashboardExclusions[group][key])
       // Re-open the scope menu after render so toggles feel responsive.
       showMenu(container.querySelector('.js-toggle-dashboard-scope'))
       return
@@ -350,7 +366,7 @@ export function showToast(message, type = 'info') {
 }
 
 // Render sidebar tree
-export function renderTree(filter = '') {
+export function renderTree(filter = store.treeFilter) {
   const container = document.getElementById('deviceTree')
   if (!container) return
   
@@ -951,7 +967,7 @@ function renderDeviceRowContent(device, cols) {
   const escapedProduct = escapeHTML(device.product || device.model || '-')
   
   return `
-    <td class="cell-checkbox"><input type="checkbox" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} /></td>
+    <td class="cell-checkbox"><input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} /></td>
     ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span></td>` : ''}
     ${cols.name !== false ? `
       <td class="cell-name" title="${deviceName}">
@@ -976,11 +992,19 @@ function renderDeviceRowContent(device, cols) {
     ${cols.distance !== false ? `<td class="cell-distance">${distanceStr}</td>` : ''}
     ${cols.capacity !== false ? `<td class="cell-capacity">${capacityStr}</td>` : ''}
     ${cols.firmware !== false ? `<td class="cell-firmware" title="${firmware}">${firmware}</td>` : ''}
-    <td class="cell-actions">
-      <button class="btn btn-icon-xs btn-refresh" data-id="${device.id}" title="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
-      <button class="btn btn-icon-xs btn-upgrade" data-id="${device.id}" title="Upgrade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg></button>
-      <button class="btn btn-icon-xs btn-danger btn-delete" data-id="${device.id}" title="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
-    </td>
+    <td class="cell-actions">${renderDeviceActions(device, deviceName)}</td>
+  `
+}
+
+function renderDeviceActions(device, deviceName) {
+  if (store.reviewingHiddenRadios) {
+    return `<button class="btn btn-xs btn-secondary btn-restore-radio" type="button" data-id="${device.id}"
+      aria-label="Restore ${deviceName} to dashboard">Restore</button>`
+  }
+  return `
+    <button class="btn btn-icon-xs btn-refresh" data-id="${device.id}" title="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
+    <button class="btn btn-icon-xs btn-upgrade" data-id="${device.id}" title="Upgrade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg></button>
+    <button class="btn btn-icon-xs btn-danger btn-delete" data-id="${device.id}" title="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
   `
 }
 
@@ -1141,7 +1165,7 @@ export function refreshDeviceTableRow(deviceId) {
     if (active.matches('input[type="checkbox"][data-id]')) {
       focusSelector = `input[type="checkbox"][data-id="${active.dataset.id}"]`
     } else if (active.matches('button[data-id]')) {
-      const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete'].find(cls => active.classList.contains(cls))
+      const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete', 'btn-restore-radio'].find(cls => active.classList.contains(cls))
       if (actionClass) focusSelector = `button.${actionClass}[data-id="${active.dataset.id}"]`
     }
   }
@@ -1318,7 +1342,7 @@ function getStaDirectionalInfo(device) {
 
 function summarizeAPDirectional(device) {
   if (!device || device.parent_id) return null
-  const stas = store.getSTAs(device.id) || []
+  const stas = store.getInventorySTAs(device.id)
   const infos = []
   for (const sta of stas) {
     const info = getStaDirectionalInfo(sta)

@@ -107,6 +107,28 @@ function saveDashboardExclusions(exclusions) {
   } catch (_) {}
 }
 
+// Each operator has a local hide list. A renamed radio or a new IP keeps
+// its inventory ID. Switching accounts must not hide someone else's radios.
+function hiddenRadioKey(user) {
+  return `wavecontrol.hiddenRadios.v1.${user.id ?? user.username}`
+}
+
+function loadHiddenRadioIds(user) {
+  if (!user) return new Set()
+  try {
+    const ids = JSON.parse(localStorage.getItem(hiddenRadioKey(user)))
+    if (Array.isArray(ids)) return new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))
+  } catch (_) {}
+  return new Set()
+}
+
+function saveHiddenRadioIds(user, ids) {
+  if (!user) return
+  try {
+    localStorage.setItem(hiddenRadioKey(user), JSON.stringify([...ids]))
+  } catch (_) {}
+}
+
 // Keep these MHz cutoffs in sync with stats.RadioBandLabel. The legacy slot
 // can carry any airMAX/airFiber channel or a second 5 GHz Wave radio.
 export function getRadioBandKey(radio) {
@@ -178,31 +200,35 @@ function getDeviceBands(device) {
   return set
 }
 
-function hasActiveDashboardExclusions(exclusions) {
-  const ex = exclusions || defaultDashboardExclusions()
-  return Object.values(ex.types || {}).some(Boolean) || Object.values(ex.bands || {}).some(Boolean)
+function isDashboard(page) {
+  return page === 'dashboard' || page === 'devices'
 }
 
-function shouldApplyDashboardExclusions() {
-  return ['dashboard', 'devices'].includes(state.currentPage) && hasActiveDashboardExclusions(state.dashboardExclusions)
-}
-
-function isExcludedFromDashboard(device, exclusions = state.dashboardExclusions) {
-  if (!device) return false
-  const ex = exclusions || defaultDashboardExclusions()
+function matchesDashboardExclusion(device, exclusions) {
   const typeKey = detectDeviceType(device)
-  if (typeKey && ex.types?.[typeKey]) return true
-  const bands = getDeviceBands(device)
-  for (const band of bands) {
-    if (ex.bands?.[band]) return true
+  if (typeKey && exclusions.types[typeKey]) return true
+  for (const band of getDeviceBands(device)) {
+    if (exclusions.bands[band]) return true
   }
   return false
 }
 
+// Compile the predicate once per list. Hiding individual radios alone
+// needs only an ID lookup, even on installations with thousands of rows.
+function dashboardFilter() {
+  if (!isDashboard(state.currentPage)) return null
+  const { dashboardExclusions, hiddenRadioIds, reviewingHiddenRadios } = state
+  if (reviewingHiddenRadios) return device => hiddenRadioIds.has(device.id)
+  const hasFilters = Object.values(dashboardExclusions.types).some(Boolean) ||
+    Object.values(dashboardExclusions.bands).some(Boolean)
+  if (!hasFilters && !hiddenRadioIds.size) return null
+  return device => !hiddenRadioIds.has(device.id) &&
+    !(hasFilters && matchesDashboardExclusion(device, dashboardExclusions))
+}
+
 function getDashboardScopedDevices(devices = state.devices) {
-  const list = Array.isArray(devices) ? devices : []
-  if (!shouldApplyDashboardExclusions()) return list
-  return list.filter(d => !isExcludedFromDashboard(d))
+  const matches = dashboardFilter()
+  return matches ? devices.filter(matches) : devices
 }
 
 
@@ -229,6 +255,8 @@ const defaultColumns = {
   firmware: true
 }
 
+const allStatuses = { online: true, offline: true, unknown: true }
+
 let state = {
   user: null,
   settings: {},
@@ -237,11 +265,7 @@ let state = {
   selectedDevice: null,
   bulkSelected: new Set(), // Persists across virtual row recycling/live updates
   currentPage: 'dashboard',
-  filters: {
-    online: true,
-    offline: true,
-    unknown: true
-  },
+  filters: { ...allStatuses },
   searchQuery: '',
   treeFilter: '', // Filter for tree and map
   mismatchesFilter: '',
@@ -252,6 +276,9 @@ let state = {
   groupBy: null, // null, 'site', 'region'
   columns: { ...defaultColumns }, // visible columns
   dashboardExclusions: loadDashboardExclusions(),
+  hiddenRadioIds: new Set(),
+  reviewingHiddenRadios: false,
+  dashboardBeforeReview: null,
   
   // Drilldown lists
   drilldownLists: [],
@@ -289,8 +316,11 @@ export const store = {
   get bulkSelectedDeviceIds() { return Array.from(state.bulkSelected) },
   get currentPage() { return state.currentPage },
   get filters() { return state.filters },
-  get dashboardExclusions() { return state.dashboardExclusions },
   get searchQuery() { return state.searchQuery },
+  get treeFilter() { return state.treeFilter },
+  get dashboardExclusions() { return state.dashboardExclusions },
+  get hiddenRadioCount() { return state.hiddenRadioIds.size },
+  get reviewingHiddenRadios() { return state.reviewingHiddenRadios },
   get treeExpanded() { return state.treeExpanded },
   get sortColumn() { return state.sortColumn },
   get sortDirection() { return state.sortDirection },
@@ -317,14 +347,52 @@ export const store = {
   
   set(updates) {
     const next = { ...state, ...updates }
+    if (updates.user !== undefined) {
+      next.hiddenRadioIds = loadHiddenRadioIds(next.user)
+      next.reviewingHiddenRadios = false
+    }
     // Increment version when devices array changes
     if (updates.devices !== undefined) {
       next.devicesVersion = state.devicesVersion + 1
       rebuildDeviceIndexes(next.devices)
       const validIDs = new Set((Array.isArray(next.devices) ? next.devices : []).map(d => Number(d.id)))
       next.bulkSelected = new Set(Array.from(state.bulkSelected).filter(id => validIDs.has(id)))
+      // A removed radio must not leave the view stuck on an empty hide list.
+      if (next.hiddenRadioIds.size) {
+        const ids = [...next.hiddenRadioIds].filter(id => validIDs.has(id))
+        if (ids.length !== next.hiddenRadioIds.size) next.hiddenRadioIds = new Set(ids)
+      }
     }
+    if (!next.hiddenRadioIds.size || !isDashboard(next.currentPage)) next.reviewingHiddenRadios = false
+    if (updates.hiddenRadioIds !== undefined) saveHiddenRadioIds(next.user, next.hiddenRadioIds)
+    const changedView = next.reviewingHiddenRadios !== state.reviewingHiddenRadios
+    const changedScope = next.dashboardExclusions !== state.dashboardExclusions ||
+      next.hiddenRadioIds !== state.hiddenRadioIds || next.filters !== state.filters
     state = next
+    if (changedView) {
+      // A radio can also match a type, band or status filter. Let the operator
+      // review the entire hide list without losing their dashboard settings.
+      if (state.reviewingHiddenRadios) {
+        const { filters, sortColumn, sortDirection, treeFilter } = state
+        state.dashboardBeforeReview = { filters, sortColumn, sortDirection, treeFilter }
+        state.filters = { ...allStatuses }
+        state.treeFilter = ''
+      } else {
+        Object.assign(state, state.dashboardBeforeReview)
+        state.dashboardBeforeReview = null
+      }
+      state.bulkSelected = new Set()
+      state.selectedDevice = null
+    } else if (changedScope && isDashboard(state.currentPage)) {
+      // Avoid keeping an invisible target checked for a later bulk operation.
+      const matches = dashboardFilter()
+      const inScope = id => {
+        const device = deviceById.get(id)
+        return device && state.filters[getStatus(device)] !== false && (!matches || matches(device))
+      }
+      if (state.selectedDevice && !inScope(state.selectedDevice)) state.selectedDevice = null
+      if (state.bulkSelected.size) state.bulkSelected = new Set([...state.bulkSelected].filter(inScope))
+    }
     if (updates.dashboardExclusions !== undefined) {
       saveDashboardExclusions(state.dashboardExclusions)
     }
@@ -383,50 +451,68 @@ export const store = {
     this.set(partial);
   },
 
-setDashboardExclusion(group, key, value) {
-  const dashboardExclusions = {
-    ...state.dashboardExclusions,
-    [group]: {
-      ...(state.dashboardExclusions?.[group] || {}),
-      [key]: !!value
+  setDashboardExclusion(group, key, value) {
+    const exclusions = state.dashboardExclusions
+    const dashboardExclusions = {
+      ...exclusions,
+      [group]: { ...exclusions[group], [key]: !!value }
     }
-  }
-  this.set({ dashboardExclusions })
-},
+    this.set({ dashboardExclusions })
+  },
 
-resetDashboardExclusions() {
-  this.set({ dashboardExclusions: defaultDashboardExclusions() })
-},
+  resetDashboardExclusions() {
+    this.set({ dashboardExclusions: defaultDashboardExclusions(), hiddenRadioIds: new Set() })
+  },
 
-get dashboardExclusionCount() {
-  const ex = state.dashboardExclusions || defaultDashboardExclusions()
-  return [...Object.values(ex.types || {}), ...Object.values(ex.bands || {})].filter(Boolean).length
-},
+  setRadiosHidden(ids, hidden) {
+    const hiddenRadioIds = new Set(state.hiddenRadioIds)
+    for (const id of ids) {
+      if (hidden && deviceById.has(id)) hiddenRadioIds.add(id)
+      else if (!hidden) hiddenRadioIds.delete(id)
+    }
+    this.set({ hiddenRadioIds })
+  },
 
-isExcludedFromDashboard(device) {
-  return isExcludedFromDashboard(device)
-},
+  restoreAllRadios() {
+    this.set({ hiddenRadioIds: new Set() })
+  },
 
-get dashboardScopedDevices() {
-  return getDashboardScopedDevices(state.devices)
-},
-  
-  // Helper: Get top-level devices for the dashboard tree.
-  //
-  // Normally, APs are top-level (parent_id is null) and STAs are nested.
-  // If a device is explicitly managed (added via Add IP / Add Bulk),
-  // we keep it top-level even if it has a parent_id.
+  toggleHiddenRadios() {
+    this.set({ reviewingHiddenRadios: !state.reviewingHiddenRadios })
+  },
+
+  get dashboardExclusionCount() {
+    const { types, bands } = state.dashboardExclusions
+    return [...Object.values(types), ...Object.values(bands)].filter(Boolean).length + state.hiddenRadioIds.size
+  },
+
+  isExcludedFromDashboard(device) {
+    const matches = dashboardFilter()
+    return !!(device && matches && !matches(device))
+  },
+
+  get dashboardScopedDevices() {
+    return getDashboardScopedDevices()
+  },
+
+  // A hidden AP must not take its unselected stations out of the tree.
   get aps() {
-    return getDashboardScopedDevices(state.devices).filter(d => !d.parent_id || d.managed)
+    const devices = getDashboardScopedDevices()
+    const visibleIds = state.hiddenRadioIds.size && isDashboard(state.currentPage)
+      ? new Set(devices.map(d => d.id)) : null
+    return devices.filter(d => !d.parent_id || d.managed || (visibleIds && !visibleIds.has(d.parent_id)))
   },
-  
-  // Helper: Get STAs for an AP
-  getSTAs(apId) {
+
+  // Polling and diagnostics must still process every station.
+  getInventorySTAs(apId) {
     if (childIndexDirty) rebuildChildIndex(state.devices)
-    const kids = childrenByParentId.get(apId) || []
-    return shouldApplyDashboardExclusions() ? kids.filter(d => !isExcludedFromDashboard(d)) : kids
+    return childrenByParentId.get(apId) || []
   },
-  
+
+  getSTAs(apId) {
+    return getDashboardScopedDevices(this.getInventorySTAs(apId))
+  },
+
   // Helper: Get filtered devices based on status filters
   get filteredDevices() {
     const scoped = getDashboardScopedDevices(state.devices)
@@ -439,9 +525,7 @@ get dashboardScopedDevices() {
     })
   },
   
-  // Header fleet totals are global and must not change when the Dashboard's
-  // optional type/band exclusions are active. Those exclusions affect only
-  // Dashboard rendering; every page reports the same complete-inventory totals.
+  // Header totals always cover the complete inventory, including hidden radios.
   get counts() {
     const counts = { online: 0, offline: 0, unknown: 0 }
     const devices = Array.isArray(state.devices) ? state.devices : []

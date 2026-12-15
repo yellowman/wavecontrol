@@ -9,8 +9,8 @@
 // 4. Re-exports VirtualTable class
 //
 
-import { VirtualTable } from './virtual-table.js?v=10'
-import { store } from './store.js?v=18'
+import { VirtualTable } from './virtual-table.js?v=11'
+import { store } from './store.js?v=19'
 
 // Re-export for components.js
 export { VirtualTable }

@@ -1,11 +1,11 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=18'
+import { store } from './store.js?v=19'
 import { renderDevices, renderTree, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=72'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=73'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=18'
+} from './virtual-integration.js?v=19'
 
 // Debounced renderTree - prevents excessive re-renders with many devices
 let renderTreeTimeout = null
@@ -1056,7 +1056,7 @@ ws.on(msg => {
           const shouldMarkMissing = !!peers || peerCount === 0 || apStatus !== 'online'
           if (!shouldMarkMissing) return
 
-          const children = store.getSTAs(apDevice.id) || []
+          const children = store.getInventorySTAs(apDevice.id)
           for (const sta of children) {
             const m = sta.mac ? String(sta.mac).toLowerCase() : ''
             if (m && peerMacs.has(m)) continue
@@ -11323,21 +11323,6 @@ function deviceMatchesHeaderSearch(device, query) {
   return hostname.includes(query) || ip.includes(query) || mac.includes(query) || product.includes(query)
 }
 
-// Header search is an in-view navigator. Keep its result set aligned with
-// devices the Dashboard can actually reveal after status/scope filters.
-function getDashboardSearchCandidates() {
-  const visibleDevices = Array.isArray(store.filteredDevices) ? store.filteredDevices : []
-  const visibleRootIds = new Set(
-    (store.aps || [])
-      .filter(device => store.filters?.[store.getStatus(device)] !== false)
-      .map(device => device.id)
-  )
-
-  return visibleDevices.filter(device =>
-    !device.parent_id || device.managed || visibleRootIds.has(device.parent_id)
-  )
-}
-
 function performSearch() {
   const query = (searchInput?.value || '').trim().toLowerCase()
   searchMatches = []
@@ -11365,7 +11350,8 @@ function performSearch() {
     // Search only devices the current Dashboard scope/status filters can reveal.
     // Keep track of inventory matches hidden by those filters so the UI does not
     // claim a navigable match and then fail to scroll to it.
-    const candidates = getDashboardSearchCandidates()
+    // Match the table, including visible stations whose AP is hidden.
+    const candidates = store.filteredDevices
     const candidateIds = new Set(candidates.map(d => d.id))
     candidates.forEach(d => {
       if (deviceMatchesHeaderSearch(d, query)) {
@@ -11461,7 +11447,7 @@ function highlightCurrentMatch() {
       // so its selected state is current and so a header search can temporarily
       // reveal a target hidden by the independent sidebar text filter.
       store.set({ selectedDevice: deviceId })
-      renderTree()
+      renderTree('')
 
       // Highlight the tree entry without competing with the table's page scroll.
       const treeNode = document.querySelector(`.tree-node[data-id="${deviceId}"]`)
@@ -11567,11 +11553,32 @@ searchInput?.addEventListener('keydown', e => {
 document.getElementById('searchNext')?.addEventListener('click', searchNext)
 document.getElementById('searchPrev')?.addEventListener('click', searchPrev)
 
-// Re-run search when page changes
+// Both table renderers and the tree use the same Focus settings. Remember
+// the dashboard position while the operator reviews just the hidden radios.
+let dashboardScrollBeforeReview = 0
 store.subscribe((newState, oldState) => {
+  const changedView = newState.reviewingHiddenRadios !== oldState.reviewingHiddenRadios
+  if (changedView) {
+    applyStatusFiltersToUI()
+    if (treeSearch) treeSearch.value = store.treeFilter
+  }
   if (newState.currentPage !== oldState.currentPage) {
-    // Small delay to let the page render
+    renderTree(store.treeFilter)
     setTimeout(performSearch, 50)
+    return
+  }
+  if (!['dashboard', 'devices'].includes(newState.currentPage)) return
+  const changedScope = newState.dashboardExclusions !== oldState.dashboardExclusions ||
+    newState.hiddenRadioIds !== oldState.hiddenRadioIds
+  if (changedView || (changedScope && newState.devicesVersion === oldState.devicesVersion)) {
+    if (changedView && newState.reviewingHiddenRadios) dashboardScrollBeforeReview = window.scrollY
+    renderTree(store.treeFilter)
+    renderDevices(document.getElementById('app'))
+    if (changedView) window.scrollTo(0, newState.reviewingHiddenRadios ? 0 : dashboardScrollBeforeReview)
+  }
+  if (searchInput?.value.trim() && (changedView || changedScope || newState.filters !== oldState.filters)) {
+    clearTimeout(searchDebounce)
+    searchDebounce = setTimeout(performSearch, 0)
   }
 })
 
@@ -12459,6 +12466,10 @@ document.addEventListener('contextmenu', e => {
   const device = store.devices.find(d => d.id === contextDeviceId)
   if (!device) return
   
+  const visibility = contextMenu.querySelector('[data-action="dashboard-visibility"]')
+  visibility.classList.toggle('hidden', !row.closest('.devices-split-view'))
+  visibility.textContent = dashboardVisibilityLabel()
+
   // Show/hide fanout option for APs only
   const fanoutItem = contextMenu.querySelector('[data-action="fanout"]')
   if (fanoutItem) {
@@ -12519,6 +12530,10 @@ contextMenu?.querySelectorAll('.context-item').forEach(item => {
     if (!device) return
     
     switch (action) {
+      case 'dashboard-visibility':
+        changeDashboardVisibility([contextDeviceId])
+        break
+
       case 'refresh':
         try {
           await api.refreshDevice(contextDeviceId)
@@ -12648,6 +12663,18 @@ function getSelectedDeviceIds() {
   return store.bulkSelectedDeviceIds.map(id => Number(id)).filter(id => Number.isFinite(id))
 }
 
+function dashboardVisibilityLabel() {
+  return store.reviewingHiddenRadios ? 'Restore to dashboard' : 'Hide from dashboard'
+}
+
+function changeDashboardVisibility(ids) {
+  if (!ids.length || !['dashboard', 'devices'].includes(store.currentPage)) return
+  store.setRadiosHidden(ids, !store.reviewingHiddenRadios)
+}
+
+const bulkVisibility = document.getElementById('bulkDashboardVisibility')
+bulkVisibility.addEventListener('click', () => changeDashboardVisibility(getSelectedDeviceIds()))
+
 function updateBulkToolbar() {
   const selected = getSelectedDeviceIds()
   const count = selected.length
@@ -12657,6 +12684,8 @@ function updateBulkToolbar() {
   
   if (count > 0) {
     bulkToolbar?.classList.remove('hidden')
+    bulkVisibility.classList.toggle('hidden', !['dashboard', 'devices'].includes(store.currentPage))
+    bulkVisibility.textContent = dashboardVisibilityLabel()
     const countEl = document.getElementById('bulkSelectedCount')
     if (countEl) countEl.textContent = count
   } else {

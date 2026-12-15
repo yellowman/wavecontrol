@@ -304,7 +304,7 @@ export class VirtualTable {
           if (active.matches('input[type="checkbox"][data-id]')) {
             focusSelector = `input[type="checkbox"][data-id="${active.dataset.id}"]`
           } else if (active.matches('button[data-id]')) {
-            const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete'].find(cls => active.classList.contains(cls))
+            const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete', 'btn-restore-radio'].find(cls => active.classList.contains(cls))
             if (actionClass) focusSelector = `button.${actionClass}[data-id="${active.dataset.id}"]`
           }
         }

@@ -8796,6 +8796,11 @@ body.drilldown-active .main-content {
 }
 
 .dashboard-status-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.55rem;
+  max-width: 100%;
   position: sticky;
   bottom: calc(var(--bulk-height, 0px) + 0.35rem);
   margin-left: auto;
@@ -8803,24 +8808,56 @@ body.drilldown-active .main-content {
   width: fit-content;
   padding: 0.22rem 0.5rem;
   border-radius: 999px;
-  background: rgba(18, 22, 27, 0.82);
-  border: 1px solid rgba(255,255,255,0.06);
-  color: var(--text-3);
-  font-size: 0.68rem;
-  letter-spacing: 0.01em;
+  background: var(--bg-1);
+  border: 1px solid var(--border-light);
+  color: var(--text-2);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
   z-index: 2;
-  pointer-events: none;
 }
+
+.js-view-hidden-radios {
+  background: var(--accent-alpha);
+  border: 1px solid rgba(var(--cyan-rgb), 0.4);
+  border-radius: 999px;
+  color: var(--cyan);
+  cursor: pointer;
+  padding: 0.3rem 0.55rem;
+  font-weight: 600;
+  font-size: 0.75rem;
+}
+
+.js-view-hidden-radios:is(:hover, :focus-visible) {
+  border-color: var(--cyan);
+  color: var(--text-0);
+}
+
+.scope-radios {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  text-transform: none;
+  white-space: normal;
+  font-weight: 400;
+  font-size: 0.77rem;
+  color: var(--text-1);
+}
+
+.scope-radios .scope-section-title { margin: 0 auto 0 0; }
 
 .dashboard-scope-dropdown {
   position: fixed;
   right: 0;
   top: calc(100% + 0.4rem);
   width: min(430px, 78vw);
+  text-align: left;
+  white-space: normal;
+  text-transform: none;
   padding: 0.75rem;
   border-radius: 12px;
-  border: 1px solid rgba(255,255,255,0.08);
-  background: rgba(18, 22, 27, 0.96);
+  border: 1px solid var(--border-light);
+  background: var(--bg-1);
   box-shadow: 0 18px 44px rgba(0,0,0,0.35);
   z-index: 2000;
 }
@@ -8832,9 +8869,9 @@ body.drilldown-active .main-content {
 }
 
 .scope-chip-btn {
-  border: 1px solid rgba(255,255,255,0.08);
-  background: rgba(255,255,255,0.03);
-  color: var(--text-2);
+  border: 1px solid var(--border-light);
+  background: var(--bg-2);
+  color: var(--text-1);
   cursor: pointer;
   font-size: 0.74rem;
   transition: all 0.12s ease;
@@ -8843,8 +8880,8 @@ body.drilldown-active .main-content {
 }
 
 .scope-chip-btn:hover {
-  border-color: rgba(var(--cyan-rgb), 0.35);
-  color: var(--text-1);
+  border-color: var(--cyan);
+  color: var(--text-0);
 }
 
 .scope-chip-btn.active {
@@ -8860,7 +8897,9 @@ body.drilldown-active .main-content {
   font-size: 0.72rem;
   cursor: pointer;
 }
-.scope-reset:hover { color: var(--text-1); }
+.dashboard-scope-dropdown .scope-reset,
+.dashboard-scope-dropdown .scope-section-title { color: var(--text-2); }
+.dashboard-scope-dropdown .scope-reset:hover { color: var(--text-0); }
 
 .column-menu {
   position: relative;

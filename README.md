@@ -34,6 +34,12 @@ The device tree, table, and host details share one page scrollbar. Columns wrap 
 
 Above 500 devices, the table renders the visible rows and a buffer on each side. Search, sorting, and filtering use the full inventory in memory. The browser batches WebSocket updates to keep scrolling responsive.
 
+### Hide radios while sorting
+
+Right-click a radio and choose **Hide from dashboard**, or check several rows and use the same action on the bulk toolbar. The dashboard remembers the hidden radios for your account in this browser. Hiding an AP leaves its stations visible unless you also hide them. Polling, alerts, reports, and fleet totals stay unchanged.
+
+Click **View N hidden** beside the row count or in **Focus** (◉) to review just those radios. Use **Restore** on a row, check several and choose **Restore to dashboard**, or choose **Restore all radios** in Focus. **Back to dashboard** keeps the remaining radios hidden and returns to your previous sort and filters.
+
 ### Memory-Efficient Architecture
 
 - **Static data in PostgreSQL**: Device inventory, credentials, firmware versions

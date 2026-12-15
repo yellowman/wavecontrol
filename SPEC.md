@@ -2064,6 +2064,7 @@ Please provide full JSON responses from:
 ### Device Table Actions
 
 **Single Device (right-click):**
+- Hide from dashboard or restore to dashboard
 - Refresh - Force immediate poll
 - View Details - Open detail panel
 - Upgrade Firmware - Open upgrade dialog
@@ -2072,6 +2073,7 @@ Please provide full JSON responses from:
 - Delete - Remove from inventory
 
 **Multiple Devices (multi-select + right-click or toolbar):**
+- Hide or restore the checked radios from the bulk toolbar
 - Refresh All - Poll all selected
 - Upgrade All - Upgrade selected devices (opens dialog)
 - Fanout All - Fanout upgrade all selected APs
@@ -5377,12 +5379,11 @@ When a device successfully responds to a different protocol than expected, the p
   - Wave MLO6
 - Users can also exclude frequency bands from the dashboard view:
   - 900 MHz, 2.4 GHz, 3 GHz, 5 GHz, 6 GHz, 11 GHz, 16 GHz, 24 GHz, 60 GHz
-- Exclusions apply to:
-  - the main dashboard/devices list
-  - the left-hand tree while on dashboard/devices
-  - dashboard status counts while on dashboard/devices
-- Exclusions are client-side view controls and must not mutate server state.
-
+- Individual radio exclusions use inventory IDs saved locally per signed-in user. Both the context menu and bulk toolbar support hiding and restoring radios.
+- Apply exclusions before sorting to the table, dashboard tree, row counts, and header search results. Hiding only a parent leaves its stations available as tree roots.
+- The Focus menu and the row count both open a temporary view of the hidden radios. Opening it pauses dashboard exclusions and starts with all statuses visible. Leaving it restores the previous sort, tree filter, and status filters. Bulk selections stay within their view.
+- Restoring all radios keeps type and band exclusions. Clear all removes all three kinds of exclusions.
+- Fleet totals, other pages, live status processing, alerts, and reports continue to use the full inventory. Hiding a radio never changes server state.
 
 ## Dashboard focus filters
 - The dashboard/devices view includes a compact top-right focus control for exclusion filters and a compact column-menu control.
