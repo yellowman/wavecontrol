@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -287,6 +288,7 @@ func main() {
 		Handler:           r,
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -914,10 +916,12 @@ func buildRouter(db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwServic
 	// API
 	api := NewAPI(db, jwtSecret, statsStore, fwService, devicePoller, wsHub, jobScheduler, jobRunner, ultraDebug, tlsManager, bulkOps, alertManager, secretStore)
 	r.Route("/api/wavecontrol", func(apiR chi.Router) {
+		apiR.Use(limitAPIBody)
+
 		// Public endpoints (60s timeout)
 		apiR.Group(func(pub chi.Router) {
 			pub.Use(chimw.Timeout(60 * time.Second))
-			pub.Post("/auth/login", api.Login)
+			pub.With(rateLimiter(15, time.Minute)).Post("/auth/login", api.Login)
 			pub.Post("/auth/logout", api.Logout) // Clears HttpOnly cookie
 			pub.Get("/ping", api.Ping)
 		})
@@ -1183,13 +1187,14 @@ func loadCSPSources(db *sql.DB, key string, allowedSchemes map[string]struct{}) 
 
 func buildCSP(db *sql.DB) string {
 	imgSrc := []string{"'self'", "data:", "https://tile.openstreetmap.org"}
-	connectSrc := []string{"'self'", "ws:", "wss:"}
+	connectSrc := []string{"'self'"}
 	imgSrc = append(imgSrc, loadCSPSources(db, "csp_img_sources", map[string]struct{}{"http": {}, "https": {}})...)
 	connectSrc = append(connectSrc, loadCSPSources(db, "csp_connect_sources", map[string]struct{}{"http": {}, "https": {}, "ws": {}, "wss": {}})...)
 
 	return fmt.Sprintf(
 		"default-src 'self'; "+
-			"base-uri 'self'; "+
+			"base-uri 'none'; "+
+			"frame-src 'none'; "+
 			"object-src 'none'; "+
 			"frame-ancestors 'none'; "+
 			"form-action 'self'; "+
@@ -1202,18 +1207,60 @@ func buildCSP(db *sql.DB) string {
 		strings.Join(imgSrc, " "), strings.Join(connectSrc, " "))
 }
 
+// Bound ordinary API bodies, including streams without a Content-Length.
+// Tighter limits inside individual handlers still apply.
+const (
+	apiBodyLimit      = 8 << 20
+	firmwareBodyLimit = 1 << 30
+)
+
+func limitAPIBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := int64(apiBodyLimit)
+		if r.Method == http.MethodPost && r.URL.Path == "/api/wavecontrol/firmware" {
+			limit = firmwareBodyLimit
+		}
+		if r.ContentLength > limit {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Some browsers require an explicit WebSocket origin in addition to 'self'.
+// A CSP host can contain a literal DNS name or IP and optional numeric port.
+var cspHost = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]*|\[[0-9a-fA-F:.]+\])(:[0-9]{1,5})?$`)
+
+func requestCSP(policy string, r *http.Request) string {
+	if !cspHost.MatchString(r.Host) {
+		return policy
+	}
+	scheme := "ws"
+	if requestIsHTTPS(r) {
+		scheme = "wss"
+	}
+	const directive = "connect-src 'self'"
+	return strings.Replace(policy, directive, directive+" "+scheme+"://"+r.Host, 1)
+}
+
 func securityHeadersWithCSP(csp string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("X-Frame-Options", "DENY")
-			w.Header().Set("X-XSS-Protection", "1; mode=block")
+			w.Header().Set("X-XSS-Protection", "0")
+			w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				w.Header().Set("Cache-Control", "no-store")
+			}
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-			w.Header().Set("Content-Security-Policy", csp)
-			// HSTS - only set if connection is TLS (reverse proxy handles TLS)
-			// Uncomment if serving directly over TLS:
-			// w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+			w.Header().Set("Content-Security-Policy", requestCSP(csp, r))
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -1229,27 +1276,23 @@ func rateLimiter(limit int, window time.Duration) func(http.Handler) http.Handle
 	var mu sync.Mutex
 	clients := make(map[string]*client)
 
-	// Cleanup goroutine
-	go func() {
-		ticker := time.NewTicker(window / 2) // Cleanup twice per window
-		defer ticker.Stop()
-		for range ticker.C {
-			mu.Lock()
-			now := time.Now()
-			for ip, c := range clients {
-				if now.After(c.resetAt) {
-					delete(clients, ip)
-				}
-			}
-			mu.Unlock()
-		}
-	}()
+	// Expire counters on demand. No background worker or durable state.
+	nextCleanup := time.Now().Add(window / 2)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := clientIPFromRequest(r)
 
 			mu.Lock()
+			now := time.Now()
+			if !now.Before(nextCleanup) {
+				for key, entry := range clients {
+					if !now.Before(entry.resetAt) {
+						delete(clients, key)
+					}
+				}
+				nextCleanup = now.Add(window / 2)
+			}
 			// Prevent unbounded growth - if at max, reject new IPs
 			if len(clients) >= maxClients {
 				if _, ok := clients[ip]; !ok {
@@ -1260,16 +1303,17 @@ func rateLimiter(limit int, window time.Duration) func(http.Handler) http.Handle
 			}
 
 			c, ok := clients[ip]
-			now := time.Now()
-			if !ok || now.After(c.resetAt) {
+			if !ok || !now.Before(c.resetAt) {
 				c = &client{count: 0, resetAt: now.Add(window)}
 				clients[ip] = c
 			}
 			c.count++
-			count := c.count
+			count, resetAt := c.count, c.resetAt
 			mu.Unlock()
 
 			if count > limit {
+				seconds := (resetAt.Sub(now) + time.Second - 1) / time.Second
+				w.Header().Set("Retry-After", strconv.Itoa(int(seconds)))
 				http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}

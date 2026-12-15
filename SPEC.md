@@ -349,8 +349,8 @@ r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 4. **Generic login errors** - Returns same error for invalid user/password/disabled to prevent enumeration
 5. **CORS with origin validation** - Configurable allowed origins, `AllowCredentials: false`
 6. **WebSocket origin validation** - Matches CORS policy, same-origin by default
-7. **Rate limiting** - 300 req/min per IP, 10k IP cap
-8. **Security headers** - CSP, X-Frame-Options, X-Content-Type-Options
+7. **Rate limiting** - 300 requests/minute per client IP, with a separate 15 sign-ins/minute per IP. Counters live in RAM and each set has a 10,000 IP cap.
+8. **HTTP defaults** - API responses use `Cache-Control: no-store`. The server limits headers to 64 KiB and normal API bodies to 8 MiB. Firmware uploads keep their 1 GiB limit. Browser policies isolate the app from other origins and disallow framing.
 9. **Privilege dropping** - Unix daemon drops to unprivileged user
 10. **OpenBSD pledge** - Restricts syscalls to minimum required
 11. **Firmware path validation** - `ResolveFirmwarePath()` prevents directory traversal
@@ -376,7 +376,7 @@ CSP is configurable via settings to allow different map tile providers:
 - `style-src 'self' 'unsafe-inline'`
 - `font-src 'self' data:`
 - `img-src 'self' data: https://tile.openstreetmap.org` + extra
-- `connect-src 'self' wss:` + extra
+- `connect-src 'self'` plus an explicit WebSocket origin for the current host and port, and any configured extras
 
 **Example - adding Mapbox tiles:**
 ```sql

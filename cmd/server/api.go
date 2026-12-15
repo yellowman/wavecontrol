@@ -2142,7 +2142,7 @@ func (a *API) UploadFirmware(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Limit upload size to 1GB
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<30)
+	r.Body = http.MaxBytesReader(w, r.Body, firmwareBodyLimit)
 
 	// Parse multipart form
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
