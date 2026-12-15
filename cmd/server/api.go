@@ -421,7 +421,7 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		       d.hostname, d.product, d.model, d.platform, d.flavor, d.firmware, d.firmware_version,
 		       d.parent_id,
 		       lower(d.parent_mac) AS parent_mac,
-		       d.last_seen, d.role, d.managed, d.alertable, d.alert_silenced_until, d.alert_notes, d.ssid, d.frequency, d.channel_width, d.gps_lat, d.gps_lon,
+		       d.last_seen::timestamptz, d.role, d.managed, d.alertable, d.alert_silenced_until, d.alert_notes, d.ssid, d.frequency, d.channel_width, d.gps_lat, d.gps_lon,
 		       d.antenna_model, d.antenna_override, d.antenna_azimuth_deg, d.antenna_downtilt_deg, d.antenna_electrical_downtilt_deg, d.antenna_beamwidth_h_deg, d.antenna_beamwidth_v_deg,
 		       d.radius_m, d.tech, d.down_mbps, d.up_mbps, d.latency_ms, d.bizres,
 		       d.site_id, s.name as site_name, r.name as region_name
@@ -1405,7 +1405,7 @@ func (a *API) GetDevice(w http.ResponseWriter, r *http.Request) {
 	var lastSeen sql.NullTime
 	err := a.DB.QueryRow(`SELECT mac, host(ip_address), hostname, product, model, platform, flavor, firmware, firmware_version,
 		managed, alertable, alert_silenced_until, alert_notes,
-		parent_id, parent_mac, last_seen,
+		parent_id, parent_mac, last_seen::timestamptz,
 		antenna_model, antenna_override, antenna_azimuth_deg, antenna_downtilt_deg, antenna_electrical_downtilt_deg, antenna_beamwidth_h_deg, antenna_beamwidth_v_deg,
 		radius_m, tech, down_mbps, up_mbps, latency_ms, bizres
 		FROM devices WHERE id = $1`, id).

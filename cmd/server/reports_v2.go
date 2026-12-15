@@ -104,7 +104,7 @@ func (a *API) loadReportInventory(ctx context.Context) ([]reportInventoryDevice,
 	rows, err := a.DB.QueryContext(ctx, `
 		SELECT d.id, d.hostname, host(d.ip_address), d.mac, d.product, d.firmware,
 		       d.flavor, d.platform, d.parent_id,
-		       p.hostname, host(p.ip_address), r.name, s.name, d.last_seen
+		       p.hostname, host(p.ip_address), r.name, s.name, d.last_seen::timestamptz
 		FROM devices d
 		LEFT JOIN devices p ON d.parent_id = p.id
 		LEFT JOIN sites s ON d.site_id = s.id

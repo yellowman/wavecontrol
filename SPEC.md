@@ -863,6 +863,9 @@ per-poll writes.
 This keeps a useful "last available" marker across restarts without turning PostgreSQL
 or its WAL into a 30-second telemetry sink. The live API may return a newer in-memory
 `last_seen` while the process is running without persisting it immediately.
+Read the stored local timestamp as `timestamptz` in the database session's time
+zone. The inventory, reports and offline-duration rules use the same instant,
+including after a restart.
 
 This rule applies uniformly to Wave, LTU, airMAX AC/M, and AirFiber.
 

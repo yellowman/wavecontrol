@@ -211,3 +211,22 @@ func TestNotificationFailurePolicy(t *testing.T) {
 		t.Fatalf("email terminal failure = (%q,%s), want (dead,30m)", status, delay)
 	}
 }
+
+func TestOfflineDurationUsesLatestCheckpoint(t *testing.T) {
+	now := time.Now()
+	m := &Manager{}
+	ds := &stats.DeviceStats{Status: stats.StatusOffline}
+	policy := deviceAlertPolicy{CreatedAt: now.Add(-72 * time.Hour), LastSeen: now.Add(-15 * time.Minute)}
+	for _, tc := range []struct {
+		live time.Time
+		want float64
+	}{
+		{time.Time{}, 900}, {now.Add(-time.Hour), 900}, {now.Add(-time.Minute), 60},
+	} {
+		ds.LastSeen = tc.live
+		got, ok := m.getMetricValue(MetricOfflineDuration, ds, policy, now)
+		if !ok || got != tc.want {
+			t.Fatalf("offline duration = %v (%v), want %v", got, ok, tc.want)
+		}
+	}
+}

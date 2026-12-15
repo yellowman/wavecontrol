@@ -1,12 +1,11 @@
 package poller
 
 import (
-	"database/sql"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/yellowman/wavecontrol/internal/stats"
+	"github.com/yellowman/wavecontrol/internal/testdb"
 )
 
 func TestStationInventoryChanges(t *testing.T) {
@@ -26,27 +25,8 @@ func TestStationInventoryChanges(t *testing.T) {
 	}
 }
 
-// Each test uses session-local tables, including on a database with a schema.
-func pollTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	dsn := os.Getenv("WAVECONTROL_TEST_DATABASE")
-	if dsn == "" {
-		t.Skip("set WAVECONTROL_TEST_DATABASE to run PostgreSQL persistence tests")
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("SET search_path = pg_temp"); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func TestStationInventoryWritesPostgres(t *testing.T) {
-	db := pollTestDB(t)
+	db := testdb.Open(t)
 	_, err := db.Exec(`
 		CREATE TEMP TABLE devices (
 			id SERIAL PRIMARY KEY, mac varchar(17) UNIQUE, ip_address inet NOT NULL,

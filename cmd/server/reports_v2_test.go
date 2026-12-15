@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/yellowman/wavecontrol/internal/stats"
+	"github.com/yellowman/wavecontrol/internal/testdb"
 )
 
 func TestNormalizeReportType(t *testing.T) {
@@ -466,5 +468,32 @@ func TestReportComparisonKeepsOnlyComparableChanges(t *testing.T) {
 	data = compare("rx_mismatch")
 	if getMap(getMap(data, "summary"), "total_issues")["delta"] != -4.0 || getString(data, "comparison_note") != "" {
 		t.Fatalf("identical rules = %v", data)
+	}
+}
+
+func TestReportLastSeenPostgres(t *testing.T) {
+	db := testdb.Open(t)
+	_, err := db.Exec(`
+		CREATE TEMP TABLE devices (
+			id int,hostname text,ip_address inet,mac text,product text,firmware text,
+			flavor text,platform text,parent_id int,site_id int,last_seen timestamp
+		);
+		CREATE TEMP TABLE sites (id int, name text,region_id int);
+		CREATE TEMP TABLE regions (id int,name text);
+		INSERT INTO devices (id,ip_address,mac,last_seen)
+		VALUES (1,'192.0.2.1','02:00:00:00:00:01','2026-01-15 11:20:00'),
+		       (2,'192.0.2.2','02:00:00:00:00:02','2026-07-15 11:20:00');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := (&API{DB: db}).loadReportInventory(context.Background())
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("load inventory: %d rows, %v", len(rows), err)
+	}
+	for i, expected := range []string{"2026-01-15T19:20:00Z", "2026-07-15T18:20:00Z"} {
+		if got := rows[i].LastSeen.UTC().Format(time.RFC3339); got != expected {
+			t.Errorf("last seen %s, want %s", got, expected)
+		}
 	}
 }

@@ -110,6 +110,7 @@ type deviceAlertPolicy struct {
 	Alertable          bool
 	AlertSilencedUntil *time.Time
 	CreatedAt          time.Time
+	LastSeen           time.Time
 }
 
 type SMTPConfig struct {
@@ -495,7 +496,7 @@ func roleMatches(targetRole, deviceRole string) bool {
 func (m *Manager) loadDeviceAlertPolicies(ctx context.Context) (map[int]deviceAlertPolicy, error) {
 	rows, err := m.db.QueryContext(ctx, `
 		SELECT id, COALESCE(role, ''), parent_id, COALESCE(managed, false),
-		       COALESCE(alertable, false), alert_silenced_until, created_at
+		       COALESCE(alertable, false), alert_silenced_until, created_at::timestamptz, last_seen::timestamptz
 		FROM devices
 	`)
 	if err != nil {
@@ -508,9 +509,9 @@ func (m *Manager) loadDeviceAlertPolicies(ctx context.Context) (map[int]deviceAl
 		var role string
 		var parentID sql.NullInt64
 		var managed, alertable bool
-		var silenced sql.NullTime
+		var silenced, lastSeen sql.NullTime
 		var createdAt time.Time
-		if err := rows.Scan(&id, &role, &parentID, &managed, &alertable, &silenced, &createdAt); err != nil {
+		if err := rows.Scan(&id, &role, &parentID, &managed, &alertable, &silenced, &createdAt, &lastSeen); err != nil {
 			return nil, err
 		}
 		role = strings.ToLower(strings.TrimSpace(role))
@@ -521,7 +522,7 @@ func (m *Manager) loadDeviceAlertPolicies(ctx context.Context) (map[int]deviceAl
 				role = "ap"
 			}
 		}
-		p := deviceAlertPolicy{DeviceID: id, Role: role, Alertable: alertable, CreatedAt: createdAt}
+		p := deviceAlertPolicy{DeviceID: id, Role: role, Alertable: alertable, CreatedAt: createdAt, LastSeen: lastSeen.Time}
 		if silenced.Valid {
 			t := silenced.Time
 			p.AlertSilencedUntil = &t
@@ -562,7 +563,12 @@ func (m *Manager) getMetricValue(metric string, ds *stats.DeviceStats, policy de
 		if ds.Status != stats.StatusOffline {
 			return 0, true
 		}
+		// The first offline poll after restart has no in-memory last seen.
+		// Use the hourly checkpoint before falling back to inventory creation.
 		start := ds.LastSeen
+		if policy.LastSeen.After(start) {
+			start = policy.LastSeen
+		}
 		if start.IsZero() {
 			start = policy.CreatedAt
 		}
