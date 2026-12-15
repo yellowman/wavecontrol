@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { reportRowRange, sortReportRows } from '../web/js/report-table.js'
 import { matchingChainCopies, measuredSpread, performanceView, reportTimestamp } from '../web/js/report-data.js'
 
 function snapshot() {
@@ -62,4 +63,25 @@ test('chain copies match only on the same station, band and readings', () => {
   assert.equal(measuredSpread({ sta_chains: [-60, -60], sta_spread_db: 0 }, 'sta'), 0)
   assert.equal(reportTimestamp('0001-01-01T00:00:00Z'), '')
   assert.equal(reportTimestamp('2026-01-01T00:00:00Z'), '2026-01-01T00:00:00Z')
+})
+
+test('large reports sort across all captured rows and keep missing values last', () => {
+  const devices = Array.from({ length: 5000 }, (_, id) => ({ id, signal: id % 7 ? -50 - id % 40 : null }))
+  for (const direction of ['asc', 'desc']) {
+    const sorted = sortReportRows(devices, row => row.signal, 'number', direction)
+    const expected = devices.filter(row => row.signal != null)
+    expected.sort((a, b) => direction === 'asc' ? a.signal - b.signal : b.signal - a.signal)
+    assert.deepEqual(sorted, [...expected, ...devices.filter(row => row.signal == null)])
+    assert.equal(devices[0].id, 0)
+  }
+  assert.deepEqual(sortReportRows(['192.0.2.2', '', '192.0.2.10'], x => x, 'ip', 'desc'), ['192.0.2.10', '192.0.2.2', ''])
+  assert.deepEqual(sortReportRows(['', '2026-01-02', '2026-01-01'], x => x, 'date', 'asc'), ['2026-01-01', '2026-01-02', ''])
+})
+
+test('report windows include deep rows and the bottom of a filtered table', () => {
+  const [start, end] = reportRowRange(5000, 56 * 2500, 500)
+  assert.ok(start <= 2500 && end >= 2510 && end - start < 100)
+  assert.equal(reportRowRange(5000, 56 * 5000, 500)[1], 5000)
+  assert.deepEqual(reportRowRange(1, 56 * 5000, 500), [0, 1])
+  assert.deepEqual(reportRowRange(0, 0, 0), [0, 0])
 })

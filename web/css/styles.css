@@ -6124,6 +6124,28 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   color: var(--cyan);
 }
 
+/* A stable row height keeps the scroll position independent of the rows
+   currently rendered. Printing expands the full captured list. */
+@media screen {
+  .report-windowed td {
+    box-sizing: border-box;
+    height: var(--report-row-height);
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .report-windowed .report-row-space td {
+    padding: 0;
+    border: 0;
+  }
+
+  .report-table-wrap:has(.report-windowed) {
+    overflow-anchor: none;
+  }
+}
+
 .report-table tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -6775,11 +6797,48 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
     font-size: 7pt !important;
   }
 
-  .report-table th {
-    position: static !important;
+  .report-two-column {
+    display: block;
   }
 
-  .report-section-card,
+  .report-table th,
+  .report-table td,
+  .report-table .report-row-subtitle {
+    position: static !important;
+    padding: 3px 2px !important;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 6.5pt;
+  }
+
+  .report-table tr {
+    break-inside: avoid;
+  }
+
+  .report-section-card {
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  .report-table .report-status-pill,
+  .report-table .report-role-pill,
+  .report-table .report-quality-pill,
+  .report-table .report-diagnostic-pill,
+  .report-table .report-inline-meter {
+    display: inline;
+    white-space: normal;
+    padding: 0;
+    border: 0;
+    color: inherit;
+  }
+
+  .report-table .report-inline-meter i,
+  .report-table .report-status-dot,
+  .report-sort-indicator,
+  .report-table-toolbar {
+    display: none;
+  }
+
   .report-metric-card,
   .report-meta-strip {
     break-inside: avoid;

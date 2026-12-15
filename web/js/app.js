@@ -1,6 +1,7 @@
 import { api, auth, ws, sync } from './api.js?v=28'
 import { store } from './store.js?v=21'
 import { preferredSignal } from './dashboard-sort.js?v=2'
+import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { matchingChainCopies, measuredSpread, performanceView, reportTimestamp } from './report-data.js?v=1'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
@@ -9968,7 +9969,7 @@ function reportRate(value) {
 }
 
 function reportRateCell(row, key) {
-  const missing = row[key] == null || (key !== 'capacity' && (row.rate_samples === 0 || row.rate_type === ''))
+  const missing = row[key] == null || row.rate_samples === 0 || row.rate_type === ''
   return missing ? '<td data-sort-value="">—</td>'
     : `<td data-sort-value="${reportSafeNumber(row[key])}">${escapeHTML(reportRate(row[key]))}</td>`
 }
@@ -10458,9 +10459,9 @@ function displayReport(report, reportType) {
   try {
     const pending = new Map()
     content.innerHTML = formatReportData(type, data, pending)
-    for (const [tab, render] of pending) {
-      const panel = content.querySelector(`[data-report-panel="${tab}"]`)
-      if (panel) pendingReportPanels.set(panel, render)
+    for (const [id, model] of pending) {
+      const table = content.querySelector(`#${id}`)
+      if (table) reportTables.set(table, bindReportRows(table, model))
     }
   } catch (error) {
     console.error('Report rendering failed', error)
@@ -10481,7 +10482,7 @@ function displayReport(report, reportType) {
 function formatReportData(type, data, pending) {
   switch (type) {
     case 'health': return formatHealthReport(data)
-    case 'inventory': return formatInventoryReport(data)
+    case 'inventory': return formatInventoryReport(data, pending)
     case 'performance': return formatPerformanceReport(data, pending)
     case 'chain': return formatChainReport(data)
     case 'rx_mismatch': return formatRxMismatchReport(data)
@@ -10592,28 +10593,14 @@ function reportDeltaTone(key, delta) {
   return 'neutral'
 }
 
-function parseSortableIP(value) {
-  const text = String(value || '').trim()
-  const ipv4 = text.split('.').map(Number)
-  if (ipv4.length === 4 && ipv4.every(part => Number.isInteger(part) && part >= 0 && part <= 255)) {
-    return ipv4.reduce((total, part) => total * 256 + part, 0)
-  }
-  return text.toLowerCase()
+const reportTables = new WeakMap()
+
+function setReportPrintMode(active) {
+  document.querySelectorAll('#reportContent table').forEach(table => reportTables.get(table)?.print(active))
 }
 
-const reportCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-
-function compareSortableValues(left, right, type) {
-  if (type === 'number') return reportSafeNumber(left) - reportSafeNumber(right)
-  if (type === 'ip') {
-    const parsedLeft = parseSortableIP(left)
-    const parsedRight = parseSortableIP(right)
-    if (typeof parsedLeft === 'number' && typeof parsedRight === 'number') return parsedLeft - parsedRight
-    return reportCollator.compare(parsedLeft, parsedRight)
-  }
-  if (type === 'date') return new Date(left).getTime() - new Date(right).getTime()
-  return reportCollator.compare(left, right)
-}
+window.addEventListener('beforeprint', () => setReportPrintMode(true))
+window.addEventListener('afterprint', () => setReportPrintMode(false))
 
 function initSortableReportTables(root = document) {
   root.querySelectorAll('.report-sortable').forEach(table => {
@@ -10634,19 +10621,13 @@ function initSortableReportTables(root = document) {
         header.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')
         const body = table.tBodies[0]
         if (!body) return
-        const type = header.dataset.sortType || 'text'
-        const rows = Array.from(body.rows, row => {
+        const model = reportTables.get(table)
+        if (model) return model.sort(columnIndex, direction)
+        const rows = sortReportRows(body.rows, row => {
           const cell = row.cells[columnIndex]
-          const value = (cell?.dataset.sortValue ?? cell?.textContent ?? '').trim()
-          return { row, value, missing: !value || value === '—' }
-        })
-        rows.sort((a, b) => {
-          // Missing values sort last in both directions, including empty dates.
-          if (a.missing || b.missing) return Number(a.missing) - Number(b.missing)
-          const result = compareSortableValues(a.value, b.value, type)
-          return direction === 'asc' ? result : -result
-        })
-        body.replaceChildren(...rows.map(entry => entry.row))
+          return cell?.dataset.sortValue ?? cell?.textContent
+        }, header.dataset.sortType, direction)
+        body.replaceChildren(...rows)
       }
       header.addEventListener('click', sort)
       header.addEventListener('keydown', event => {
@@ -10658,20 +10639,6 @@ function initSortableReportTables(root = document) {
     })
   })
 }
-
-const pendingReportPanels = new WeakMap()
-
-function renderReportPanel(panel) {
-  const render = pendingReportPanels.get(panel)
-  if (!render) return
-  panel.innerHTML = render()
-  initSortableReportTables(panel)
-  pendingReportPanels.delete(panel)
-}
-
-window.addEventListener('beforeprint', () => {
-  document.querySelectorAll('#reportContent [data-report-panel]').forEach(renderReportPanel)
-})
 
 function initReportTabs(root = document) {
   root.querySelectorAll('.report-tabset').forEach(tabset => {
@@ -10685,11 +10652,7 @@ function initReportTabs(root = document) {
           item.classList.toggle('active', active)
           item.setAttribute('aria-selected', String(active))
         })
-        panels.forEach(panel => {
-          const active = panel.dataset.reportPanel === target
-          if (active) renderReportPanel(panel)
-          panel.classList.toggle('hidden', !active)
-        })
+        panels.forEach(panel => panel.classList.toggle('hidden', panel.dataset.reportPanel !== target))
       })
     })
   })
@@ -10700,17 +10663,12 @@ function initReportTableFilters(root = document) {
     const targetId = input.dataset.reportFilterTarget
     const table = root.querySelector(`#${CSS.escape(targetId)}`)
     if (!table) return
-    const rows = Array.from(table.querySelectorAll('tbody tr'))
+    const model = reportTables.get(table)
+    if (!model) return
     const countNode = root.querySelector(`[data-report-filter-count="${CSS.escape(targetId)}"]`)
     const apply = () => {
-      const query = input.value.trim().toLowerCase()
-      let visible = 0
-      rows.forEach(row => {
-        const show = !query || row.textContent.toLowerCase().includes(query)
-        row.classList.toggle('hidden', !show)
-        if (show) visible++
-      })
-      if (countNode) countNode.textContent = `${visible.toLocaleString()} of ${rows.length.toLocaleString()} rows`
+      const visible = model.filter(input.value)
+      if (countNode) countNode.textContent = `${visible.toLocaleString()} of ${model.total.toLocaleString()} rows`
     }
     input.addEventListener('input', apply)
     apply()
@@ -10975,7 +10933,35 @@ function reportPlatformLabel(value) {
   return labels[value] || formatMetricName(value || 'other')
 }
 
-function formatInventoryReport(data) {
+// The same columns provide visible values, sort keys and searchable fields.
+function reportDeviceTable(id, devices, columns, pending, inventory = false) {
+  const render = (device, index) => {
+    const cells = columns.map(column => {
+      const value = column.read(device)
+      const content = column.format ? column.format(value, device) : escapeHTML(value || '—')
+      return `<td>${content}</td>`
+    })
+    return `<tr aria-rowindex="${index + 2}">${cells.join('')}</tr>`
+  }
+  if (pending) pending.set(id, { devices, columns, render })
+  const toolbar = inventory || devices.length > reportWindowThreshold ? `
+    <div class="report-table-toolbar">
+      <label class="report-search-field report-search-field-compact">${reportIcon('search')}<span class="sr-only">Filter device rows</span><input type="search" placeholder="Filter devices, IP, site…" data-report-filter-target="${id}"></label>
+      <span data-report-filter-count="${id}"></span>
+    </div>` : ''
+  return toolbar + reportTableWrap(`
+    <table class="report-table report-sortable report-table-dense" id="${id}">
+      <thead><tr>${columns.map(column => `<th data-sort-type="${column.type || 'text'}">${escapeHTML(column.label)}</th>`).join('')}</tr></thead>
+      <tbody>${pending ? '' : devices.map(render).join('')}</tbody>
+    </table>
+  `, 'report-table-wrap-tall')
+}
+
+function reportDeviceName(name, subtitle) {
+  return `<strong title="${escapeAttr(name)}">${escapeHTML(name)}</strong><small class="report-row-subtitle">${escapeHTML(subtitle || '')}</small>`
+}
+
+function formatInventoryReport(data, pending) {
   const devices = Array.isArray(data.devices) ? data.devices : []
   const summary = data.summary || {}
   const total = reportSafeNumber(summary.total, devices.length)
@@ -10992,35 +10978,20 @@ function formatInventoryReport(data) {
     </div>
   `
 
-  const deviceTable = devices.length ? `
-    <div class="report-table-toolbar">
-      <label class="report-search-field report-search-field-compact">${reportIcon('search')}<span class="sr-only">Filter inventory rows</span><input type="search" placeholder="Filter devices, IP, firmware, site…" data-report-filter-target="reportInventoryTable"></label>
-      <span data-report-filter-count="reportInventoryTable"></span>
-    </div>
-    ${reportTableWrap(`
-      <table class="report-table report-sortable report-table-dense" id="reportInventoryTable">
-        <thead><tr>
-          <th data-sort-type="text">Status</th><th data-sort-type="text">Device</th><th data-sort-type="ip">IP</th><th data-sort-type="text">MAC</th><th data-sort-type="text">Role</th><th data-sort-type="text">Product</th><th data-sort-type="text">Platform</th><th data-sort-type="text">Firmware</th><th data-sort-type="text">Region</th><th data-sort-type="text">Site</th><th data-sort-type="text">Parent AP</th><th data-sort-type="date">Last seen</th>
-        </tr></thead>
-        <tbody>${devices.map(device => `
-          <tr>
-            <td data-sort-value="${escapeAttr(device.status || 'unknown')}">${reportStatusPill(device.status)}</td>
-            <td><strong>${escapeHTML(device.hostname || device.ip || device.mac || 'Unknown')}</strong><small class="report-row-subtitle">${escapeHTML(device.flavor || '')}</small></td>
-            <td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td>
-            <td class="report-mono">${escapeHTML(device.mac || '—')}</td>
-            <td><span class="report-role-pill">${device.is_sta ? 'STA' : 'AP'}</span></td>
-            <td>${escapeHTML(device.product || '—')}</td>
-            <td>${escapeHTML(reportPlatformLabel(device.platform_family || device.platform))}</td>
-            <td>${escapeHTML(device.firmware || 'Unknown')}</td>
-            <td>${escapeHTML(device.region || '—')}</td>
-            <td>${escapeHTML(device.site || 'Unassigned')}</td>
-            <td>${escapeHTML(device.parent_hostname || device.parent_ip || '—')}</td>
-            <td data-sort-value="${escapeAttr(reportTimestamp(device.last_seen))}">${escapeHTML(reportLastSeen(device.last_seen))}</td>
-          </tr>
-        `).join('')}</tbody>
-      </table>
-    `, 'report-table-wrap-tall')}
-  ` : reportEmptyState('No inventory devices', 'The inventory was empty when this report was generated.', 'inventory')
+  const deviceTable = devices.length ? reportDeviceTable('reportInventoryTable', devices, [
+    { label: 'Status', read: d => d.status || 'unknown', format: reportStatusPill },
+    { label: 'Device', read: d => d.hostname || d.ip || d.mac || 'Unknown', format: (value, d) => reportDeviceName(value, d.flavor) },
+    { label: 'IP', type: 'ip', read: d => d.ip },
+    { label: 'MAC', read: d => d.mac, format: value => `<span class="report-mono">${escapeHTML(value || '—')}</span>` },
+    { label: 'Role', read: d => d.is_sta ? 'STA' : 'AP', format: value => `<span class="report-role-pill">${value}</span>` },
+    { label: 'Product', read: d => d.product },
+    { label: 'Platform', read: d => reportPlatformLabel(d.platform_family || d.platform) },
+    { label: 'Firmware', read: d => d.firmware || 'Unknown' },
+    { label: 'Region', read: d => d.region },
+    { label: 'Site', read: d => d.site || 'Unassigned' },
+    { label: 'Parent AP', read: d => d.parent_hostname || d.parent_ip },
+    { label: 'Last seen', type: 'date', read: d => reportTimestamp(d.last_seen), format: value => escapeHTML(reportLastSeen(value)) }
+  ], pending, true) : reportEmptyState('No inventory devices', 'The inventory was empty when this report was generated.', 'inventory')
 
   return `
     ${reportMetaStrip(data)}
@@ -11040,62 +11011,37 @@ function performanceSignalQuality(device) {
   return getSignalQuality(reportSafeNumber(device?.signal), band) || 'no_signal'
 }
 
-function reportResourceCell(value) {
-  return Number.isFinite(value)
-    ? `<td data-sort-value="${value}">${reportInteger(value)}%</td>`
-    : '<td data-sort-value="">—</td>'
-}
-
-function performanceRiskCell(device) {
-  if (!device.measured_clients) return '<td data-sort-value="">—</td>'
-  const pct = reportSafeNumber(device.poor_pct)
-  return `<td data-sort-value="${pct}"><span class="${pct >= 20 ? 'report-value-bad' : ''}">${reportInteger(device.poor_clients)} / ${reportInteger(device.measured_clients)} · ${reportPercent(pct)}</span></td>`
-}
-
-function performanceDeviceTable(devices, role) {
+function performanceDeviceTable(devices, role, id, pending) {
   if (!devices.length) return reportEmptyState(`No ${role} metrics`, `No ${role} metric rows were captured in this report.`, 'performance')
   const isSTA = role === 'STA'
-  return reportTableWrap(`
-    <table class="report-table report-sortable report-table-dense">
-      <thead><tr>
-        <th data-sort-type="text">${role}</th>
-        <th data-sort-type="ip">IP</th>
-        <th data-sort-type="text">Status</th>
-        ${isSTA ? '<th data-sort-type="text">Parent AP</th>' : '<th data-sort-type="number">Clients</th>'}
-        <th data-sort-type="text">Site</th>
-        <th data-sort-type="text">Platform</th>
-        <th data-sort-type="text">Band</th>
-        ${isSTA ? '<th data-sort-type="number">Signal</th>' : '<th data-sort-type="number">Poor clients</th>'}
-        <th data-sort-type="number">TX</th>
-        <th data-sort-type="number">RX</th>
-        <th data-sort-type="number">Capacity</th>
-        <th data-sort-type="number">CPU</th>
-        <th data-sort-type="number">RAM</th>
-      </tr></thead>
-      <tbody>${devices.map(device => {
-        const quality = performanceSignalQuality(device)
-        const rateLabel = { throughput: 'Traffic', capacity: 'Capacity', link_rate: 'Link rate' }[device.rate_type] || ''
-        const status = device.status || (device.online === true ? 'online' : 'unknown')
-        return `
-          <tr>
-            <td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong><small class="report-row-subtitle">${escapeHTML(device.product || device.flavor || '')}</small></td>
-            <td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td>
-            <td data-sort-value="${escapeAttr(status)}" title="Last seen ${escapeAttr(reportLastSeen(device.last_seen))}">${reportStatusPill(status)}</td>
-            ${isSTA ? `<td>${escapeHTML(device.parent_hostname || '—')}</td>` : `<td data-sort-value="${reportSafeNumber(device.client_count)}">${reportInteger(device.client_count)}</td>`}
-            <td>${escapeHTML(device.site || 'Unassigned')}</td>
-            <td>${escapeHTML(reportPlatformLabel(device.platform))}${rateLabel ? `<small class="report-row-subtitle">${escapeHTML(rateLabel)}</small>` : ''}</td>
-            <td>${escapeHTML(device.band || '—')}</td>
-            ${isSTA ? `<td data-sort-value="${device.signal < 0 ? reportSafeNumber(device.signal) : ''}">${reportQualityPill(quality, device.signal, device.band, device.signal_source)}</td>` : performanceRiskCell(device)}
-            ${reportRateCell(device, 'tx_rate')}
-            ${reportRateCell(device, 'rx_rate')}
-            ${device.capacity > 0 ? reportRateCell(device, 'capacity') : '<td data-sort-value="">—</td>'}
-            ${reportResourceCell(device.cpu)}
-            ${reportResourceCell(device.ram)}
-          </tr>
-        `
-      }).join('')}</tbody>
-    </table>
-  `, 'report-table-wrap-tall')
+  const rate = (label, field) => ({
+    label, type: 'number', read: d => d.rate_type === '' ? null : d[field], format: reportRate
+  })
+  const resource = value => Number.isFinite(value) ? `${reportInteger(value)}%` : '—'
+  const risk = (pct, device) => pct == null ? '—' :
+    `<span class="${pct >= 20 ? 'report-value-bad' : ''}">${reportInteger(device.poor_clients)} / ${reportInteger(device.measured_clients)} · ${reportPercent(pct)}</span>`
+  const platform = (value, device) => {
+    const label = { throughput: 'Traffic', capacity: 'Capacity', link_rate: 'Link rate' }[device.rate_type] || ''
+    return escapeHTML(value) + (label ? `<small class="report-row-subtitle">${escapeHTML(label)}</small>` : '')
+  }
+  return reportDeviceTable(id, devices, [
+    { label: role, read: d => d.hostname || d.ip || 'Unknown', format: (value, d) => reportDeviceName(value, d.product || d.flavor) },
+    { label: 'IP', type: 'ip', read: d => d.ip },
+    { label: 'Status', read: d => d.status || (d.online === true ? 'online' : 'unknown'),
+      format: (value, d) => `<span title="Last seen ${escapeAttr(reportLastSeen(d.last_seen))}">${reportStatusPill(value)}</span>` },
+    isSTA ? { label: 'Parent AP', read: d => d.parent_hostname }
+      : { label: 'Clients', type: 'number', read: d => d.client_count, format: reportInteger },
+    { label: 'Site', read: d => d.site || 'Unassigned' },
+    { label: 'Platform', read: d => reportPlatformLabel(d.platform), format: platform },
+    { label: 'Band', read: d => d.band },
+    isSTA ? { label: 'Signal', type: 'number', read: d => d.signal < 0 ? d.signal : null,
+      format: (value, d) => reportQualityPill(performanceSignalQuality(d), value, d.band, d.signal_source) }
+      : { label: 'Poor clients', type: 'number', read: d => d.measured_clients ? d.poor_pct : null, format: risk },
+    rate('TX', 'tx_rate'), rate('RX', 'rx_rate'),
+    { label: 'Capacity', type: 'number', read: d => d.capacity > 0 ? d.capacity : null, format: reportRate },
+    { label: 'CPU', type: 'number', read: d => d.cpu, format: resource },
+    { label: 'RAM', type: 'number', read: d => d.ram, format: resource }
+  ], pending)
 }
 
 function formatPerformanceReport(data, pending) {
@@ -11145,14 +11091,7 @@ function formatPerformanceReport(data, pending) {
     <tbody>${missing.map(device => `<tr><td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td><td>${device.is_sta ? 'STA' : 'AP'}</td><td>${escapeHTML(device.site || 'Unassigned')}</td><td>${reportStatusPill(device.status)}</td></tr>`).join('')}</tbody></table>
   `) : reportEmptyState(missingCount ? 'Details unavailable' : 'Complete metric coverage', missingCount ? 'This snapshot contains only the missing count.' : 'Every inventory device had a status snapshot.', 'performance')
 
-  // A fleet can contribute thousands of rows to both station tables.
-  // Build each hidden table on first use or just before printing.
-  const stationTable = (tab, devices) => {
-    if (!pending) return performanceDeviceTable(devices, 'STA')
-    pending.set(tab, () => performanceDeviceTable(devices, 'STA'))
-    return ''
-  }
-  const weakTable = weakSTAs.length ? stationTable('performance-weak', weakSTAs) : reportEmptyState('No measured STA signal', 'No subscriber signal samples were present.', 'performance')
+  const weakTable = weakSTAs.length ? performanceDeviceTable(weakSTAs, 'STA', 'reportWeakTable', pending) : reportEmptyState('No measured STA signal', 'No subscriber signal samples were present.', 'performance')
   const tabset = `
     <div class="report-tabset">
       <div class="report-tabs" role="tablist">
@@ -11162,8 +11101,8 @@ function formatPerformanceReport(data, pending) {
         <button type="button" class="report-tab" data-report-tab="performance-risk" aria-selected="false">Capacity risk <span>${reportInteger(riskCount)}</span></button>
         <button type="button" class="report-tab" data-report-tab="performance-missing" aria-selected="false">Missing metrics <span>${reportInteger(missingCount)}</span></button>
       </div>
-      <div data-report-panel="performance-aps">${performanceDeviceTable(topAPs, 'AP')}</div>
-      <div class="hidden" data-report-panel="performance-stas">${stationTable('performance-stas', topSTAs)}</div>
+      <div data-report-panel="performance-aps">${performanceDeviceTable(topAPs, 'AP', 'reportAPTable', pending)}</div>
+      <div class="hidden" data-report-panel="performance-stas">${performanceDeviceTable(topSTAs, 'STA', 'reportStaTable', pending)}</div>
       <div class="hidden" data-report-panel="performance-weak">${weakTable}</div>
       <div class="hidden" data-report-panel="performance-risk">${storedRowsNote(capacityRisk.length, riskCount, 'APs at risk')}${riskTable}</div>
       <div class="hidden" data-report-panel="performance-missing">${storedRowsNote(missing.length, missingCount, 'devices without metrics')}${missingTable}</div>
