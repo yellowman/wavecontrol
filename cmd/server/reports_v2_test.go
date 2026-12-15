@@ -226,7 +226,7 @@ func TestReportsUseAssociatedRadioBand(t *testing.T) {
 			tc.peer.MAC = staMAC
 			store.UpdatePeers(apMAC, "192.0.2.1", []*stats.PeerStats{&tc.peer})
 
-			// Health, performance and device-level chain reports use the STA snapshot.
+			// The station snapshot carries the associated radio band.
 			sta := store.GetByMAC(staMAC)
 			if got := reportPrimaryRadio(sta.Wireless); got.Band != tc.want || got.Signal != -76 {
 				t.Errorf("station report got %+v, want %s at -76 dBm", got, tc.want)
@@ -312,5 +312,21 @@ func TestPerformanceNoSignalIsNotAClientMeasurement(t *testing.T) {
 	if ap["measured_clients"] != 0 || ap["poor_pct"] != float64(0) ||
 		len(data["capacity_risk"].([]map[string]any)) != 0 || getMap(data, "signal_quality")["no_signal"] != 1 {
 		t.Fatalf("expected one station with no measurement, got %#v", ap)
+	}
+}
+
+func TestChainCSVOnlyShowsMeasuredSpread(t *testing.T) {
+	t.Parallel()
+	// Legacy snapshots store a zero even when one side has no chain measurements.
+	var output bytes.Buffer
+	err := writeReportCSV(&output, "chain", map[string]any{"issues": []any{
+		map[string]any{"ap_chains": []any{-61, -61}, "ap_spread_db": 0, "sta_chains": []any{}, "sta_spread_db": 0},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(&output).ReadAll()
+	if err != nil || len(rows) != 2 || rows[1][9] != "0" || rows[1][10] != "" || rows[1][12] != "-61 / -61" {
+		t.Fatalf("unexpected CSV: %v, %v", rows, err)
 	}
 }

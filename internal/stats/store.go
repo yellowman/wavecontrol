@@ -248,9 +248,12 @@ type AFCFreqRange struct {
 }
 
 type RadioStats struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	LinkState string `json:"link_state"`
+	// PeerDerived means this is a copy of the AP's link measurement, not
+	// a separate radio sample collected directly from the station.
+	PeerDerived bool   `json:"-"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	LinkState   string `json:"link_state"`
 	// DisplayBandOverride is an optional UI hint. When set, the UI should prefer
 	// this label over the implicit band derived from which slot the radio is
 	// stored in (e.g. when a Wave MLO5 has two 5GHz radios and the second one is
@@ -930,6 +933,7 @@ func peerRadioToRadioStats(pr *PeerRadioStats) *RadioStats {
 	}
 
 	return &RadioStats{
+		PeerDerived:         true,
 		ID:                  pr.ID,
 		Frequency:           pr.Frequency,
 		DisplayBandOverride: pr.DisplayBandOverride,

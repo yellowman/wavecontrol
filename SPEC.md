@@ -5412,7 +5412,8 @@ When a device successfully responds to a different protocol than expected, the p
   - `both`
   - `ap_only`
   - `sta_only`
-- Device-radio rows remain valid and use `mismatch_side = device`.
+- Directly measured device radios use `mismatch_side = device`. A station copy of a peer measurement contributes only the link row. Spreads require at least two chains on that receiver.
+- Both diagnostic reports ignore offline snapshots and stale links on a station’s previous AP. A main-radio reading cannot fill a missing reading on another band.
 
 ### Reports: RX Level Mismatch
 - A report type named `rx_mismatch` exists.
@@ -5449,7 +5450,7 @@ When a device successfully responds to a different protocol than expected, the p
 ### Report viewer sorting and affected IP
 - The **Chain Imbalance** and **RX Level Mismatch** reports support client-side sorting by clicking column headers.
 - Both reports include an **Affected IP** column:
-  - for peer/link findings, this is the STA IP when available
+  - for peer/link findings, use the inventory management IP of the STA, then the peer-reported STA IP
   - otherwise it falls back to the AP/device IP
 - CSV exports for these reports include the same affected-IP context.
 

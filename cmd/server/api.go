@@ -874,30 +874,29 @@ func getPeerRadioEntries(peer *stats.PeerStats) []peerRadioEntry {
 	return entries
 }
 
-func getPeerRadioSignalValue(pr *stats.PeerRadioStats) int {
-	if pr == nil {
-		return 0
+// Prefer the combined value from the poller. A missing or invalid field
+// must not prevent using a valid reading from the same receiver.
+func reportRX(combined, signal int, chains []int) int {
+	if validReportSignal(combined) {
+		return combined
 	}
-	if pr.SignalCombined != 0 {
-		return pr.SignalCombined
+	if validReportSignal(signal) {
+		return signal
 	}
-	if len(pr.SignalPerChain) > 0 {
-		return stats.CombineSignals(pr.SignalPerChain)
+	if v := stats.CombineSignals(chains); validReportSignal(v) {
+		return v
 	}
-	return pr.Signal
+	return 0
 }
 
-func getPeerRadioRemoteSignalValue(pr *stats.PeerRadioStats) int {
-	if pr == nil {
-		return 0
+func (entry peerRadioEntry) receiverLevels(peer *stats.PeerStats) (apRX, staRX int) {
+	r := entry.r
+	apRX = reportRX(r.SignalCombined, r.Signal, r.SignalPerChain)
+	staRX = reportRX(r.RemoteSignalCombined, r.RemoteSignal, r.RemoteSignalPerChain)
+	if staRX == 0 && peerSummaryMatchesRadio(peer, r) {
+		staRX = reportRX(peer.RemoteSignalCombined, peer.RemoteSignal, peer.RemoteSignalPerChain)
 	}
-	if pr.RemoteSignalCombined != 0 {
-		return pr.RemoteSignalCombined
-	}
-	if len(pr.RemoteSignalPerChain) > 0 {
-		return stats.CombineSignals(pr.RemoteSignalPerChain)
-	}
-	return pr.RemoteSignal
+	return apRX, staRX
 }
 
 func (a *API) getSettingIntDefault(key string, def int) int {
@@ -4376,387 +4375,18 @@ func (a *API) generateReportData(ctx context.Context, reportType string) ([]byte
 		}
 		data = built
 
-	case "chain":
-		chainThreshold := a.getSettingIntDefault("chain_imbalance_threshold_db", 5)
-		allStats := a.Stats.List()
-
-		deviceInfoByMAC := make(map[string]map[string]any)
-		rows, err := a.DB.QueryContext(ctx, `
-		SELECT d.mac, host(d.ip_address), d.hostname, d.product, s.name
-		FROM devices d
-		LEFT JOIN sites s ON d.site_id = s.id
-	`)
+	case "chain", "rx_mismatch":
+		inventory, err := a.loadReportInventory(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("load chain report inventory: %w", err)
+			return nil, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var mac, ip, hostname, product, site sql.NullString
-			if err := rows.Scan(&mac, &ip, &hostname, &product, &site); err != nil {
-				return nil, fmt.Errorf("scan chain report inventory: %w", err)
-			}
-			if !mac.Valid || strings.TrimSpace(mac.String) == "" {
-				continue
-			}
-			deviceInfoByMAC[strings.ToLower(mac.String)] = map[string]any{
-				"ip":       ip.String,
-				"hostname": hostname.String,
-				"product":  product.String,
-				"site":     site.String,
-			}
+		var threshold int
+		if reportType == "chain" {
+			threshold = a.getSettingIntDefault("chain_imbalance_threshold_db", 5)
+		} else {
+			threshold = a.getSettingIntDefault("rx_mismatch_threshold_db", 8)
 		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("read chain report inventory: %w", err)
-		}
-
-		issues := make([]map[string]any, 0)
-		appendDeviceIssue := func(band, deviceHost, deviceIP, site, mac string, chains []int, noiseFloor int) {
-			chains = sanitizeReportSignalChains(chains, noiseFloor)
-			if len(chains) < 2 {
-				return
-			}
-			spread := signalChainSpread(chains)
-			if spread <= chainThreshold {
-				return
-			}
-			minV, maxV := chains[0], chains[0]
-			for _, v := range chains[1:] {
-				if v < minV {
-					minV = v
-				}
-				if v > maxV {
-					maxV = v
-				}
-			}
-			issues = append(issues, map[string]any{
-				"scope":           "device",
-				"band":            band,
-				"hostname":        deviceHost,
-				"ip":              deviceIP,
-				"site":            site,
-				"mac":             mac,
-				"mismatch_side":   "device",
-				"ap_chains":       chains,
-				"ap_min_signal":   minV,
-				"ap_max_signal":   maxV,
-				"ap_spread_db":    spread,
-				"sta_chains":      []int{},
-				"sta_spread_db":   0,
-				"spread_db":       spread,
-				"parent_hostname": "",
-				"parent_ip":       "",
-				"affected_ip":     deviceIP,
-			})
-		}
-		appendPeerIssue := func(band, staHost, staIP, site, parentHost, parentIP, mac string, apChains []int, apNoiseFloor int, staChains []int, staNoiseFloor int) {
-			apChains = sanitizeReportSignalChains(apChains, apNoiseFloor)
-			staChains = sanitizeReportSignalChains(staChains, staNoiseFloor)
-			apSpread := signalChainSpread(apChains)
-			staSpread := signalChainSpread(staChains)
-			side := chainMismatchSide(apSpread, staSpread, chainThreshold)
-			if side == "none" {
-				return
-			}
-			apMin, apMax := 0, 0
-			if len(apChains) > 0 {
-				apMin, apMax = apChains[0], apChains[0]
-				for _, v := range apChains[1:] {
-					if v < apMin {
-						apMin = v
-					}
-					if v > apMax {
-						apMax = v
-					}
-				}
-			}
-			staMin, staMax := 0, 0
-			if len(staChains) > 0 {
-				staMin, staMax = staChains[0], staChains[0]
-				for _, v := range staChains[1:] {
-					if v < staMin {
-						staMin = v
-					}
-					if v > staMax {
-						staMax = v
-					}
-				}
-			}
-			maxSpread := apSpread
-			if staSpread > maxSpread {
-				maxSpread = staSpread
-			}
-			issues = append(issues, map[string]any{
-				"scope":           "peer",
-				"band":            band,
-				"hostname":        staHost,
-				"ip":              staIP,
-				"site":            site,
-				"mac":             mac,
-				"mismatch_side":   side,
-				"ap_chains":       apChains,
-				"sta_chains":      staChains,
-				"ap_min_signal":   apMin,
-				"ap_max_signal":   apMax,
-				"sta_min_signal":  staMin,
-				"sta_max_signal":  staMax,
-				"ap_spread_db":    apSpread,
-				"sta_spread_db":   staSpread,
-				"spread_db":       maxSpread,
-				"parent_hostname": parentHost,
-				"parent_ip":       parentIP,
-				"affected_ip":     staIP,
-			})
-		}
-
-		for _, s := range allStats {
-			deviceHost := s.Hostname
-			deviceIP := s.IP
-			site := ""
-			if info := deviceInfoByMAC[strings.ToLower(s.MAC)]; info != nil {
-				if deviceHost == "" {
-					if v, ok := info["hostname"].(string); ok {
-						deviceHost = v
-					}
-				}
-				if deviceIP == "" {
-					if v, ok := info["ip"].(string); ok {
-						deviceIP = v
-					}
-				}
-				if v, ok := info["site"].(string); ok {
-					site = v
-				}
-			}
-			if deviceHost == "" {
-				deviceHost = deviceIP
-			}
-
-			radioList := []struct {
-				name string
-				r    *stats.RadioStats
-			}{
-				{"60 GHz", s.Wireless.Radio60GHz},
-				{"6 GHz", s.Wireless.Radio6GHz},
-				{"5 GHz", s.Wireless.Radio5GHz},
-				{"LTU", s.Wireless.RadioLTU},
-			}
-			for _, item := range radioList {
-				if item.r == nil {
-					continue
-				}
-				appendDeviceIssue(radioBandLabel(item.r, item.name), deviceHost, deviceIP, site, s.MAC, item.r.SignalPerChain, item.r.NoiseFloor)
-			}
-
-			for _, peer := range s.Peers {
-				parentHost := deviceHost
-				parentIP := deviceIP
-				peerHost := peer.Hostname
-				if peerHost == "" {
-					peerHost = peer.IP
-				}
-				for _, item := range getPeerRadioEntries(peer) {
-					if item.r == nil {
-						continue
-					}
-					staChains := item.r.RemoteSignalPerChain
-					staNoiseFloor := item.r.RemoteNoiseFloor
-					if len(staChains) == 0 && item.r == peer.Radio5GHz && len(peer.RemoteSignalPerChain) > 0 {
-						staChains = peer.RemoteSignalPerChain
-						staNoiseFloor = peer.RemoteNoiseFloor
-					}
-					appendPeerIssue(item.name, peerHost, peer.IP, site, parentHost, parentIP, peer.MAC, item.r.SignalPerChain, item.r.NoiseFloor, staChains, staNoiseFloor)
-				}
-			}
-		}
-
-		sort.Slice(issues, func(i, j int) bool {
-			idb, _ := issues[i]["spread_db"].(int)
-			jdb, _ := issues[j]["spread_db"].(int)
-			if idb == jdb {
-				ih, _ := issues[i]["hostname"].(string)
-				jh, _ := issues[j]["hostname"].(string)
-				return ih < jh
-			}
-			return idb > jdb
-		})
-
-		deviceIssues, peerIssues := 0, 0
-		bothCount, apOnlyCount, staOnlyCount := 0, 0, 0
-		for _, issue := range issues {
-			if issue["scope"] == "device" {
-				deviceIssues++
-				continue
-			}
-			peerIssues++
-			switch issue["mismatch_side"] {
-			case "both":
-				bothCount++
-			case "ap_only":
-				apOnlyCount++
-			case "sta_only":
-				staOnlyCount++
-			}
-		}
-
-		metricDevices := 0
-		for _, snapshot := range allStats {
-			if snapshot != nil && deviceInfoByMAC[strings.ToLower(snapshot.MAC)] != nil {
-				metricDevices++
-			}
-		}
-		data = baseReportData("chain", time.Now().UTC())
-		data["summary"] = map[string]any{
-			"threshold_db":    chainThreshold,
-			"total_issues":    len(issues),
-			"device_issues":   deviceIssues,
-			"peer_issues":     peerIssues,
-			"both_issues":     bothCount,
-			"ap_only_issues":  apOnlyCount,
-			"sta_only_issues": staOnlyCount,
-		}
-		data["coverage"] = reportCoverage(len(deviceInfoByMAC), metricDevices, 0)
-		data["issues"] = issues
-
-	case "rx_mismatch":
-		rxMismatchThreshold := a.getSettingIntDefault("rx_mismatch_threshold_db", 8)
-		allStats := a.Stats.List()
-
-		deviceInfoByMAC := make(map[string]map[string]any)
-		rows, err := a.DB.QueryContext(ctx, `
-		SELECT d.mac, host(d.ip_address), d.hostname, s.name
-		FROM devices d
-		LEFT JOIN sites s ON d.site_id = s.id
-	`)
-		if err != nil {
-			return nil, fmt.Errorf("load receive-mismatch report inventory: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var mac, ip, hostname, site sql.NullString
-			if err := rows.Scan(&mac, &ip, &hostname, &site); err != nil {
-				return nil, fmt.Errorf("scan receive-mismatch report inventory: %w", err)
-			}
-			if !mac.Valid || strings.TrimSpace(mac.String) == "" {
-				continue
-			}
-			deviceInfoByMAC[strings.ToLower(mac.String)] = map[string]any{
-				"ip":       ip.String,
-				"hostname": hostname.String,
-				"site":     site.String,
-			}
-		}
-		if err := rows.Err(); err != nil {
-			return nil, fmt.Errorf("read receive-mismatch report inventory: %w", err)
-		}
-
-		issues := make([]map[string]any, 0)
-		apStronger, staStronger := 0, 0
-		for _, s := range allStats {
-			apHost := s.Hostname
-			apIP := s.IP
-			site := ""
-			if info := deviceInfoByMAC[strings.ToLower(s.MAC)]; info != nil {
-				if apHost == "" {
-					if v, ok := info["hostname"].(string); ok {
-						apHost = v
-					}
-				}
-				if apIP == "" {
-					if v, ok := info["ip"].(string); ok {
-						apIP = v
-					}
-				}
-				if v, ok := info["site"].(string); ok {
-					site = v
-				}
-			}
-			if apHost == "" {
-				apHost = apIP
-			}
-
-			for _, peer := range s.Peers {
-				staHost := peer.Hostname
-				if staHost == "" {
-					staHost = peer.IP
-				}
-				for _, item := range getPeerRadioEntries(peer) {
-					if item.r == nil {
-						continue
-					}
-					apRx := getPeerRadioSignalValue(item.r)
-					staRx := getPeerRadioRemoteSignalValue(item.r)
-					if apRx == 0 || staRx == 0 {
-						continue
-					}
-					delta := apRx - staRx
-					if delta < 0 {
-						delta = -delta
-					}
-					if delta <= rxMismatchThreshold {
-						continue
-					}
-					stronger := "equal"
-					if apRx > staRx {
-						stronger = "ap_rx"
-						apStronger++
-					} else if staRx > apRx {
-						stronger = "sta_rx"
-						staStronger++
-					}
-					issues = append(issues, map[string]any{
-						"band":          item.name,
-						"ap_hostname":   apHost,
-						"ap_ip":         apIP,
-						"sta_hostname":  staHost,
-						"sta_ip":        peer.IP,
-						"site":          site,
-						"mac":           peer.MAC,
-						"ap_rx":         apRx,
-						"sta_rx":        staRx,
-						"delta_db":      delta,
-						"stronger_side": stronger,
-						"affected_ip": func() string {
-							if peer.IP != "" {
-								return peer.IP
-							}
-							return apIP
-						}(),
-					})
-				}
-			}
-		}
-
-		sort.Slice(issues, func(i, j int) bool {
-			idb, _ := issues[i]["delta_db"].(int)
-			jdb, _ := issues[j]["delta_db"].(int)
-			if idb == jdb {
-				ih, _ := issues[i]["ap_hostname"].(string)
-				jh, _ := issues[j]["ap_hostname"].(string)
-				if ih == jh {
-					is, _ := issues[i]["sta_hostname"].(string)
-					js, _ := issues[j]["sta_hostname"].(string)
-					return is < js
-				}
-				return ih < jh
-			}
-			return idb > jdb
-		})
-
-		metricDevices := 0
-		for _, snapshot := range allStats {
-			if snapshot != nil && deviceInfoByMAC[strings.ToLower(snapshot.MAC)] != nil {
-				metricDevices++
-			}
-		}
-		data = baseReportData("rx_mismatch", time.Now().UTC())
-		data["summary"] = map[string]any{
-			"threshold_db":        rxMismatchThreshold,
-			"total_issues":        len(issues),
-			"ap_stronger_issues":  apStronger,
-			"sta_stronger_issues": staStronger,
-		}
-		data["coverage"] = reportCoverage(len(deviceInfoByMAC), metricDevices, 0)
-		data["issues"] = issues
+		data = diagnosticReportData(reportType, threshold, inventory, reportStatsByMAC(a.Stats))
 
 	default:
 		return nil, fmt.Errorf("unsupported report type %q", reportType)

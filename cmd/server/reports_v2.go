@@ -145,6 +145,8 @@ func (a *API) loadReportInventory(ctx context.Context) ([]reportInventoryDevice,
 	return devices, nil
 }
 
+func reportMAC(mac string) string { return stats.NormalizeMAC(strings.TrimSpace(mac)) }
+
 func reportStatsByMAC(store *stats.Store) map[string]*stats.DeviceStats {
 	result := make(map[string]*stats.DeviceStats)
 	if store == nil {
@@ -154,7 +156,7 @@ func reportStatsByMAC(store *stats.Store) map[string]*stats.DeviceStats {
 		if snapshot == nil || strings.TrimSpace(snapshot.MAC) == "" {
 			continue
 		}
-		result[strings.ToLower(strings.TrimSpace(snapshot.MAC))] = snapshot
+		result[reportMAC(snapshot.MAC)] = snapshot
 	}
 	return result
 }
@@ -453,7 +455,7 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 
 	for _, device := range inventory {
 		inventoryByIP[device.IP] = device
-		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
+		live := liveByMAC[reportMAC(device.MAC)]
 		status := reportLiveStatus(live)
 		statusCounts[status]++
 		if device.IsSTA() {
@@ -686,7 +688,7 @@ func (a *API) buildInventoryReport(ctx context.Context) (map[string]any, error) 
 	siteAggregates := make(map[string]*reportSiteAggregate)
 
 	for _, device := range inventory {
-		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
+		live := liveByMAC[reportMAC(device.MAC)]
 		status := reportLiveStatus(live)
 		statusCounts[status]++
 		if device.IsSTA() {
@@ -808,7 +810,7 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			site = &reportSiteAggregate{Name: siteKey, Region: device.Region}
 			siteAggregates[siteKey] = site
 		}
-		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
+		live := liveByMAC[reportMAC(device.MAC)]
 		status := reportLiveStatus(live)
 		site.addDevice(device, status, live != nil)
 		if live == nil {
@@ -1182,20 +1184,25 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 		}
 		for _, raw := range getSlice(reportData, "issues") {
 			issue := mapFromAny(raw)
-			joinValues := func(value any) string {
-				array, _ := value.([]any)
+			chainFields := func(side string) (string, string) {
+				array := getSlice(issue, side+"_chains")
 				parts := make([]string, 0, len(array))
 				for _, item := range array {
 					parts = append(parts, anyToString(item))
 				}
-				return strings.Join(parts, " / ")
+				spread := ""
+				if len(array) >= 2 {
+					spread = anyToString(issue[side+"_spread_db"])
+				}
+				return strings.Join(parts, " / "), spread
 			}
+			apChains, apSpread := chainFields("ap")
+			staChains, staSpread := chainFields("sta")
 			if err := write(
 				getString(issue, "scope"), getString(issue, "band"), getString(issue, "hostname"),
 				getString(issue, "affected_ip"), getString(issue, "site"), getString(issue, "parent_hostname"),
 				getString(issue, "parent_ip"), getString(issue, "mac"), getString(issue, "mismatch_side"),
-				anyToString(issue["ap_spread_db"]), anyToString(issue["sta_spread_db"]), anyToString(issue["spread_db"]),
-				joinValues(issue["ap_chains"]), joinValues(issue["sta_chains"]),
+				apSpread, staSpread, anyToString(issue["spread_db"]), apChains, staChains,
 			); err != nil {
 				return err
 			}
