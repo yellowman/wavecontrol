@@ -3496,6 +3496,8 @@ A rule contains:
 
 Supported metrics are `signal_60ghz`, `signal_5ghz`, `signal_6ghz`, `signal_ltu`, `cpu`, `temperature`, `ram`, `offline_duration`, `capacity`, `peer_count`, `link_score`, `interference`, `chain_imbalance`, and `gps_sync`. `chain_imbalance` is the largest valid per-chain receive-signal spread reported by any radio. `gps_sync` is available only when a live GPS-sync state is present (or a positive parsed synchronized state), and is `1` while synchronized and `0` while a live state reports unsynchronized. A missing metric does not compare as zero; the device is skipped and an existing occurrence is closed as no longer applicable.
 
+`signal_5ghz` requires a primary radio frequency of at least 4900 MHz and below 5925 MHz. If a station omits its frequency, the matching AP radio can supply it. An unknown frequency makes this metric unavailable.
+
 Evaluation order is: enabled rule, scope, role, device alert policy, metric availability, condition, persistence, cooldown, durable occurrence/outbox creation.
 
 ### Occurrence lifecycle

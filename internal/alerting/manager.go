@@ -538,8 +538,8 @@ func (m *Manager) getMetricValue(metric string, ds *stats.DeviceStats, policy de
 			return float64(ds.Wireless.Radio60GHz.Signal), true
 		}
 	case MetricSignal5GHz:
-		if ds.Wireless.Radio5GHz != nil {
-			return float64(ds.Wireless.Radio5GHz.Signal), true
+		if radio := ds.Wireless.Radio5GHz; radio != nil && stats.Is5GHzFrequency(radio.Frequency) {
+			return float64(radio.Signal), true
 		}
 	case MetricSignal6GHz:
 		// Radio6GHz is also used as the secondary slot for a second 5 GHz

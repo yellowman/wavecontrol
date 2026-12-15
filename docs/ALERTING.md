@@ -43,7 +43,7 @@ A rule is not an inventory query. Devices that do not report the selected metric
 | Metric | Unit | Notes |
 |---|---:|---|
 | `offline_duration` | seconds | Time since an unreachable device was last seen; for a never-online device, inventory creation time is used |
-| `signal_5ghz` | dBm | Reported 5 GHz receive signal |
+| `signal_5ghz` | dBm | Primary receive signal on a confirmed 5 GHz channel (4900 MHz up to but excluding 5925 MHz). Stations can inherit the matching AP channel. Unknown frequencies are skipped. |
 | `signal_6ghz` | dBm | True 6 GHz MLO signal; the compatibility slot used by a second MLO5 5 GHz radio is excluded |
 | `signal_60ghz` | dBm | Reported 60 GHz receive signal |
 | `signal_ltu` | dBm | Reported LTU receive signal |

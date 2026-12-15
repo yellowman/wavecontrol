@@ -36,6 +36,55 @@ func TestDetermineSeverity(t *testing.T) {
 	}
 }
 
+func TestFiveGHzMetricRequiresFiveGHzFrequency(t *testing.T) {
+	m := &Manager{}
+	for _, tc := range []struct {
+		mhz  int
+		want bool
+	}{
+		{0, false}, // unknown, even when the legacy name says 5GHz
+		{915, false},
+		{2432, false},
+		{3650, false},
+		{4899, false},
+		{4900, true},
+		{5745, true},
+		{5924, true},
+		{5925, false},
+		{11645, false},
+		{60480, false},
+	} {
+		ds := &stats.DeviceStats{}
+		ds.Wireless.Radio5GHz = &stats.RadioStats{ID: "ath0", Name: "5GHz", Frequency: tc.mhz, Signal: -78}
+		got, ok := m.getMetricValue(MetricSignal5GHz, ds, deviceAlertPolicy{}, time.Time{})
+		if ok != tc.want || (ok && got != -78) {
+			t.Errorf("%d MHz: 5 GHz metric = (%v,%v), want available=%v", tc.mhz, got, ok, tc.want)
+		}
+	}
+}
+
+func TestFiveGHzMetricUsesAssociatedStationChannel(t *testing.T) {
+	const apMAC, staMAC = "02:00:00:00:00:01", "02:00:00:00:00:02"
+	store := stats.NewStore()
+	m := &Manager{}
+	// airMAX stations often omit the frequency. A weak signal on the same
+	// station must stop matching the rule when its AP moves off 5 GHz.
+	for _, mhz := range []int{5745, 2432} {
+		ap := &stats.DeviceStats{MAC: apMAC}
+		ap.Wireless.Radio5GHz = &stats.RadioStats{ID: "ath0", Frequency: mhz}
+		store.Update("192.0.2.1", ap)
+		store.UpdatePeers(apMAC, "192.0.2.1", []*stats.PeerStats{{
+			MAC:       staMAC,
+			Radio5GHz: &stats.PeerRadioStats{ID: "ath0", Active: true, Signal: -78},
+		}})
+		sta := store.GetByMAC(staMAC)
+		value, ok := m.getMetricValue(MetricSignal5GHz, sta, deviceAlertPolicy{}, time.Time{})
+		if matches := ok && evaluateCondition(OpLT, value, -70); matches != (mhz == 5745) {
+			t.Errorf("%d MHz: weak 5 GHz alert matched=%v, metric=(%v,%v)", mhz, matches, value, ok)
+		}
+	}
+}
+
 func TestSixGHzMetricRequiresSixGHzFrequency(t *testing.T) {
 	m := &Manager{}
 	ds := &stats.DeviceStats{}

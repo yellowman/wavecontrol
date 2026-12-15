@@ -7,6 +7,12 @@ const (
 	sixGHzStartMHz  = 5925
 )
 
+// Is5GHzFrequency requires a known channel. The Radio5GHz slot also carries
+// airMAX and airFiber signals from other bands.
+func Is5GHzFrequency(mhz int) bool {
+	return mhz >= fiveGHzStartMHz && mhz < sixGHzStartMHz
+}
+
 // RadioBandLabel uses the operating frequency, not the legacy radio slot.
 // The dashboard uses the same band cutoffs. Explicit labels distinguish, for
 // example, a second 5 GHz MLO radio carried in the 6 GHz slot.

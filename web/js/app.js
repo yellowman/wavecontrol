@@ -2462,7 +2462,7 @@ ultraCopyBtn?.addEventListener('click', async () => {
 // ===== Alerts Page =====
 const ALERT_METRIC_OPTIONS = [
   { value: 'offline_duration', label: 'Offline duration', unit: 'seconds', help: 'Time since an unreachable device was last seen.' },
-  { value: 'signal_5ghz', label: '5 GHz signal', unit: 'dBm', help: 'Primary 5 GHz receive signal when that radio is present.' },
+  { value: 'signal_5ghz', label: '5 GHz signal', unit: 'dBm', help: 'Primary receive signal when the radio or its access point reports a 5 GHz channel. Unknown frequencies are skipped.' },
   { value: 'signal_6ghz', label: '6 GHz signal', unit: 'dBm', help: 'True 6 GHz MLO receive signal; a second MLO5 radio is excluded.' },
   { value: 'signal_60ghz', label: '60 GHz signal', unit: 'dBm', help: '60 GHz receive signal when that radio is present.' },
   { value: 'signal_ltu', label: 'LTU signal', unit: 'dBm', help: 'LTU receive signal when that radio is present.' },
@@ -2503,7 +2503,7 @@ const ALERT_PRESETS = [
   {
     key: 'weak_5ghz',
     title: 'Weak 5 GHz signal',
-    description: 'Warning when an alertable STA remains below -70 dBm for 2 minutes.',
+    description: 'Warning when an alertable 5 GHz STA remains below -70 dBm for 2 minutes.',
     rule: { name: 'Weak 5 GHz signal', metric: 'signal_5ghz', operator: 'lt', threshold: -70, duration_seconds: 120, severity: 'warning', cooldown_seconds: 900, notify_channels: [], notify_recovery: true, target_role: 'sta', require_alertable: true, enabled: true, scope: 'all' },
   },
   {
