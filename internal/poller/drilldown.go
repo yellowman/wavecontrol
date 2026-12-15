@@ -119,19 +119,22 @@ func (p *Poller) pollDrilldownLists(lastPoll map[int]time.Time) {
 			}
 
 			// Poll this host - credentials come from linked device or global STA creds
-			go p.pollDrilldownHost(list.ID, hostID, host, username.String, password.String, deviceID.Int64)
+			if finish := p.store.BeginDrilldownPoll(list.ID, hostID); finish != nil {
+				go func() {
+					finish(p.pollDrilldownHost(host, username.String, password.String, deviceID.Int64))
+				}()
+			}
 		}
 		hostRows.Close()
 	}
 }
 
 // pollDrilldownHost polls a single host from a drilldown list
-func (p *Poller) pollDrilldownHost(listID, hostID int, host, username, password string, deviceID int64) {
+func (p *Poller) pollDrilldownHost(host, username, password string, deviceID int64) error {
 	if password != "" {
 		plain, err := p.decryptSecret(password)
 		if err != nil {
-			p.updateDrilldownStatus(hostID, host, fmt.Errorf("decrypt credential: %w", err))
-			return
+			return fmt.Errorf("decrypt credential: %w", err)
 		}
 		password = plain
 	}
@@ -146,8 +149,7 @@ func (p *Poller) pollDrilldownHost(listID, hostID int, host, username, password 
 		}
 	}
 	if username == "" || password == "" {
-		p.updateDrilldownStatus(hostID, host, fmt.Errorf("no device credentials configured"))
-		return
+		return fmt.Errorf("no device credentials configured")
 	}
 
 	// Create HTTP client (use insecure transport for drilldown hosts)
@@ -175,9 +177,6 @@ func (p *Poller) pollDrilldownHost(listID, hostID int, host, username, password 
 		Timeout:   10 * time.Second,
 		Transport: waveTransport,
 	}
-
-	var lastError string
-	var success bool
 
 	// Try Wave API first
 	baseURL := "https://" + host
@@ -207,10 +206,9 @@ func (p *Poller) pollDrilldownHost(listID, hostID int, host, username, password 
 				p.wsHub.BroadcastStatsUpdate(0, "", host, deviceStats)
 			}
 
-			success = true
 			p.logDebug("drilldown: polled Wave host %s", host)
 		} else {
-			lastError = "stats: " + err.Error()
+			return fmt.Errorf("stats: %w", err)
 		}
 	} else {
 		// Try AirMAX
@@ -240,33 +238,17 @@ func (p *Poller) pollDrilldownHost(listID, hostID int, host, username, password 
 					p.wsHub.BroadcastStatsUpdate(0, "", host, deviceStats)
 				}
 
-				success = true
 				p.logDebug("drilldown: polled AirMAX host %s", host)
 			} else {
-				lastError = "status: " + err.Error()
+				if err != nil {
+					return fmt.Errorf("status: %w", err)
+				}
+				return fmt.Errorf("status: empty response")
 			}
 		} else {
-			lastError = "login: " + err.Error()
+			return fmt.Errorf("login: %w", err)
 		}
 	}
 
-	// Update drilldown host record
-	if success {
-		dbExecIgnoreCtx(p.db, dbCtx{Op: "drilldown_host_update", Host: host}, `UPDATE drilldown_hosts SET last_poll = NOW(), last_error = NULL WHERE id = $1`, hostID)
-	} else {
-		dbExecIgnoreCtx(p.db, dbCtx{Op: "drilldown_host_update", Host: host}, `UPDATE drilldown_hosts SET last_poll = NOW(), last_error = $2 WHERE id = $1`, hostID, lastError)
-	}
-}
-
-// updateDrilldownStatus records early failures that occur before a device API
-// request can be made. Keeping this in the same path as normal completion
-// prevents undecryptable or missing credentials from appearing as never polled.
-func (p *Poller) updateDrilldownStatus(hostID int, host string, pollErr error) {
-	if pollErr == nil {
-		dbExecIgnoreCtx(p.db, dbCtx{Op: "drilldown_host_update", Host: host},
-			`UPDATE drilldown_hosts SET last_poll = NOW(), last_error = NULL WHERE id = $1`, hostID)
-		return
-	}
-	dbExecIgnoreCtx(p.db, dbCtx{Op: "drilldown_host_update", Host: host},
-		`UPDATE drilldown_hosts SET last_poll = NOW(), last_error = $2 WHERE id = $1`, hostID, pollErr.Error())
+	return nil
 }

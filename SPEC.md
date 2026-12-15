@@ -838,6 +838,7 @@ used as a fallback.
 | Online/offline/unknown transition | In-memory stats store + WebSocket |
 | Status reason / poll error | In-memory stats store + WebSocket |
 | Successful poll | In-memory stats store |
+| Custom Drilldown host poll time and error | In-memory stats store, keyed by list membership |
 | CPU, RAM, temperature, uptime | In-memory stats store |
 | Signal, rates, capacity, MCS, airtime | In-memory stats store |
 | Peer association/disassociation | In-memory stats store + WebSocket |

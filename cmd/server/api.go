@@ -5899,6 +5899,10 @@ func (a *API) DeleteDrilldownList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if a.Stats != nil {
+		a.Stats.ForgetDrilldownList(listID)
+	}
+
 	writeJSON(w, map[string]any{"success": true})
 }
 
@@ -5907,7 +5911,7 @@ func (a *API) GetDrilldownHosts(w http.ResponseWriter, r *http.Request) {
 	listID, _ := strconv.Atoi(chi.URLParam(r, "id"))
 
 	rows, err := a.DB.Query(`
-		SELECT h.id, h.host, h.device_id, h.last_poll, h.last_error,
+		SELECT h.id, h.host, h.device_id,
 		       d.hostname, d.model, d.product
 		FROM drilldown_hosts h
 		LEFT JOIN devices d ON h.device_id = d.id
@@ -5924,10 +5928,9 @@ func (a *API) GetDrilldownHosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id int
 		var host string
-		var hostname, model, product, lastError sql.NullString
+		var hostname, model, product sql.NullString
 		var deviceID sql.NullInt64
-		var lastPoll sql.NullTime
-		if rows.Scan(&id, &host, &deviceID, &lastPoll, &lastError, &hostname, &model, &product) != nil {
+		if rows.Scan(&id, &host, &deviceID, &hostname, &model, &product) != nil {
 			continue
 		}
 		h := map[string]any{
@@ -5940,11 +5943,14 @@ func (a *API) GetDrilldownHosts(w http.ResponseWriter, r *http.Request) {
 			h["model"] = model.String
 			h["product"] = product.String
 		}
-		if lastPoll.Valid {
-			h["last_poll"] = lastPoll.Time
-		}
-		if lastError.Valid && lastError.String != "" {
-			h["last_error"] = lastError.String
+		if a.Stats != nil {
+			lastPoll, lastError := a.Stats.DrilldownStatus(id)
+			if !lastPoll.IsZero() {
+				h["last_poll"] = lastPoll
+			}
+			if lastError != "" {
+				h["last_error"] = lastError
+			}
 		}
 		hosts = append(hosts, h)
 	}
@@ -5996,6 +6002,10 @@ func (a *API) RemoveDrilldownHost(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.DB.Exec(`DELETE FROM drilldown_hosts WHERE id = $1`, hostID); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
+	}
+
+	if a.Stats != nil {
+		a.Stats.ForgetDrilldownHost(hostID)
 	}
 
 	writeJSON(w, map[string]any{"success": true})

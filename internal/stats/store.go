@@ -96,6 +96,7 @@ type Store struct {
 
 	// Stability tracking (flaps and reboots per device)
 	stability map[string]*StabilityStats
+	drilldown map[int]*drilldownPoll
 }
 
 // DeviceStats holds all real-time stats for a device
@@ -598,6 +599,7 @@ func NewStore() *Store {
 		staleTimeout:      5 * time.Minute,
 		throughputHistory: make([]ThroughputSample, throughputHistorySize),
 		stability:         make(map[string]*StabilityStats),
+		drilldown:         make(map[int]*drilldownPoll),
 	}
 }
 

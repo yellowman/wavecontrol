@@ -509,8 +509,7 @@ CREATE TABLE IF NOT EXISTS drilldown_hosts (
     username VARCHAR(64),                -- Override credentials
     password TEXT,
     device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,  -- Linked device if known
-    last_poll TIMESTAMP,
-    last_error TEXT,
+    -- The most recent poll time and error live in the stats store.
     created_at TIMESTAMP DEFAULT NOW(),
     UNIQUE(list_id, host)
 );
