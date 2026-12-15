@@ -5389,33 +5389,16 @@ When a device successfully responds to a different protocol than expected, the p
 - Use the same values for sorting and display. Compare readings numerically, put missing readings last in either direction, and use natural order for names, addresses, and firmware versions. Break ties by name and inventory ID.
 - Live updates refresh the sort order in batches. Review of hidden radios preserves the original dashboard sort mode on return.
 
-## Dashboard exclusion controls
-- The left-hand device tree must not show redundant AP/DIR badges; hostname, status dot, and child count provide the primary hierarchy cues.
-- Dashboard/Devices pages provide a compact **Focus** control in the dashboard toolbar.
-- Users can exclude device families from the dashboard view:
-  - airMAX
-  - airFiber
-  - LTU
-  - Wave 60
-  - Wave MLO5
-  - Wave MLO6
-- Users can also exclude frequency bands from the dashboard view:
-  - 900 MHz, 2.4 GHz, 3 GHz, 5 GHz, 6 GHz, 11 GHz, 16 GHz, 24 GHz, 60 GHz
-- Individual radio exclusions use inventory IDs saved locally per signed-in user. Both the context menu and bulk toolbar support hiding and restoring radios.
-- Apply exclusions before sorting to the table, dashboard tree, row counts, and header search results. Hiding only a parent leaves its stations available as tree roots.
-- The Focus menu and the row count both open a temporary view of the hidden radios. Opening it pauses dashboard exclusions and starts with all statuses visible. Leaving it restores the previous sort, tree filter, and status filters. Bulk selections stay within their view.
-- Restoring all radios keeps type and band exclusions. Clear all removes all three kinds of exclusions.
-- Fleet totals, other pages, live status processing, alerts, and reports continue to use the full inventory. Hiding a radio never changes server state.
-
-## Dashboard focus filters
-- The dashboard/devices view includes a compact top-right focus control for exclusion filters and a compact column-menu control.
-- The header must not waste horizontal space with large title/count text.
-- Visible/hidden totals are shown as a compact status pill at the bottom-right of the dashboard area.
-- Dashboard exclusion filters are toggled with direct on/off buttons and must be individually reversible as well as clearable via a single "Clear all" action.
-- Left tree view should not show redundant AP/DIR badges; hostname space is preferred.
+## Dashboard inclusion controls
+- **Include on dashboard** sits beside the column menu in the table header. Every type and band starts checked. Each browser remembers its selections and converts earlier exclusions to unchecked options.
+- Choose any combination of device families (airMAX, airFiber, LTU, Wave 60, Wave MLO5, Wave MLO6, Other) and bands (900 MHz, 2.4 GHz, 3 GHz, 5 GHz, 6 GHz, 11 GHz, 16 GHz, 24 GHz, 60 GHz, Unknown).
+- A device must match its selected type and at least one selected band. Unknown covers devices with no identifiable band. All and None affect only their group. Select all checks every type and band while keeping individually hidden radios hidden.
+- Individual radio selections use inventory IDs saved locally per signed-in user. Both the context menu and bulk toolbar support hiding and restoring radios.
+- Apply the selection before sorting the table, dashboard tree, row counts and header search results. Hiding a parent leaves its stations available as tree roots. The tree uses the hostname, status dot and child count without extra AP or DIR badges.
+- The Include menu and the row count both open a temporary view of hidden radios. Opening it pauses filters and shows all statuses. Leaving it restores the previous sort, tree filter and status filters. Bulk selections stay within their view. Restoring all radios keeps type and band selections.
+- Fleet totals, other pages, live status processing, alerts and reports continue to use the full inventory. Hiding a radio never changes server state.
 
 ### Dashboard header controls
-- The dashboard exclusion (focus) control and column-menu control live in the **same header row as the table columns**, not in a separate toolbar line.
 - The first checkbox column header is intentionally blank; there is **no select-all checkbox embedded in the header**.
 - Visible/hidden totals are shown in a compact status pill at the bottom-right of the dashboard view.
 

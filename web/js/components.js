@@ -1,4 +1,4 @@
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=21'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=22'
 import { api } from './api.js?v=28'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
@@ -12,7 +12,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=21'
+} from './virtual-integration.js?v=22'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -59,17 +59,6 @@ function escapeAttr(str) {
 }
 
 
-const DASHBOARD_SCOPE_TYPE_OPTIONS = [
-  { key: 'airmax', label: 'airMAX' },
-  { key: 'airfiber', label: 'airFiber' },
-  { key: 'ltu', label: 'LTU' },
-  { key: 'wave60', label: 'Wave 60' },
-  { key: 'waveMlo5', label: 'Wave MLO5' },
-  { key: 'waveMlo6', label: 'Wave MLO6' }
-]
-
-const DASHBOARD_SCOPE_BAND_OPTIONS = Object.entries(RADIO_BAND_LABELS).map(([key, label]) => ({ key, label }))
-
 function formatDashboardCount(value) {
   return Number(value || 0).toLocaleString()
 }
@@ -94,21 +83,28 @@ function buildDashboardScopeFooter(visibleCount, totalCount) {
   </div>`
 }
 
+function dashboardScopeGroup(group, label) {
+  const selected = store.dashboardInclusions[group]
+  const options = Object.entries(DASHBOARD_OPTIONS[group]).map(([key, text]) => `
+    <button type="button" class="scope-chip-btn" data-scope-group="${group}" data-scope-key="${key}" aria-pressed="${selected[key]}">
+      ${escapeHTML(text)}
+    </button>`)
+  return `
+    <div class="scope-section" role="group" aria-label="${label}">
+      <div class="scope-group-heading">
+        <div class="scope-section-title">${label}</div>
+        <button type="button" class="scope-reset" data-scope-group="${group}" data-scope-all="true" aria-label="Include all ${group}">All</button>
+        <button type="button" class="scope-reset" data-scope-group="${group}" data-scope-all="false" aria-label="Include no ${group}">None</button>
+      </div>
+      <div class="scope-chip-grid">${options.join('')}</div>
+    </div>`
+}
+
 function buildDashboardScopeControl() {
-  const exclusions = store.dashboardExclusions
-  const activeCount = store.dashboardExclusionCount
-  const renderOption = (group, opt) => {
-    const active = !!exclusions[group]?.[opt.key]
-    return `
-      <button type="button" class="scope-chip-btn ${active ? 'active' : ''}" data-scope-group="${group}" data-scope-key="${opt.key}" aria-pressed="${active ? 'true' : 'false'}">
-        ${escapeHTML(opt.label)}
-      </button>
-    `
-  }
-  const titleText = activeCount > 0 ? `Exclude from dashboard · ${activeCount} active` : 'Exclude from dashboard'
+  const title = store.reviewingHiddenRadios ? 'Hidden radios' : 'Include on dashboard'
   return `
     <div class="dashboard-scope">
-      <button class="btn btn-subtle toolbar-mini-btn js-toggle-dashboard-scope ${activeCount ? 'active' : ''}" title="Focus filters" aria-label="Focus filters" aria-expanded="false" type="button">
+      <button class="btn btn-subtle toolbar-mini-btn js-toggle-dashboard-scope ${store.dashboardFiltered ? 'active' : ''}" title="${title}" aria-label="${title}" aria-expanded="false" type="button">
         <span class="toolbar-mini-icon">◉</span>
       </button>
       <div class="dashboard-scope-dropdown hidden">
@@ -120,27 +116,18 @@ function buildDashboardScopeControl() {
         <div class="scope-radios">${hiddenRadiosButton()}<span>Your dashboard filters will resume.</span></div>
         ` : `
         <div class="scope-header">
-          <div class="scope-title">${escapeHTML(titleText)}</div>
-          <button class="scope-reset js-reset-dashboard-scope" type="button" title="Clear type and band filters and restore all hidden radios">Clear all</button>
+          <div class="scope-title">Include on dashboard</div>
+          <button class="scope-reset js-reset-dashboard-scope" type="button" title="Include every type and band">Select all</button>
         </div>
+        ${dashboardScopeGroup('types', 'Type')}
+        ${dashboardScopeGroup('bands', 'Band')}
         <div class="scope-section scope-radios">
           <div class="scope-section-title">Radios</div>
           ${store.hiddenRadioCount
             ? `${hiddenRadiosButton()}<button type="button" class="scope-reset js-restore-all-radios">Restore all radios</button>`
             : '<span>Check rows or right-click a radio to hide it.</span>'}
         </div>
-        <div class="scope-section">
-          <div class="scope-section-title">Type</div>
-          <div class="scope-chip-grid">
-            ${DASHBOARD_SCOPE_TYPE_OPTIONS.map(opt => renderOption('types', opt)).join('')}
-          </div>
-        </div>
-        <div class="scope-section">
-          <div class="scope-section-title">Band</div>
-          <div class="scope-chip-grid">
-            ${DASHBOARD_SCOPE_BAND_OPTIONS.map(opt => renderOption('bands', opt)).join('')}
-          </div>
-        </div>`}
+        `}
       </div>
     </div>
   `
@@ -243,26 +230,33 @@ function setupDashboardHeaderHandlers(container) {
       return
     }
 
-    const action = e.target.closest('.js-view-hidden-radios, .js-restore-all-radios, .js-reset-dashboard-scope')
+    const action = e.target.closest('.js-view-hidden-radios, .js-restore-all-radios')
     if (action) {
       e.preventDefault()
       e.stopPropagation()
       closeMenu()
       if (action.matches('.js-view-hidden-radios')) store.toggleHiddenRadios()
-      else if (action.matches('.js-restore-all-radios')) store.restoreAllRadios()
-      else store.resetDashboardExclusions()
+      else store.restoreAllRadios()
       return
     }
 
-    const scopeChip = e.target.closest('[data-scope-group][data-scope-key]')
-    if (scopeChip) {
+    const option = e.target.closest('[data-scope-group], .js-reset-dashboard-scope')
+    if (option) {
       e.preventDefault()
       e.stopPropagation()
-      const group = scopeChip.dataset.scopeGroup
-      const key = scopeChip.dataset.scopeKey
-      store.setDashboardExclusion(group, key, !store.dashboardExclusions[group][key])
-      // Re-open the scope menu after render so toggles feel responsive.
+      const { scopeGroup: group, scopeKey: key, scopeAll: all } = option.dataset
+      let focus = '.js-reset-dashboard-scope'
+      if (group) {
+        const included = key ? !store.dashboardInclusions[group][key] : all === 'true'
+        store.setDashboardIncluded(group, key ?? null, included)
+        const attr = key ? `data-scope-key="${key}"` : `data-scope-all="${all}"`
+        focus = `[data-scope-group="${group}"][${attr}]`
+      } else {
+        store.resetDashboardInclusions()
+      }
+      // Keep the menu and keyboard focus in place as the table re-renders.
       showMenu(container.querySelector('.js-toggle-dashboard-scope'))
+      openMenu?.querySelector(focus)?.focus({ preventScroll: true })
       return
     }
 

@@ -1,14 +1,14 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=21'
+import { store } from './store.js?v=22'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from './report-data.js?v=2'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=76'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=77'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=21'
+} from './virtual-integration.js?v=22'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -11595,7 +11595,7 @@ store.subscribe((newState, oldState) => {
     return
   }
   if (!['dashboard', 'devices'].includes(newState.currentPage)) return
-  const changedScope = newState.dashboardExclusions !== oldState.dashboardExclusions ||
+  const changedScope = newState.dashboardInclusions !== oldState.dashboardInclusions ||
     newState.hiddenRadioIds !== oldState.hiddenRadioIds
   if (changedView || (changedScope && newState.devicesVersion === oldState.devicesVersion)) {
     if (changedView && newState.reviewingHiddenRadios) dashboardScrollBeforeReview = window.scrollY

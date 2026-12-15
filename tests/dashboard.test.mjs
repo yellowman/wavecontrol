@@ -17,16 +17,45 @@ test('dashboard labels follow the channel across legacy slots', () => {
   assert.equal(getRadioBandKey({}), '')
 })
 
-test('airMAX focus filters use the matching AP channel for a station without frequency', () => {
+test('dashboard includes every category by default and matches any selected band within selected types', async () => {
+  const { store, DASHBOARD_OPTIONS } = await import('../web/js/store.js?include')
+  const dual = { id: 1, platform: 'wave', radio_5ghz: { frequency: 5500 }, radio_60ghz: { frequency: 60480 } }
+  const single = { id: 2, parent_id: 1, platform: 'airmax', radio_5ghz: { frequency: 5500 } }
+  const unclassified = { id: 3 }
+  const devices = [dual, single, unclassified]
+  store.set({ devices })
+  for (const [group, options] of Object.entries(DASHBOARD_OPTIONS)) {
+    for (const key of Object.keys(options)) assert.equal(store.dashboardInclusions[group][key], true)
+  }
+  assert.deepEqual(store.filteredDevices, devices)
+  store.setDashboardIncluded('bands', 'band5', false)
+  assert.deepEqual(store.filteredDevices, [dual, unclassified])
+  store.setDashboardIncluded('bands', 'unknown', false)
+  assert.deepEqual(store.filteredDevices, [dual])
+  store.setDashboardIncluded('bands', null, false)
+  assert.deepEqual(store.filteredDevices, [])
+  store.setDashboardIncluded('bands', 'band5', true)
+  assert.deepEqual(store.filteredDevices, [dual, single])
+  store.setDashboardIncluded('types', null, false)
+  assert.deepEqual(store.filteredDevices, [])
+  store.setDashboardIncluded('types', 'airmax', true)
+  assert.deepEqual(store.aps, [single])
+  store.setDashboardIncluded('bands', null, true)
+  assert.deepEqual(store.filteredDevices, [single])
+  store.set({ currentPage: 'map' })
+  assert.deepEqual(store.filteredDevices, devices)
+})
+
+test('airMAX band selections use the matching AP channel for a station without frequency', () => {
   const ap = { id: 1, platform: 'airmax', product: 'Rocket 2AC Prism', radio_5ghz: { id: 'ath0', frequency: 2432 } }
   const sta = { id: 2, platform: 'airmax', parent_id: 1, radio_5ghz: { id: 'ath0', signal: -76 } }
   const other = { ...sta, id: 3, radio_5ghz: { id: 'ath0', frequency: 5500 } }
   store.set({ devices: [ap, sta, other] })
-  store.resetDashboardExclusions()
-  store.setDashboardExclusion('bands', 'band5', true)
+  store.resetDashboardInclusions()
+  store.setDashboardIncluded('bands', 'band5', false)
   assert.deepEqual(store.dashboardScopedDevices, [ap, sta])
-  store.resetDashboardExclusions()
-  store.setDashboardExclusion('bands', 'band2', true)
+  store.resetDashboardInclusions()
+  store.setDashboardIncluded('bands', 'band2', false)
   assert.deepEqual(store.dashboardScopedDevices, [other])
   assert.equal(sta.radio_5ghz.frequency, undefined)
   assert.equal(getLinkRadio({ ...sta, managed: true }).frequency, undefined)
@@ -38,7 +67,7 @@ test('hiding radios filters the dashboard without changing inventory, status tot
   const sta = { id: 2, parent_id: 1, online: true }
   const other = { id: 3, parent_id: 1, online: false }
   const devices = [ap, sta, other]
-  store.resetDashboardExclusions()
+  store.resetDashboardInclusions()
   store.set({ devices, currentPage: 'dashboard', selectedDevice: 2, sortColumn: 'hostname', sortDirection: 'desc' })
   store.setBulkSelected(2, true)
   store.setBulkSelected(3, true)
@@ -75,10 +104,10 @@ test('review shows every hidden radio and restores the working sort and filters 
   store.set({ devices: [radio, other], currentPage: 'devices', treeFilter: 'tower', filters,
     sortColumn: 'signal_5ghz', sortDirection: 'desc', structuredSort: true })
   store.setRadiosHidden([7], true)
-  store.setDashboardExclusion('types', 'airmax', true)
-  store.setDashboardExclusion('bands', 'band2', true)
+  store.setDashboardIncluded('types', 'airmax', false)
+  store.setDashboardIncluded('bands', 'band2', false)
   assert.deepEqual(store.filteredDevices, [other])
-  assert.equal(store.dashboardExclusionCount, 3)
+  assert.equal(store.dashboardFiltered, true)
   store.toggleHiddenRadios()
   assert.deepEqual(store.filteredDevices, [radio])
   assert.equal(store.treeFilter, '')
@@ -97,16 +126,19 @@ test('review shows every hidden radio and restores the working sort and filters 
   assert.deepEqual(store.dashboardScopedDevices, [radio, other])
   store.set({ currentPage: 'dashboard' })
   store.restoreAllRadios()
-  assert.equal(store.dashboardExclusions.types.airmax, true)
-  assert.equal(store.dashboardExclusions.bands.band2, true)
+  assert.equal(store.dashboardInclusions.types.airmax, false)
+  assert.equal(store.dashboardInclusions.bands.band2, false)
   assert.equal(store.hiddenRadioCount, 0)
   store.setRadiosHidden([9], true)
-  store.resetDashboardExclusions()
-  assert.equal(store.dashboardExclusionCount, 0)
+  store.resetDashboardInclusions()
+  assert.equal(store.hiddenRadioCount, 1)
+  assert.deepEqual(store.dashboardScopedDevices, [radio])
+  store.restoreAllRadios()
+  assert.equal(store.dashboardFiltered, false)
   assert.deepEqual(store.dashboardScopedDevices, [radio, other])
 })
 
-test('hide lists survive a reload by inventory ID, stay local to each account and ignore removed radios', async t => {
+function mockStorage(t) {
   const storage = new Map()
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -118,6 +150,31 @@ test('hide lists survive a reload by inventory ID, stay local to each account an
     else delete globalThis.localStorage
   })
 
+  return storage
+}
+
+test('old exclusions start unchecked and new selections survive reloads', async t => {
+  const storage = mockStorage(t)
+  storage.set('wavecontrol.dashboardExclusions.v1', JSON.stringify({
+    types: { airmax: true, wave60: false, obsolete: true }, bands: { band2: true }
+  }))
+  const first = (await import('../web/js/store.js?legacy')).store
+  const { types, bands } = first.dashboardInclusions
+  assert.equal(types.airmax, false)
+  assert.equal(types.wave60, true)
+  assert.equal(types.obsolete, undefined)
+  assert.equal(bands.band2, false)
+  assert.equal(bands.unknown, true)
+  first.resetDashboardInclusions()
+  first.setDashboardIncluded('types', 'ltu', false)
+  const reload = (await import('../web/js/store.js?includeReload')).store
+  assert.deepEqual(reload.dashboardInclusions, first.dashboardInclusions)
+  assert.equal(reload.dashboardInclusions.types.ltu, false)
+  assert.equal(reload.dashboardInclusions.types.airmax, true)
+})
+
+test('hide lists survive a reload by inventory ID, stay local to each account and ignore removed radios', async t => {
+  mockStorage(t)
   const user = { id: 11 }
   const devices = [{ id: 7, hostname: 'old', ip_address: '192.0.2.1' }, { id: 8 }]
   const first = (await import('../web/js/store.js?first')).store
