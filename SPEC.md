@@ -854,12 +854,11 @@ model or firmware fields preserve the last known values.
 
 #### Coarse Last-Available Persistence
 
-`last_seen` is the one polling-derived value retained in `devices`. It is deliberately
-low-frequency: an hourly wall-clock task takes the in-memory last-seen snapshot and
-performs one batch update using each device's actual in-memory timestamp. Rows whose
-durable timestamp was updated within roughly the previous hour are skipped; an offline
-device can therefore eventually persist its exact final availability time without any
-per-poll writes.
+WaveControl checkpoints `devices.last_seen` once an hour and during a graceful
+shutdown. Each batch saves the actual observation time. A row is eligible only
+when its stored time is missing or at least 55 minutes old, and the observation
+is newer. When stale station readings expire, the store keeps the final time
+for each known station until a later poll rebinds it or the station is removed.
 
 This keeps a useful "last available" marker across restarts without turning PostgreSQL
 or its WAL into a 30-second telemetry sink. The live API may return a newer in-memory

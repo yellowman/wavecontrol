@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -82,8 +83,9 @@ type Store struct {
 	byMAC   map[string]string       // MAC -> IP lookup (effective management IP)
 	byIP    map[string]string       // IP -> MAC lookup (for lookups without treating IP as identity)
 
-	lastPoll     time.Time
-	staleTimeout time.Duration // How long before a STA is considered stale
+	lastPoll        time.Time
+	staleTimeout    time.Duration        // How long before a STA is considered stale
+	expiredLastSeen map[string]time.Time // Last confirmations for inventory stations whose readings expired
 
 	// IP filter for management prefix enforcement
 	// If set, only IPs that pass this filter are stored
@@ -597,6 +599,7 @@ func NewStore() *Store {
 		byMAC:             make(map[string]string),
 		byIP:              make(map[string]string),
 		staleTimeout:      5 * time.Minute,
+		expiredLastSeen:   make(map[string]time.Time),
 		throughputHistory: make([]ThroughputSample, throughputHistorySize),
 		stability:         make(map[string]*StabilityStats),
 		drilldown:         make(map[int]*drilldownPoll),
@@ -799,6 +802,7 @@ func (s *Store) Update(ip string, stats *DeviceStats) bool {
 			return ki < kj
 		})
 	}
+	delete(s.expiredLastSeen, stats.MAC)
 	s.devices[key] = stats
 	return !wasOnline
 }
@@ -911,6 +915,7 @@ func (s *Store) UpdatePeers(apMAC, apIP string, peers []*PeerStats) map[string]s
 		sta.StatusReason = ""
 		sta.Online = true
 		sta.LastSeen = time.Now()
+		delete(s.expiredLastSeen, peer.MAC)
 		sta.LastError = ""
 		sta.ParentIP = apIP
 		sta.ParentMAC = apMAC
@@ -1032,6 +1037,14 @@ func (s *Store) BindIdentityByMAC(mac, ip string, deviceID, siteID int) {
 	}
 	if mac != "" {
 		ds.MAC = mac
+		// A missing station is bound again on the next AP poll. Its outage
+		// starts at the last confirmation, even after the sample expired.
+		if prior, ok := s.expiredLastSeen[mac]; ok {
+			if prior.After(ds.LastSeen) {
+				ds.LastSeen = prior
+			}
+			delete(s.expiredLastSeen, mac)
+		}
 	}
 	if ip != "" {
 		ds.IP = ip
@@ -1351,6 +1364,7 @@ func (s *Store) RemoveByMAC(mac string) {
 	}
 	delete(s.byMAC, mac)
 	delete(s.devices, mac)
+	delete(s.expiredLastSeen, mac)
 }
 
 // Remove removes a device from the in-memory store by IP (legacy helper).
@@ -1369,6 +1383,7 @@ func (s *Store) Remove(ip string) {
 			delete(s.byMAC, mac)
 		}
 		delete(s.devices, mac)
+		delete(s.expiredLastSeen, mac)
 		return
 	}
 	// IP-only device
@@ -1464,9 +1479,10 @@ func (s *Store) LastSeenBatch() map[string]time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	result := make(map[string]time.Time, len(s.devices))
+	result := make(map[string]time.Time, len(s.devices)+len(s.expiredLastSeen))
+	maps.Copy(result, s.expiredLastSeen)
 	for _, stats := range s.devices {
-		if stats.MAC != "" {
+		if stats.MAC != "" && stats.LastSeen.After(result[stats.MAC]) {
 			result[stats.MAC] = stats.LastSeen
 		}
 	}
@@ -1490,6 +1506,11 @@ func (s *Store) CleanStale() int {
 		if (stats.ParentMAC != "" || stats.ParentIP != "") && stats.LastSeen.Before(cutoff) {
 			mac := NormalizeMAC(stats.MAC)
 			if mac != "" {
+				// Only keep a timestamp for known inventory. The hourly
+				// checkpoint can run long after peer readings expire.
+				if stats.DeviceID > 0 && stats.LastSeen.After(s.expiredLastSeen[mac]) {
+					s.expiredLastSeen[mac] = stats.LastSeen
+				}
 				// Clear MAC -> IP mapping
 				delete(s.byMAC, mac)
 				// Clear IP -> MAC mapping if it pointed to this MAC
