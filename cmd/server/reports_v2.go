@@ -63,6 +63,15 @@ func (d reportInventoryDevice) DisplayName() string {
 	return d.MAC
 }
 
+func (d *reportInventoryDevice) fillIdentity(hostname, ip string) {
+	if d.Hostname == "" {
+		d.Hostname = hostname
+	}
+	if d.IP == "" {
+		d.IP = ip
+	}
+}
+
 func (d reportInventoryDevice) setLastSeen(row map[string]any, live *stats.DeviceStats) {
 	last := d.LastSeen
 	if live != nil && live.LastSeen.After(last) {
@@ -162,6 +171,7 @@ func reportStatsByMAC(store *stats.Store) map[string]*stats.DeviceStats {
 }
 
 type reportRadioMetric struct {
+	Source    string
 	Band      string
 	Signal    int
 	Capacity  int64
@@ -172,14 +182,8 @@ func reportRadioSignal(r *stats.RadioStats) int {
 	if r == nil {
 		return 0
 	}
-	if r.SignalCombined != 0 {
-		return r.SignalCombined
-	}
-	if r.Signal != 0 {
-		return r.Signal
-	}
-	if len(r.SignalPerChain) > 0 {
-		return stats.CombineSignals(r.SignalPerChain)
+	if v := reportRX(r.SignalCombined, r.Signal, r.SignalPerChain); v != 0 {
+		return v
 	}
 	if r.RSSI < 0 {
 		return r.RSSI
@@ -208,7 +212,7 @@ func reportPrimaryRadio(w stats.WirelessStats) reportRadioMetric {
 
 	fallback := reportRadioMetric{}
 	for _, item := range candidates {
-		if item.radio == nil {
+		if item.radio == nil || item.radio.PeerDerived {
 			continue
 		}
 		metric := reportRadioMetric{
@@ -439,6 +443,7 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	liveByMAC := reportStatsByMAC(a.Stats)
+	peers := indexReportPeers(inventory, liveByMAC)
 
 	statusCounts := map[string]int{"online": 0, "offline": 0, "unknown": 0}
 	apCount, staCount, apOnline, staOnline := 0, 0, 0, 0
@@ -506,35 +511,27 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 			continue
 		}
 
-		cpuUsage := 0
-		if len(live.CPU) > 0 {
-			cpuUsage = live.CPU[0].Usage
-		} else if live.CPUUsage > 0 {
-			cpuUsage = int(live.CPUUsage)
-		}
-		memUsage := live.RAM.Usage
-		if memUsage == 0 && live.MemUsage > 0 {
-			memUsage = int(live.MemUsage)
-		}
-		if cpuUsage > 80 {
+		peer := peers.lookup(device)
+		hardware := reportHardwareReadings(live, peer)
+		if hardware.cpu > 80 {
 			highCPU++
 			site.HighCPU++
 			highCPUDevices = append(highCPUDevices, map[string]any{
 				"hostname": device.DisplayName(), "ip": device.IP, "site": siteKey,
-				"cpu": cpuUsage, "is_sta": device.IsSTA(),
+				"cpu": hardware.cpu, "is_sta": device.IsSTA(),
 			})
 		}
-		if memUsage > 80 {
+		if hardware.ram > 80 {
 			highMem++
 		}
-		if live.Temperature.CPU > 70 || live.Temperature.Board > 70 {
+		if hardware.highTemp {
 			highTemp++
 		}
 
 		if !device.IsSTA() {
 			continue
 		}
-		radio := reportPrimaryRadio(live.Wireless)
+		radio := reportStationRadio(live.Wireless, peer)
 		quality := reportSignalQuality(radio.Signal, radio.Band)
 		if radio.HasSignal {
 			signalSamples++
@@ -550,7 +547,7 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 			site.PoorSignal++
 			poorSignalDevices = append(poorSignalDevices, map[string]any{
 				"hostname": device.DisplayName(), "ip": device.IP, "site": siteKey,
-				"signal": radio.Signal, "band": radio.Band,
+				"signal": radio.Signal, "band": radio.Band, "signal_source": radio.Source,
 				"parent_hostname": device.ParentHostname,
 			})
 		default:
@@ -778,6 +775,7 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 }
 
 func performanceReportData(generatedAt time.Time, inventory []reportInventoryDevice, liveByMAC map[string]*stats.DeviceStats, history []stats.ThroughputSample) map[string]any {
+	peers := indexReportPeers(inventory, liveByMAC)
 	parentNames := make(map[int]string, len(inventory))
 	clientCounts := make(map[int]int)
 	inventoryAPs, inventorySTAs := 0, 0
@@ -833,21 +831,23 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			platformAggregates[platformKey] = platform
 		}
 
-		ip := strings.TrimSpace(live.IP)
-		if ip == "" {
-			ip = device.IP
-		}
-		hostname := strings.TrimSpace(live.Hostname)
-		if hostname == "" {
-			hostname = device.DisplayName()
-		}
+		device.fillIdentity(live.Hostname, live.IP)
 		// Status and last seen remain useful after a failed poll. Cached
 		// signal, rates and hardware values are no longer current samples.
 		current := live
+		peer := peers.lookup(device)
 		if status != "online" {
-			current = &noReadings
+			current, peer = &noReadings, nil
 		}
-		radio := reportPrimaryRadio(current.Wireless)
+		var radio reportRadioMetric
+		if device.IsSTA() {
+			radio = reportStationRadio(current.Wireless, peer)
+		} else {
+			radio = reportPrimaryRadio(current.Wireless)
+			if radio.HasSignal {
+				radio.Source = "ap_rx"
+			}
+		}
 		if !radio.HasSignal {
 			radio.Signal = 0
 		}
@@ -880,27 +880,26 @@ func performanceReportData(generatedAt time.Time, inventory []reportInventoryDev
 			}
 		}
 
-		cpuUsage := 0
-		if len(current.CPU) > 0 {
-			cpuUsage = current.CPU[0].Usage
-		} else if current.CPUUsage > 0 {
-			cpuUsage = int(current.CPUUsage)
-		}
-		memUsage := current.RAM.Usage
-		if memUsage == 0 && current.MemUsage > 0 {
-			memUsage = int(current.MemUsage)
-		}
-
-		if cpuUsage > 80 {
+		hardware := reportHardwareReadings(current, peer)
+		if hardware.cpu > 80 {
 			site.HighCPU++
 		}
 		row := map[string]any{
-			"id": device.ID, "ip": ip, "hostname": hostname, "product": device.Product,
+			"id": device.ID, "ip": device.IP, "hostname": device.DisplayName(), "product": device.Product,
 			"flavor": device.Flavor, "platform": platformKey, "site": siteKey, "region": device.Region,
 			"is_sta": device.IsSTA(), "status": status, "online": status == "online",
 			"tx_rate": current.Wireless.TxRate, "rx_rate": current.Wireless.RxRate,
 			"signal": radio.Signal, "signal_quality": quality, "capacity": radio.Capacity,
-			"cpu": cpuUsage, "ram": memUsage, "band": radio.Band,
+			"band": radio.Band,
+		}
+		if radio.HasSignal {
+			row["signal_source"] = radio.Source
+		}
+		if hardware.hasCPU {
+			row["cpu"] = hardware.cpu
+		}
+		if hardware.hasRAM {
+			row["ram"] = hardware.ram
 		}
 		device.setLastSeen(row, live)
 		if device.IsSTA() {
@@ -1118,7 +1117,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 			for _, raw := range rows {
 				item := mapFromAny(raw)
 				detailParts := make([]string, 0)
-				for _, key := range []string{"status", "signal", "band", "cpu", "flaps_1h", "flaps_24h", "reboots_1h", "reboots_24h", "last_seen"} {
+				for _, key := range []string{"status", "signal", "signal_source", "band", "cpu", "flaps_1h", "flaps_24h", "reboots_1h", "reboots_24h", "last_seen"} {
 					if value, ok := item[key]; ok && anyToString(value) != "" {
 						detailParts = append(detailParts, key+"="+anyToString(value))
 					}
@@ -1155,7 +1154,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 		}
 
 	case "performance":
-		if err := write("Type", "Hostname", "IP", "Site", "Parent AP", "Product", "Flavor", "Platform", "Band", "Status", "Online", "TX Rate bps", "RX Rate bps", "Signal dBm", "Signal Quality", "Capacity bps", "CPU %", "RAM %", "Last Seen"); err != nil {
+		if err := write("Type", "Hostname", "IP", "Site", "Parent AP", "Product", "Flavor", "Platform", "Band", "Status", "Online", "TX Rate bps", "RX Rate bps", "Signal dBm", "Signal Quality", "Capacity bps", "CPU %", "RAM %", "Last Seen", "Signal Source"); err != nil {
 			return err
 		}
 		devices := append([]any{}, getSlice(reportData, "ap_devices")...)
@@ -1172,7 +1171,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 				getString(device, "platform"), getString(device, "band"), getString(device, "status"),
 				anyToString(device["online"]), anyToString(device["tx_rate"]), anyToString(device["rx_rate"]),
 				anyToString(device["signal"]), getString(device, "signal_quality"), anyToString(device["capacity"]),
-				anyToString(device["cpu"]), anyToString(device["ram"]), reportLastSeenCSV(device["last_seen"]),
+				anyToString(device["cpu"]), anyToString(device["ram"]), reportLastSeenCSV(device["last_seen"]), getString(device, "signal_source"),
 			); err != nil {
 				return err
 			}

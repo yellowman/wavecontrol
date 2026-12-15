@@ -228,7 +228,7 @@ func TestReportsUseAssociatedRadioBand(t *testing.T) {
 
 			// The station snapshot carries the associated radio band.
 			sta := store.GetByMAC(staMAC)
-			if got := reportPrimaryRadio(sta.Wireless); got.Band != tc.want || got.Signal != -76 {
+			if got := reportStationRadio(sta.Wireless, store.GetByMAC(apMAC).Peers[0]); got.Band != tc.want || got.Signal != -76 {
 				t.Errorf("station report got %+v, want %s at -76 dBm", got, tc.want)
 			}
 			// Peer-level chain and RX mismatch reports use the AP snapshot instead.
@@ -328,5 +328,52 @@ func TestChainCSVOnlyShowsMeasuredSpread(t *testing.T) {
 	rows, err := csv.NewReader(&output).ReadAll()
 	if err != nil || len(rows) != 2 || rows[1][9] != "0" || rows[1][10] != "" || rows[1][12] != "-61 / -61" {
 		t.Fatalf("unexpected CSV: %v, %v", rows, err)
+	}
+}
+
+func TestPerformanceUsesCurrentStationReceiverAndResources(t *testing.T) {
+	t.Parallel()
+	inventory := []reportInventoryDevice{
+		{ID: 1, MAC: "ap"},
+		{ID: 2, MAC: "sta", ParentID: 1, IP: "192.0.2.2", Hostname: "Station"},
+		{ID: 3, MAC: "old"},
+	}
+	peer := &stats.PeerStats{MAC: "STA", CPU: []stats.CPUCore{{Usage: 91}}, RAM: stats.RAMStats{Usage: 90},
+		Radio60GHz: &stats.PeerRadioStats{Active: true, ID: "main", Signal: -81},
+		Radio5GHz:  &stats.PeerRadioStats{Active: true, ID: "backup", Signal: -89, RemoteSignal: -64, RemoteSignalCombined: -61, Capacity: &stats.CapacityStats{Combined: 123}},
+	}
+	live := map[string]*stats.DeviceStats{
+		"ap":  {Status: stats.StatusOnline, Peers: []*stats.PeerStats{nil, peer}},
+		"old": {Status: stats.StatusOnline, Peers: []*stats.PeerStats{{MAC: "sta", Radio5GHz: &stats.PeerRadioStats{Active: true, RemoteSignal: -87}}}},
+		"sta": {Status: stats.StatusOnline, IP: "192.0.2.99", Wireless: stats.WirelessStats{
+			Radio60GHz: &stats.RadioStats{PeerDerived: true, Signal: -81},
+		}},
+	}
+	report := func() map[string]any { return performanceReportData(time.Now(), inventory, live, nil) }
+	data := report()
+	station := data["sta_devices"].([]map[string]any)[0]
+	if station["signal"] != -61 || station["signal_source"] != "sta_rx" || station["band"] != "5 GHz" || station["capacity"] != int64(123) ||
+		station["cpu"] != 91 || station["ram"] != 90 || station["ip"] != "192.0.2.2" || len(data["capacity_risk"].([]map[string]any)) != 0 {
+		t.Errorf("station = %#v", station)
+	}
+
+	// Once backup is inactive only the main uplink is available.
+	peer.Radio5GHz.Active = false
+	data = report()
+	station = data["sta_devices"].([]map[string]any)[0]
+	if station["signal"] != -81 || station["signal_source"] != "ap_rx" || station["band"] != "60 GHz" || len(data["capacity_risk"].([]map[string]any)) != 1 {
+		t.Errorf("fallback = %#v", station)
+	}
+	// A stale parent and a station copy must not make the reading current.
+	live["ap"].Status = stats.StatusOffline
+	station = report()["sta_devices"].([]map[string]any)[0]
+	if station["signal"] != 0 || station["signal_source"] != nil || station["cpu"] != nil || station["ram"] != nil {
+		t.Errorf("stale reading = %#v", station)
+	}
+	live["sta"].Wireless.Radio5GHz = &stats.RadioStats{Signal: -60}
+	live["sta"].CPU = []stats.CPUCore{{Usage: 0}}
+	station = report()["sta_devices"].([]map[string]any)[0]
+	if station["signal"] != -60 || station["signal_source"] != "sta_rx" || station["cpu"] != 0 {
+		t.Errorf("direct station reading = %#v", station)
 	}
 }

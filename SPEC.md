@@ -4023,6 +4023,7 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 - Each report includes `coverage.inventory_devices`, `coverage.metrics_devices`, `coverage.missing_metrics`, `coverage.signal_samples`, and `coverage.coverage_pct` where applicable.
 - Health, performance, chain imbalance, and RX mismatch reports honor explicit band labels such as `5 GHz #2`, then classify the operating frequency in MHz. The `radio_5ghz` field can also carry other airMAX and airFiber bands.
 - If the station omits its channel, the poller uses the corresponding AP radio from that poll. The AP peer entry and the station snapshot carry the same frequency and display override into reports and CSV exports.
+- Health and performance use the station receive level (`sta_rx`) first and label AP receive fallback readings (`ap_rx`). The band and capacity refer to the selected radio. Look up station hardware readings on the current AP when direct readings are missing. Omit unavailable CPU and RAM values.
 - STA signal grading uses 60 GHz thresholds for 60 GHz links and the standard 5 GHz/LTU thresholds for other supported bands.
 - Offender, weak-signal, chain, RX-mismatch, capacity-risk, flap, and reboot lists are deterministically severity-ranked.
 

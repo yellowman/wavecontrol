@@ -90,15 +90,6 @@ func diagnosticReportData(kind string, threshold int, inventory []reportInventor
 	return data
 }
 
-func (d *reportInventoryDevice) fillIdentity(hostname, ip string) {
-	if d.Hostname == "" {
-		d.Hostname = hostname
-	}
-	if d.IP == "" {
-		d.IP = ip
-	}
-}
-
 // Wave copies the main radio onto the peer. Older airMAX and LTU peers
 // may report station chains only at this level.
 func peerSummaryMatchesRadio(peer *stats.PeerStats, r *stats.PeerRadioStats) bool {
