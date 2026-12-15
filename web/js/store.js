@@ -307,8 +307,51 @@ function getStatus(device) {
 }
 
 function getStatusReason(device) {
-  // Prefer computed status_reason, then DB status reason, then last_error.
-  return device.status_reason || device.db_status_reason || device.last_error || '';
+  if (getStatus(device) === 'online') return ''
+  return device.status_reason ?? device.db_status_reason ?? device.last_error ?? ''
+}
+
+const statusReasons = new Map([
+  ['parent_offline', 'Parent AP offline'],
+  ['parent_unknown', 'Parent AP status unknown'],
+  ['parent_upgrading', 'Parent AP upgrading'],
+  ['mac_mismatch', 'Device MAC differs from inventory'],
+  ['not_associated', 'Station absent from the AP peer list'],
+  ['status_failed', 'Status request failed'],
+  ['stats_failed', 'Statistics request failed'],
+  ['auth_failed', 'Sign-in failed'],
+  ['auth_401', 'Sign-in failed'],
+  ['auth_403', 'Sign-in denied'],
+  ['timeout', 'Poll timed out'],
+  ['unreachable', 'Device unreachable'],
+  ['reboot_requested', 'Reboot requested']
+])
+
+function statusExplanation(device) {
+  const reason = getStatusReason(device)
+  return statusReasons.get(reason) || reason
+}
+
+// A WebSocket message can describe a failed poll. Its send time alone
+// cannot establish when the expected radio was last seen.
+export function liveStatusPatch(stats, timestamp) {
+  const patch = {}
+  const status = stats.status || stats.db_status ||
+    (typeof stats.online === 'boolean' ? (stats.online ? 'online' : 'offline') : '')
+  if (status) {
+    patch.status = patch.db_status = status
+    patch.online = status === 'online'
+  }
+  if (status || 'status_reason' in stats || 'db_status_reason' in stats) {
+    const reason = status === 'online' ? '' : stats.status_reason ?? stats.db_status_reason ?? ''
+    patch.status_reason = patch.db_status_reason = reason
+  }
+  if (stats.last_seen) patch.last_seen = stats.last_seen
+  else if (patch.online) {
+    const seen = stats.timestamp ?? timestamp
+    if (typeof seen === 'number') patch.last_seen = new Date(seen * 1000).toISOString()
+  }
+  return patch
 }
 
 export const store = {
@@ -341,6 +384,7 @@ export const store = {
   
   getStatus,
   getStatusReason,
+  statusExplanation,
 
   // Fast lookup helpers (used by WebSocket handlers)
   getDeviceByIp(ip) { return deviceByIp.get(ip) },
@@ -530,17 +574,28 @@ export const store = {
   
   // Header totals always cover the complete inventory, including hidden radios.
   get counts() {
+    return this.statusSummary.counts
+  },
+
+  get statusSummary() {
     const counts = { online: 0, offline: 0, unknown: 0 }
-    const devices = Array.isArray(state.devices) ? state.devices : []
-    devices.forEach(d => {
-      const status = getStatus(d)
+    const reasons = new Map()
+    for (const device of state.devices || []) {
+      const status = getStatus(device)
       if (status === 'online') counts.online++
       else if (status === 'offline') counts.offline++
-      else counts.unknown++
-    })
-    return counts
+      else {
+        counts.unknown++
+        const label = statusReasons.get(device.status_reason ?? device.db_status_reason) ||
+          (status === 'upgrading' ? 'Upgrading' : 'No confirmed reading')
+        reasons.set(label, (reasons.get(label) || 0) + 1)
+      }
+    }
+    const breakdown = Array.from(reasons).sort((a, b) => b[1] - a[1])
+      .map(([label, count]) => `${count} · ${label}`)
+    return { counts, unknownTitle: ['Unknown status', ...breakdown].join('\n') }
   },
-  
+
   // The initial expanded state depends on the size of the inventory.
   setExpanded(deviceId, value) {
     const expanded = { ...state.treeExpanded }

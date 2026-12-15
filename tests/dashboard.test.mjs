@@ -1,8 +1,42 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, store } from '../web/js/store.js'
+import { getLinkRadio, getRadioBandKey, liveStatusPatch, RADIO_BAND_LABELS, store } from '../web/js/store.js'
 import { VirtualTable } from '../web/js/virtual-table.js'
 import { preferredSignal, signalColumns, sortDashboardDevices } from '../web/js/dashboard-sort.js'
+
+test('a failed poll cannot advance last seen and recovery clears the previous reason', () => {
+  const device = { status: 'online', last_seen: '2026-01-01T00:00:00Z' }
+  Object.assign(device, liveStatusPatch({
+    online: false, status: 'unknown', db_status: 'offline', status_reason: 'mac_mismatch'
+  }, 1770000000))
+  assert.equal(device.last_seen, '2026-01-01T00:00:00Z')
+  assert.equal(store.getStatus(device), 'unknown')
+  assert.equal(store.statusExplanation(device), 'Device MAC differs from inventory')
+  assert.deepEqual(liveStatusPatch({ peer_count: 0 }, 1770000001), {})
+  Object.assign(device, liveStatusPatch({ status: 'online' }, 1770000002))
+  assert.equal(device.last_seen, new Date(1770000002000).toISOString())
+  assert.equal(device.db_status_reason, '')
+  assert.equal(store.getStatusReason(device), '')
+})
+
+test('the Unknown badge explains all devices, including filtered stations', async () => {
+  const { store } = await import('../web/js/store.js?reasons')
+  store.set({ devices: [
+    { id: 1, status: 'unknown', status_reason: 'mac_mismatch' },
+    { id: 2, status: 'unknown', status_reason: 'parent_unknown' },
+    { id: 3, status: 'unknown', status_reason: 'parent_unknown' },
+    { id: 4, status: 'unknown', status_reason: 'parent_offline' },
+    { id: 5, status: 'offline', status_reason: 'not_associated' },
+    { id: 6, status: 'online', db_status_reason: 'timeout' }
+  ] })
+  store.setRadiosHidden([2], true)
+  const { counts, unknownTitle } = store.statusSummary
+  assert.deepEqual(counts, { online: 1, offline: 1, unknown: 4 })
+  assert.match(unknownTitle, /2 · Parent AP status unknown/)
+  assert.match(unknownTitle, /1 · Parent AP offline/)
+  assert.match(unknownTitle, /1 · Device MAC differs from inventory/)
+  assert.doesNotMatch(unknownTitle, /timed out/)
+})
 
 test('dashboard labels follow the channel across legacy slots', () => {
   for (const [frequency, label] of [

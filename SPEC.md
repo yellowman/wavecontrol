@@ -4359,7 +4359,7 @@ The web interface follows Ubiquiti's airControl aesthetic:
 - Left sidebar with hierarchical device tree (collapsible)
 - Main content area with device table
 - Right detail panel (slides in on device selection)
-- Status badges in header showing Online/Offline/Unknown counts
+- Status badges in the header show Online, Offline and Unknown totals. Hovering over Unknown shows a breakdown by reason. The map and its exports distinguish unknown radios from confirmed outages.
 
 **Branding:**
 - Product name: waveControl (lowercase 'w')

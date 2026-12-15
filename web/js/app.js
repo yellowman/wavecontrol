@@ -1,14 +1,14 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=23'
+import { store, liveStatusPatch } from './store.js?v=24'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from './report-data.js?v=2'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=78'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=79'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=23'
+} from './virtual-integration.js?v=24'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -833,43 +833,11 @@ ws.on(msg => {
           live_stats: rawStats
         }
 
-        // Status normalization: backend realtime stats primarily uses `status` (and often omits `db_status`).
-        // The UI and counts prefer `db_status`, so mirror status -> db_status for consistency.
-        const statusStr =
-          (typeof rawStats.db_status === 'string' && rawStats.db_status) ? rawStats.db_status :
-          (typeof rawStats.status === 'string' && rawStats.status) ? rawStats.status :
-          (typeof rawStats.online === 'boolean') ? (rawStats.online ? 'online' : 'offline') :
-          null
-
-        if (statusStr) {
-          updatedDevice.status = statusStr
-          updatedDevice.db_status = statusStr
-        }
-
-        // Preserve direction when possible; fall back from statusStr if online is not present.
-        if (typeof rawStats.online === 'boolean') {
-          updatedDevice.online = rawStats.online
-        } else if (statusStr) {
-          updatedDevice.online = statusStr === 'online'
-        }
-
-        if (Object.prototype.hasOwnProperty.call(rawStats, 'status_reason')) updatedDevice.status_reason = rawStats.status_reason || ''
-        if (Object.prototype.hasOwnProperty.call(rawStats, 'db_status_reason')) updatedDevice.db_status_reason = rawStats.db_status_reason || ''
+        Object.assign(updatedDevice, liveStatusPatch(rawStats, msg.timestamp))
         if (Object.prototype.hasOwnProperty.call(rawStats, 'identity_mismatch')) updatedDevice.identity_mismatch = rawStats.identity_mismatch || null
         if (rawStats.mac) updatedDevice.mac = rawStats.mac
         if (rawStats.last_error) updatedDevice.last_error = rawStats.last_error
 
-        // Keep "Last Seen" fresh in the host panel and any tables that display it.
-        // DeviceStats.last_seen is typically an ISO timestamp string; some error cases may
-        // only include a unix `timestamp`.
-        if (rawStats.last_seen) {
-          updatedDevice.last_seen = rawStats.last_seen
-        } else if (typeof rawStats.timestamp === 'number') {
-          updatedDevice.last_seen = new Date(rawStats.timestamp * 1000).toISOString()
-        } else if (typeof msg.timestamp === 'number') {
-          // Fall back to the websocket envelope timestamp if nothing else is available.
-          updatedDevice.last_seen = new Date(msg.timestamp * 1000).toISOString()
-        }
         if (typeof rawStats.last_seen_ts === 'number') updatedDevice.last_seen_ts = rawStats.last_seen_ts
 
         // Remove any undefined keys so we never clobber existing device state.
@@ -970,11 +938,8 @@ ws.on(msg => {
         const applyAPPeerUpdates = (apDevice, useVT) => {
           if (!apDevice || apDevice.role !== 'ap') return
 
-          const apStatus = (typeof rawStats.status === 'string' && rawStats.status)
-            ? rawStats.status
-            : (rawStats.online === true ? 'online' : (rawStats.db_status === 'offline' ? 'offline' : 'unknown'))
-
-          const peers = Array.isArray(rawStats.peers) ? rawStats.peers : null
+          const apStatus = updatedDevice.status || store.getStatus(apDevice)
+          const peers = apStatus === 'online' && Array.isArray(rawStats.peers) ? rawStats.peers : null
           const peerCount = (typeof rawStats.peer_count === 'number') ? rawStats.peer_count : null
 
           // Nothing to do if we have no peer info and the AP is online.
@@ -992,13 +957,14 @@ ws.on(msg => {
               peerMacs.add(peerMac)
 
               const sta = store.getDeviceByMac(peerMac)
-              if (!sta) continue
+              if (!sta || sta.parent_id !== apDevice.id || sta.managed) continue
 
               const staUpdate = {
                 online: true,
                 status: 'online',
                 db_status: 'online',
-                status_reason: null,
+                status_reason: '',
+                db_status_reason: '',
               }
 
               // Basic metrics
@@ -1086,6 +1052,7 @@ ws.on(msg => {
             }
 
             missingUpdate.status = missingUpdate.db_status
+            missingUpdate.db_status_reason = missingUpdate.status_reason
             Object.assign(sta, missingUpdate)
             if (useVT) {
               wsBatcher.add(sta.id, missingUpdate)
@@ -1314,11 +1281,11 @@ ws.on(msg => {
 // The tree still gets a tiny targeted patch, but table cells/classes are rebuilt
 // from the authoritative in-memory device object in both table modes.
 function updateDeviceRow(id, ip, data) {
-  const statusVal = data.status || (data.online === true ? 'online' : (data.online === false ? 'offline' : 'unknown'))
   const fullDevice = (id !== undefined && id !== null)
     ? store.getDeviceById(id)
     : (ip ? store.getDeviceByIp(ip) : null)
 
+  const statusVal = store.getStatus(fullDevice || data)
   const treeSelector = (id !== undefined && id !== null)
     ? `.tree-node[data-id="${id}"]`
     : (ip ? `.tree-node[data-ip="${ip}"]` : null)
@@ -1379,8 +1346,7 @@ function updateInfoPane(device) {
   if (statusDot) {
     const status = store.getStatus(device)
     statusDot.className = `status-dot ${status}`
-    const reason = store.getStatusReason(device)
-    statusDot.title = reason || ''
+    statusDot.title = store.statusExplanation(device)
   }
   
   // Uptime
@@ -1691,10 +1657,13 @@ function showLoginPage() {
 
 // Update status counts in header
 function updateCounts() {
-  const counts = store.counts
+  const { counts, unknownTitle } = store.statusSummary
   document.getElementById('countOnline').textContent = counts.online
   document.getElementById('countOffline').textContent = counts.offline
-  document.getElementById('countUnknown').textContent = counts.unknown
+  const unknown = document.getElementById('countUnknown')
+  unknown.textContent = counts.unknown
+  unknown.parentElement.title = unknownTitle
+  document.getElementById('filterUnknown').setAttribute('aria-description', unknownTitle)
 }
 
 // ===== Live Updates for Derived Pages =====
@@ -5656,6 +5625,13 @@ function focusMapDevice(deviceId, retry = 0) {
   return true
 }
 
+function mapDeviceStatus(device) {
+  const status = store.getStatus(device)
+  if (status === 'online') return { label: 'Online', color: device.parent_id ? '#2196f3' : '#00c853' }
+  if (status === 'offline') return { label: 'Offline', color: '#f44336' }
+  return { label: status === 'upgrading' ? 'Upgrading' : 'Unknown', color: '#ffcc00' }
+}
+
 function initMap() {
   const container = document.getElementById('mapContainer')
   if (!container) {
@@ -5742,10 +5718,7 @@ function initMap() {
     filteredDevices.forEach(device => {
       if (!device.gps_lat || !device.gps_lon) return
       
-      const isAP = !device.parent_id
-      const isOnline = store.getStatus(device) === 'online'
-      
-      const color = isOnline ? (isAP ? '#00c853' : '#2196f3') : '#f44336'
+      const { label, color } = mapDeviceStatus(device)
       const icon = L.divIcon({
         className: 'map-marker',
         html: `<div class="marker-dot" style="background:${color}"></div>`,
@@ -5758,14 +5731,14 @@ function initMap() {
       const marker = L.marker([device.gps_lat, device.gps_lon], { icon })
         .addTo(mapMarkersLayer)
         .bindPopup(`
-          <strong>${escapeHTML(device.hostname || device.ip_address)}</strong><br>
+          <strong>${escapeHTML(device.hostname || device.ip_address)}</strong> · ${label}<br>
           ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}IP: ${escapeHTML(device.ip_address)}<br>
           ${reading.label} · ${reading.signal ? `${reading.signal} dBm` : 'N/A'}
         `)
       
       markers.push(marker)
       mapMarkerByDeviceID.set(Number(device.id), marker)
-      if (isAP) apMarkers[device.id] = marker
+      if (!device.parent_id) apMarkers[device.id] = marker
     })
     
     console.log('Map: markers added =', markers.length)
@@ -5834,13 +5807,13 @@ function generateKML(devices, title) {
   const placemarks = devices.map(device => {
     const name = device.hostname || device.ip_address || 'Unknown'
     const isAP = !device.parent_id
-    const isOnline = store.getStatus(device) === 'online'
+    const { label, color } = mapDeviceStatus(device)
     const { signal } = preferredSignal(device)
     
     // Build description with device details
     const descParts = [
       `Type: ${isAP ? 'AP' : 'STA'}`,
-      `Status: ${isOnline ? 'Online' : 'Offline'}`,
+      `Status: ${label}`,
       `IP: ${device.ip_address || 'N/A'}`,
       `MAC: ${device.mac || 'N/A'}`,
       `Product: ${device.product || device.model || 'N/A'}`
@@ -5852,7 +5825,7 @@ function generateKML(devices, title) {
     const description = descParts.join('\n')
     
     // Icon style based on device type and status
-    const iconColor = isOnline ? (isAP ? 'ff00c853' : 'ff2196f3') : 'fff44336'  // AABBGGRR format
+    const iconColor = 'ff' + color.slice(5, 7) + color.slice(3, 5) + color.slice(1, 3) // KML uses AABBGGRR.
     const iconScale = isAP ? 1.2 : 0.9
     
     return `

@@ -1,4 +1,4 @@
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=23'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=24'
 import { api } from './api.js?v=28'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
@@ -12,7 +12,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=23'
+} from './virtual-integration.js?v=24'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -349,7 +349,7 @@ export function renderTree(filter = store.treeFilter) {
       ? store.treeExpanded[ap.id] === true  // Must explicitly expand
       : store.treeExpanded[ap.id] !== false // Default expanded for small datasets
     const hasChildren = stas.length > 0
-    const apStatus = ap.online ? 'online' : (ap.db_status === 'offline' ? 'offline' : 'unknown')
+    const apStatus = store.getStatus(ap)
     const apName = stripRolePrefix(ap.hostname) || ap.product || ap.ip_address || 'Unknown'
     
     // Only render children if expanded (lazy rendering for performance)
@@ -359,7 +359,7 @@ export function renderTree(filter = store.treeFilter) {
       childrenHtml = `
         <div class="tree-children">
           ${stas.map(sta => {
-            const staStatus = sta.online ? 'online' : (sta.db_status === 'offline' ? 'offline' : 'unknown')
+            const staStatus = store.getStatus(sta)
             const staName = stripRolePrefix(sta.hostname) || sta.product || sta.ip_address || 'Unknown STA'
             return `
             <div class="tree-node" data-id="${sta.id}" data-ip="${escapeAttr(sta.ip_address || '')}">
@@ -817,8 +817,7 @@ function renderSignalHealth(device) {
 // Render canonical row cells for both table modes.
 function renderDeviceRowContent(device, cols) {
   const nested = !isDashboardRoot(device) && dashboardRoots?.has(device.parent_id)
-  const isOnline = device.online
-  const status = isOnline ? 'online' : (device.db_status === 'offline' ? 'offline' : 'unknown')
+  const status = store.getStatus(device)
   
   // Device name - prefer hostname, then product+IP combo, then just IP
   const deviceName = escapeHTML(dashboardName(device) || 'Unknown')
@@ -846,7 +845,7 @@ function renderDeviceRowContent(device, cols) {
   
   return `
     <td class="cell-checkbox"><input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} /></td>
-    ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span></td>` : ''}
+    ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.statusExplanation(device))}"></span></td>` : ''}
     ${cols.name !== false ? `
       <td class="cell-name" title="${deviceName}">
         ${nested ? '<span class="sta-indent" aria-hidden="true">└</span>' : ''}
@@ -1461,7 +1460,7 @@ export function renderDeviceDetail(panel, device) {
   panel.innerHTML = `
     <div class="detail-header">
       <div class="detail-title">
-        <span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span>
+        <span class="status-dot ${status}" title="${escapeAttr(store.statusExplanation(device))}"></span>
         <h3>${escapeHTML(device.hostname || (device.product ? `${device.product} (${device.ip_address})` : device.ip_address) || 'Device Details')}</h3>
         <span class="detail-role ${isAP ? 'ap' : 'sta'}">${roleLabel}</span>
       </div>
@@ -1519,10 +1518,10 @@ export function renderDeviceDetail(panel, device) {
         <h4>Status</h4>
         <div class="detail-grid">
           <div class="detail-label">Status</div>
-          <div class="detail-value"><span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span> ${statusText}</div>
+          <div class="detail-value"><span class="status-dot ${status}" title="${escapeAttr(store.statusExplanation(device))}"></span> ${statusText}</div>
           ${statusReason ? `
             <div class="detail-label">Reason</div>
-            <div class="detail-value">${escapeHTML(statusReason)}</div>
+            <div class="detail-value">${escapeHTML(store.statusExplanation(device))}</div>
           ` : ''}
           
           <div class="detail-label">Uptime</div>
