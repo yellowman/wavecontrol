@@ -152,7 +152,6 @@ func (p *Poller) handleMACMismatch(job pollJob, api string, observed []string) p
 	// Mark expected device as unknown, but do NOT advance last_seen
 	// (we did not successfully poll the expected MAC).
 	p.store.SetStatusByMAC(job.MAC, job.IP, stats.StatusUnknown, "mac_mismatch", errMsg, false)
-	p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 
 	mismatch := stats.IdentityMismatch{
 		DeviceID: job.DeviceID, ExpectedMAC: expected, ObservedMACs: observed, ObservedIP: job.IP,

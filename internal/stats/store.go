@@ -571,6 +571,7 @@ type ThroughputSample struct {
 
 // StabilityStats tracks flapping and reboots for a device
 type StabilityStats struct {
+	MAC         string      `json:"mac,omitempty"`
 	IP          string      `json:"ip"`
 	Hostname    string      `json:"hostname"`
 	LastUptime  int64       `json:"last_uptime"`
@@ -1610,113 +1611,92 @@ func (s *Store) TrackStability(ip, hostname string, online bool, uptime int64) {
 // TrackStabilityStatus updates flap/reboot tracking for a device with tri-state status.
 // Flaps are counted only for online -> offline transitions (NOT online -> unknown).
 func (s *Store) TrackStabilityStatus(ip, hostname string, status DeviceStatus, uptime int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.TrackStabilityByMAC("", ip, hostname, status, uptime)
+}
 
-	now := time.Now()
-	hour := now.Add(-time.Hour)
-	day := now.Add(-24 * time.Hour)
-
-	status = normalizeStatus(status)
-	online := status == StatusOnline
-
-	// Key stability by MAC when possible to avoid mixing devices on IP reuse.
-	key := ip
-	if ip != "" {
-		if mac, ok := s.byIP[ip]; ok && mac != "" {
-			key = mac
-		}
-	}
-
-	st, ok := s.stability[key]
-	if !ok {
-		st = &StabilityStats{
-			IP:         ip,
-			Hostname:   hostname,
-			LastOnline: online,
-			LastUptime: uptime,
-			LastSeen:   now,
-		}
-		s.stability[key] = st
+// TrackStabilityByMAC keeps the last confirmed state across unknown polls.
+// Only a confirmed outage can close an online interval.
+func (s *Store) TrackStabilityByMAC(mac, ip, hostname string, status DeviceStatus, uptime int64) {
+	if status != StatusOnline && status != StatusOffline {
 		return
 	}
-
-	// Always keep latest presentation fields up to date
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	mac = NormalizeMAC(mac)
+	if mac == "" {
+		mac = s.byIP[ip]
+	}
+	key := mac
+	if key == "" {
+		if ip == "" {
+			return
+		}
+		key = ipKey(ip)
+	}
+	st := s.stability[key]
+	if st == nil {
+		st = &StabilityStats{MAC: mac}
+		s.stability[key] = st
+	}
 	st.IP = ip
-	st.Hostname = hostname
-	st.LastSeen = now
-
-	// Track flaps (online -> offline transitions)
+	if hostname != "" {
+		st.Hostname = hostname
+	}
+	online := status == StatusOnline
+	if online {
+		st.LastSeen = now
+	}
 	if st.LastOnline && !online {
 		st.FlapTimes = append(st.FlapTimes, now)
 	}
-
-	// Track reboots (uptime decreases while still online)
 	if online && st.LastOnline && uptime > 0 && st.LastUptime > 0 && uptime < st.LastUptime {
 		st.RebootTimes = append(st.RebootTimes, now)
 	}
-
 	st.LastOnline = online
 	st.LastUptime = uptime
+	st.refreshCounts(now)
+}
 
-	// Prune to rolling windows
-	newFlaps := make([]time.Time, 0, len(st.FlapTimes))
-	for _, t := range st.FlapTimes {
-		if t.After(day) {
-			newFlaps = append(newFlaps, t)
+// Times are appended in order. Refresh on reads as well as writes so that
+// events expire even if a radio has been silent for an entire window.
+func (st *StabilityStats) refreshCounts(now time.Time) {
+	day, hour := now.Add(-24*time.Hour), now.Add(-time.Hour)
+	window := func(events []time.Time) ([]time.Time, int) {
+		for len(events) > 0 && !events[0].After(day) {
+			events = events[1:]
 		}
+		start := sort.Search(len(events), func(i int) bool { return events[i].After(hour) })
+		return events, len(events) - start
 	}
-	st.FlapTimes = newFlaps
-
-	newReboots := make([]time.Time, 0, len(st.RebootTimes))
-	for _, t := range st.RebootTimes {
-		if t.After(day) {
-			newReboots = append(newReboots, t)
-		}
-	}
-	st.RebootTimes = newReboots
-
-	// Count 1h and 24h
-	st.Flaps1h = 0
+	st.FlapTimes, st.Flaps1h = window(st.FlapTimes)
+	st.RebootTimes, st.Reboots1h = window(st.RebootTimes)
 	st.Flaps24h = len(st.FlapTimes)
-	for _, t := range st.FlapTimes {
-		if t.After(hour) {
-			st.Flaps1h++
-		}
-	}
-
-	st.Reboots1h = 0
 	st.Reboots24h = len(st.RebootTimes)
-	for _, t := range st.RebootTimes {
-		if t.After(hour) {
-			st.Reboots1h++
-		}
-	}
 }
 
 func (s *Store) GetStabilityStats() []*StabilityStats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
+	now := time.Now()
 	result := make([]*StabilityStats, 0, len(s.stability))
 	for _, st := range s.stability {
-		// Copy to avoid race
 		cp := *st
+		cp.refreshCounts(now)
+		cp.FlapTimes = append([]time.Time(nil), cp.FlapTimes...)
+		cp.RebootTimes = append([]time.Time(nil), cp.RebootTimes...)
 		result = append(result, &cp)
 	}
 	return result
 }
 
-// GetFlappingDevices returns devices with flaps in the last hour
+// GetFlappingDevices returns devices with flaps in the last hour.
 func (s *Store) GetFlappingDevices(minFlaps int) []*StabilityStats {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	result := make([]*StabilityStats, 0)
-	for _, st := range s.stability {
+	all := s.GetStabilityStats()
+	result := all[:0]
+	for _, st := range all {
 		if st.Flaps1h >= minFlaps || st.Reboots1h > 0 {
-			cp := *st
-			result = append(result, &cp)
+			result = append(result, st)
 		}
 	}
 	return result

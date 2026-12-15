@@ -76,7 +76,7 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		p.recordFailure(job.IP, unreachable)
 		errMsg := fmt.Sprintf("airmax auth failed: %v", err)
 		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.DeviceStatus(status), reason, errMsg, !unreachable)
-		p.store.TrackStabilityStatus(job.IP, "", stats.DeviceStatus(status), 0)
+		p.store.TrackStabilityByMAC(job.MAC, job.IP, "", stats.DeviceStatus(status), 0)
 		// Broadcast status via WebSocket
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": status, "db_status": status, "status_reason": reason, "last_error": err.Error()})
@@ -98,7 +98,6 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		p.recordFailure(job.IP, false) // false = device responded (authenticated)
 		errMsg := fmt.Sprintf("status failed: %v", err)
 		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, "status_failed", errMsg, true)
-		p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 		// Broadcast unknown status via WebSocket
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": "status_failed", "last_error": err.Error()})
@@ -174,7 +173,7 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	// Update memory store - returns true if state changed (offline->online).
 	p.store.Mismatches.Clear(job.DeviceID)
 	becameOnline := p.store.Update(job.IP, deviceStats)
-	p.store.TrackStabilityStatus(job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
+	p.store.TrackStabilityByMAC(deviceStats.MAC, job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
 
 	var ipChanges map[string]string
 	if status.IsAP() {

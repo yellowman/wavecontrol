@@ -456,10 +456,10 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 	offlineDevices := make([]map[string]any, 0)
 	poorSignalDevices := make([]map[string]any, 0)
 	highCPUDevices := make([]map[string]any, 0)
-	inventoryByIP := make(map[string]reportInventoryDevice)
+	inventoryByMAC := make(map[string]reportInventoryDevice, len(inventory))
 
 	for _, device := range inventory {
-		inventoryByIP[device.IP] = device
+		inventoryByMAC[reportMAC(device.MAC)] = device
 		live := liveByMAC[reportMAC(device.MAC)]
 		status := reportLiveStatus(live)
 		statusCounts[status]++
@@ -593,11 +593,14 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 		if stability == nil {
 			continue
 		}
+		device, known := inventoryByMAC[reportMAC(stability.MAC)]
+		if !known || stability.MAC == "" {
+			continue
+		}
 		totalFlaps1h += stability.Flaps1h
 		totalFlaps24h += stability.Flaps24h
 		totalReboots1h += stability.Reboots1h
 		totalReboots24h += stability.Reboots24h
-		device := inventoryByIP[stability.IP]
 		hostname := strings.TrimSpace(stability.Hostname)
 		if hostname == "" {
 			hostname = device.DisplayName()
@@ -605,13 +608,13 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 		site := reportSiteKey(device.Site)
 		if stability.Flaps1h > 0 || stability.Flaps24h > 0 {
 			flappingDevices = append(flappingDevices, map[string]any{
-				"hostname": hostname, "ip": stability.IP, "site": site,
+				"hostname": hostname, "ip": device.IP, "site": site,
 				"flaps_1h": stability.Flaps1h, "flaps_24h": stability.Flaps24h,
 			})
 		}
 		if stability.Reboots1h > 0 || stability.Reboots24h > 0 {
 			rebootingDevices = append(rebootingDevices, map[string]any{
-				"hostname": hostname, "ip": stability.IP, "site": site,
+				"hostname": hostname, "ip": device.IP, "site": site,
 				"reboots_1h": stability.Reboots1h, "reboots_24h": stability.Reboots24h,
 			})
 		}

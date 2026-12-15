@@ -49,7 +49,6 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 				p.logDebug("pollDeviceWave %s: Wave login denied (%v); marking unknown", job.IP, hs)
 				p.recordFailure(job.IP, false)
 				_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, reason, fmt.Sprintf("wave auth failed: %v", hs), true)
-				p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 				if p.wsHub != nil {
 					p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": reason, "last_error": hs.Error()})
 				}
@@ -71,7 +70,6 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 		// Device authenticated so it's reachable - mark as unknown, not offline
 		p.recordFailure(job.IP, false) // false = device responded (authenticated)
 		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, "stats_failed", fmt.Sprintf("stats failed: %v", err), true)
-		p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 		// Broadcast unknown status via WebSocket (device reachable but not responding properly)
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": "stats_failed", "last_error": err.Error()})
@@ -314,7 +312,7 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 	// Update memory store - returns true if state changed (offline->online).
 	p.store.Mismatches.Clear(job.DeviceID)
 	p.store.Update(job.IP, deviceStats)
-	p.store.TrackStabilityStatus(job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
+	p.store.TrackStabilityByMAC(deviceStats.MAC, job.IP, deviceStats.Hostname, stats.StatusOnline, deviceStats.Uptime)
 
 	// Only an authoritative AP snapshot may replace peers or mutate child rows.
 	var ipChanges map[string]string
