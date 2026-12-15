@@ -4040,6 +4040,8 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 
 **Report UI:**
 - The page presents report-type cards, searchable/filterable report history, role-aware generation/deletion, and same-type comparison selection.
+- In version 2 performance snapshots with complete captured rows, the viewer derives site status and AP risk from those rows and explains the correction. Label legacy mixed rates and flag exact matches between old chain findings without discarding rows. Original JSON stays unchanged.
+- The missing metrics and risk tabs use full counts and explain when only part of the list was stored. Missing numbers and unknown dates sort last in either direction.
 - Saved reports open in a full-screen responsive modal with metadata strip, metric cards, sortable tables, report-specific tabs, print output, and JSON/CSV actions.
 - Comparison deltas are calculated as report 2 minus report 1 and use metric-aware positive/negative coloring.
 - Viewers can list, open, compare, print, and download. Generation and deletion require editor or administrator privileges.

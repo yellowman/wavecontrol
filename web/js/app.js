@@ -1,6 +1,7 @@
 import { api, auth, ws, sync } from './api.js?v=28'
 import { store } from './store.js?v=21'
 import { preferredSignal } from './dashboard-sort.js?v=2'
+import { matchingChainCopies, measuredSpread, performanceView, reportTimestamp } from './report-data.js?v=1'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
          addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=75'
@@ -9812,14 +9813,13 @@ function reportPercent(value, digits = 1) {
   return `${reportSafeNumber(value).toFixed(digits)}%`
 }
 
-function reportDate(value, options = {}) {
+const reportDateFormat = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+})
+
+function reportDate(value) {
   const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) return 'Unknown time'
-  return date.toLocaleString([], {
-    year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-    ...options
-  })
+  return Number.isFinite(date.getTime()) ? reportDateFormat.format(date) : 'Unknown time'
 }
 
 function reportRelativeTime(value) {
@@ -9836,8 +9836,7 @@ function reportRelativeTime(value) {
 }
 
 function reportLastSeen(value) {
-  if (!value) return 'Never'
-  return reportDate(value)
+  return reportTimestamp(value) ? reportDate(value) : 'Unknown'
 }
 
 function reportTypeBadge(type) {
@@ -9850,12 +9849,13 @@ function reportStatusPill(status) {
   return `<span class="report-status-pill report-status-${normalized}"><span class="report-status-dot"></span>${escapeHTML(formatMetricName(normalized))}</span>`
 }
 
-function reportQualityPill(quality, signal = null, band = '') {
+function reportQualityPill(quality, signal = null, band = '', source = '') {
   const normalized = ['good', 'fair', 'poor'].includes(quality) ? quality : 'no_signal'
   const label = normalized === 'no_signal' ? 'No signal' : formatMetricName(normalized)
   const value = reportSafeNumber(signal, 0)
-  const detail = value < 0 ? `${value} dBm${band ? ` · ${escapeHTML(band)}` : ''}` : escapeHTML(band || '')
-  return `<span class="report-quality-pill report-quality-${normalized}" title="${escapeAttr(detail)}"><span class="report-status-dot"></span>${escapeHTML(label)}${value < 0 ? `<strong>${value} dBm</strong>` : ''}</span>`
+  const receiver = source === 'sta_rx' ? 'STA RX' : source === 'ap_rx' ? 'AP RX' : ''
+  const detail = [receiver, value < 0 ? `${value} dBm` : '', band].filter(Boolean).join(' · ')
+  return `<span class="report-quality-pill report-quality-${normalized}" title="${escapeAttr(detail)}"><span class="report-status-dot"></span>${escapeHTML(label)}${value < 0 ? `<span class="report-signal-reading">${value} dBm</span>` : ''}</span>${receiver ? `<small class="report-row-subtitle">${receiver}</small>` : ''}`
 }
 
 function reportEmptyState(title, message, iconType = 'inventory') {
@@ -9962,6 +9962,17 @@ function reportSignalDistribution(values) {
   `
 }
 
+function reportRate(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—'
+  return Number(value) === 0 ? '0 bps' : formatRate(Number(value))
+}
+
+function reportRateCell(row, key) {
+  const missing = row[key] == null || (key !== 'capacity' && (row.rate_samples === 0 || row.rate_type === ''))
+  return missing ? '<td data-sort-value="">—</td>'
+    : `<td data-sort-value="${reportSafeNumber(row[key])}">${escapeHTML(reportRate(row[key]))}</td>`
+}
+
 function reportSiteSummaryTable(rows, options = {}) {
   const sites = Array.isArray(rows) ? rows : []
   if (sites.length === 0) return reportEmptyState('No site summary', 'No site assignments were present in this snapshot.')
@@ -9990,12 +10001,12 @@ function reportSiteSummaryTable(rows, options = {}) {
           <td data-sort-value="${reportSafeNumber(site.total)}">${reportInteger(site.total)}</td>
           <td data-sort-value="${reportSafeNumber(site.ap_count)}">${reportInteger(site.ap_count)}</td>
           <td data-sort-value="${reportSafeNumber(site.sta_count)}">${reportInteger(site.sta_count)}</td>
-          <td data-sort-value="${reportSafeNumber(site.online)}"><span class="report-count-good">${reportInteger(site.online)}</span></td>
-          <td data-sort-value="${reportSafeNumber(site.offline)}"><span class="${reportSafeNumber(site.offline) > 0 ? 'report-count-bad' : ''}">${reportInteger(site.offline)}</span></td>
-          <td data-sort-value="${reportSafeNumber(site.unknown)}">${reportInteger(site.unknown)}</td>
+          <td data-sort-value="${site.online == null ? '' : reportSafeNumber(site.online)}"><span class="report-count-good">${site.online == null ? '—' : reportInteger(site.online)}</span></td>
+          <td data-sort-value="${site.offline == null ? '' : reportSafeNumber(site.offline)}"><span class="${reportSafeNumber(site.offline) > 0 ? 'report-count-bad' : ''}">${site.offline == null ? '—' : reportInteger(site.offline)}</span></td>
+          <td data-sort-value="${site.unknown == null ? '' : reportSafeNumber(site.unknown)}">${site.unknown == null ? '—' : reportInteger(site.unknown)}</td>
           ${includeMetrics ? `<td data-sort-value="${reportSafeNumber(site.coverage_pct)}"><span class="report-inline-meter"><i style="--report-meter:${Math.min(100, reportSafeNumber(site.coverage_pct)).toFixed(1)}%"></i><strong>${reportPercent(site.coverage_pct)}</strong></span></td>` : ''}
           ${includeRF ? `<td data-sort-value="${reportSafeNumber(site.poor_signal)}">${reportInteger(site.poor_signal)}</td><td data-sort-value="${reportSafeNumber(site.high_cpu)}">${reportInteger(site.high_cpu)}</td>` : ''}
-          ${includeRates ? `<td data-sort-value="${reportSafeNumber(site.tx_rate)}">${escapeHTML(formatRate(site.tx_rate))}</td><td data-sort-value="${reportSafeNumber(site.rx_rate)}">${escapeHTML(formatRate(site.rx_rate))}</td>` : ''}
+          ${includeRates ? `${reportRateCell(site, 'tx_rate')}${reportRateCell(site, 'rx_rate')}` : ''}
         </tr>
       `).join('')}</tbody>
     </table>
@@ -10445,7 +10456,12 @@ function displayReport(report, reportType) {
   }
 
   try {
-    content.innerHTML = formatReportData(type, data)
+    const pending = new Map()
+    content.innerHTML = formatReportData(type, data, pending)
+    for (const [tab, render] of pending) {
+      const panel = content.querySelector(`[data-report-panel="${tab}"]`)
+      if (panel) pendingReportPanels.set(panel, render)
+    }
   } catch (error) {
     console.error('Report rendering failed', error)
     content.innerHTML = `<div class="report-render-error"><strong>Could not render this report.</strong><span>${escapeHTML(error.message)}</span></div>`
@@ -10462,11 +10478,11 @@ function displayReport(report, reportType) {
   }
 }
 
-function formatReportData(type, data) {
+function formatReportData(type, data, pending) {
   switch (type) {
     case 'health': return formatHealthReport(data)
     case 'inventory': return formatInventoryReport(data)
-    case 'performance': return formatPerformanceReport(data)
+    case 'performance': return formatPerformanceReport(data, pending)
     case 'chain': return formatChainReport(data)
     case 'rx_mismatch': return formatRxMismatchReport(data)
     default: return reportEmptyState('Unsupported report', `The report type “${type}” is not supported by this viewer.`)
@@ -10585,16 +10601,18 @@ function parseSortableIP(value) {
   return text.toLowerCase()
 }
 
+const reportCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
 function compareSortableValues(left, right, type) {
   if (type === 'number') return reportSafeNumber(left) - reportSafeNumber(right)
   if (type === 'ip') {
     const parsedLeft = parseSortableIP(left)
     const parsedRight = parseSortableIP(right)
     if (typeof parsedLeft === 'number' && typeof parsedRight === 'number') return parsedLeft - parsedRight
-    return String(parsedLeft).localeCompare(String(parsedRight), undefined, { numeric: true, sensitivity: 'base' })
+    return reportCollator.compare(parsedLeft, parsedRight)
   }
   if (type === 'date') return new Date(left).getTime() - new Date(right).getTime()
-  return String(left || '').localeCompare(String(right || ''), undefined, { numeric: true, sensitivity: 'base' })
+  return reportCollator.compare(left, right)
 }
 
 function initSortableReportTables(root = document) {
@@ -10616,17 +10634,19 @@ function initSortableReportTables(root = document) {
         header.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')
         const body = table.tBodies[0]
         if (!body) return
-        const rows = Array.from(body.rows)
         const type = header.dataset.sortType || 'text'
+        const rows = Array.from(body.rows, row => {
+          const cell = row.cells[columnIndex]
+          const value = (cell?.dataset.sortValue ?? cell?.textContent ?? '').trim()
+          return { row, value, missing: !value || value === '—' }
+        })
         rows.sort((a, b) => {
-          const leftCell = a.cells[columnIndex]
-          const rightCell = b.cells[columnIndex]
-          const left = leftCell?.dataset.sortValue ?? leftCell?.textContent
-          const right = rightCell?.dataset.sortValue ?? rightCell?.textContent
-          const result = compareSortableValues(left, right, type)
+          // Missing values sort last in both directions, including empty dates.
+          if (a.missing || b.missing) return Number(a.missing) - Number(b.missing)
+          const result = compareSortableValues(a.value, b.value, type)
           return direction === 'asc' ? result : -result
         })
-        rows.forEach(row => body.appendChild(row))
+        body.replaceChildren(...rows.map(entry => entry.row))
       }
       header.addEventListener('click', sort)
       header.addEventListener('keydown', event => {
@@ -10638,6 +10658,20 @@ function initSortableReportTables(root = document) {
     })
   })
 }
+
+const pendingReportPanels = new WeakMap()
+
+function renderReportPanel(panel) {
+  const render = pendingReportPanels.get(panel)
+  if (!render) return
+  panel.innerHTML = render()
+  initSortableReportTables(panel)
+  pendingReportPanels.delete(panel)
+}
+
+window.addEventListener('beforeprint', () => {
+  document.querySelectorAll('#reportContent [data-report-panel]').forEach(renderReportPanel)
+})
 
 function initReportTabs(root = document) {
   root.querySelectorAll('.report-tabset').forEach(tabset => {
@@ -10651,7 +10685,11 @@ function initReportTabs(root = document) {
           item.classList.toggle('active', active)
           item.setAttribute('aria-selected', String(active))
         })
-        panels.forEach(panel => panel.classList.toggle('hidden', panel.dataset.reportPanel !== target))
+        panels.forEach(panel => {
+          const active = panel.dataset.reportPanel === target
+          if (active) renderReportPanel(panel)
+          panel.classList.toggle('hidden', !active)
+        })
       })
     })
   })
@@ -10709,8 +10747,13 @@ async function loadThroughputChart(samples = null, allowLegacyFallback = false) 
     container.innerHTML = '<div class="chart-empty">No throughput history had accumulated when this snapshot was captured.</div>'
     return
   }
-  if (note && !allowLegacyFallback) note.textContent = `${data.length.toLocaleString()} aggregate samples captured with this report.`
-  renderThroughputChart(container, data)
+  const measured = data.filter(sample => sample.rate_samples !== 0)
+  if (!measured.length) {
+    container.innerHTML = '<div class="chart-empty">No traffic counters were available during this period.</div>'
+    return
+  }
+  if (note && !allowLegacyFallback) note.textContent = `${measured.length.toLocaleString()} aggregate samples captured with this report.`
+  renderThroughputChart(container, measured)
 }
 
 function renderThroughputChart(container, samples) {
@@ -10868,12 +10911,12 @@ function formatHealthReport(data) {
 
   const offlineTable = offlineRows.length ? reportTableWrap(`
     <table class="report-table report-sortable"><thead><tr><th data-sort-type="text">Device</th><th data-sort-type="ip">IP</th><th data-sort-type="text">Site</th><th data-sort-type="text">Status</th><th data-sort-type="date">Last seen</th></tr></thead>
-    <tbody>${offlineRows.map(item => `<tr><td><strong>${escapeHTML(item.hostname || item.ip || 'Unknown')}</strong>${item.is_sta ? '<small class="report-row-subtitle">STA</small>' : '<small class="report-row-subtitle">AP</small>'}</td><td data-sort-value="${escapeAttr(item.ip || '')}">${escapeHTML(item.ip || '—')}</td><td>${escapeHTML(item.site || 'Unassigned')}</td><td>${reportStatusPill(item.status)}</td><td data-sort-value="${escapeAttr(item.last_seen || '')}">${escapeHTML(reportLastSeen(item.last_seen))}</td></tr>`).join('')}</tbody></table>
+    <tbody>${offlineRows.map(item => `<tr><td><strong>${escapeHTML(item.hostname || item.ip || 'Unknown')}</strong>${item.is_sta ? '<small class="report-row-subtitle">STA</small>' : '<small class="report-row-subtitle">AP</small>'}</td><td data-sort-value="${escapeAttr(item.ip || '')}">${escapeHTML(item.ip || '—')}</td><td>${escapeHTML(item.site || 'Unassigned')}</td><td>${reportStatusPill(item.status)}</td><td data-sort-value="${escapeAttr(reportTimestamp(item.last_seen))}">${escapeHTML(reportLastSeen(item.last_seen))}</td></tr>`).join('')}</tbody></table>
   `) : reportEmptyState('No unavailable devices', 'Every inventory device was online when this report was captured.', 'health')
 
   const signalTable = poorRows.length ? reportTableWrap(`
     <table class="report-table report-sortable"><thead><tr><th data-sort-type="text">STA</th><th data-sort-type="ip">IP</th><th data-sort-type="text">Parent AP</th><th data-sort-type="text">Site</th><th data-sort-type="number">Signal</th><th data-sort-type="text">Band</th></tr></thead>
-    <tbody>${poorRows.map(item => `<tr><td><strong>${escapeHTML(item.hostname || item.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(item.ip || '')}">${escapeHTML(item.ip || '—')}</td><td>${escapeHTML(item.parent_hostname || '—')}</td><td>${escapeHTML(item.site || 'Unassigned')}</td><td data-sort-value="${reportSafeNumber(item.signal)}">${reportQualityPill('poor', item.signal, item.band)}</td><td>${escapeHTML(item.band || '—')}</td></tr>`).join('')}</tbody></table>
+    <tbody>${poorRows.map(item => `<tr><td><strong>${escapeHTML(item.hostname || item.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(item.ip || '')}">${escapeHTML(item.ip || '—')}</td><td>${escapeHTML(item.parent_hostname || '—')}</td><td>${escapeHTML(item.site || 'Unassigned')}</td><td data-sort-value="${reportSafeNumber(item.signal)}">${reportQualityPill('poor', item.signal, item.band, item.signal_source)}</td><td>${escapeHTML(item.band || '—')}</td></tr>`).join('')}</tbody></table>
   `) : reportEmptyState('No poor-signal STAs', 'No measured subscriber radio crossed the poor-signal threshold.', 'performance')
 
   const cpuTable = cpuRows.length ? reportTableWrap(`
@@ -10943,7 +10986,7 @@ function formatInventoryReport(data) {
   const metrics = `
     <div class="report-metric-grid">
       ${reportMetricCard('Inventory devices', reportInteger(total), `${reportInteger(summary.ap_count)} APs · ${reportInteger(summary.sta_count)} STAs`, 'neutral')}
-      ${reportMetricCard('Online now', reportInteger(status.online), `${reportInteger(status.offline)} offline · ${reportInteger(status.unknown)} unknown`, reportSafeNumber(status.offline) > 0 ? 'warning' : 'good')}
+      ${reportMetricCard('Online at capture', reportInteger(status.online), `${reportInteger(status.offline)} offline · ${reportInteger(status.unknown)} unknown`, reportSafeNumber(status.offline) > 0 ? 'warning' : 'good')}
       ${reportMetricCard('Physical scope', reportInteger(summary.site_count), `${reportInteger(summary.region_count)} regions · ${reportInteger(summary.unassigned_site)} unassigned`, reportSafeNumber(summary.unassigned_site) > 0 ? 'warning' : 'neutral')}
       ${reportMetricCard('Software diversity', reportInteger(summary.firmware_versions), `${reportInteger(summary.platform_families)} platform families`, 'neutral')}
     </div>
@@ -10972,7 +11015,7 @@ function formatInventoryReport(data) {
             <td>${escapeHTML(device.region || '—')}</td>
             <td>${escapeHTML(device.site || 'Unassigned')}</td>
             <td>${escapeHTML(device.parent_hostname || device.parent_ip || '—')}</td>
-            <td data-sort-value="${escapeAttr(device.last_seen || '')}">${escapeHTML(reportLastSeen(device.last_seen))}</td>
+            <td data-sort-value="${escapeAttr(reportTimestamp(device.last_seen))}">${escapeHTML(reportLastSeen(device.last_seen))}</td>
           </tr>
         `).join('')}</tbody>
       </table>
@@ -10997,6 +11040,18 @@ function performanceSignalQuality(device) {
   return getSignalQuality(reportSafeNumber(device?.signal), band) || 'no_signal'
 }
 
+function reportResourceCell(value) {
+  return Number.isFinite(value)
+    ? `<td data-sort-value="${value}">${reportInteger(value)}%</td>`
+    : '<td data-sort-value="">—</td>'
+}
+
+function performanceRiskCell(device) {
+  if (!device.measured_clients) return '<td data-sort-value="">—</td>'
+  const pct = reportSafeNumber(device.poor_pct)
+  return `<td data-sort-value="${pct}"><span class="${pct >= 20 ? 'report-value-bad' : ''}">${reportInteger(device.poor_clients)} / ${reportInteger(device.measured_clients)} · ${reportPercent(pct)}</span></td>`
+}
+
 function performanceDeviceTable(devices, role) {
   if (!devices.length) return reportEmptyState(`No ${role} metrics`, `No ${role} metric rows were captured in this report.`, 'performance')
   const isSTA = role === 'STA'
@@ -11005,6 +11060,7 @@ function performanceDeviceTable(devices, role) {
       <thead><tr>
         <th data-sort-type="text">${role}</th>
         <th data-sort-type="ip">IP</th>
+        <th data-sort-type="text">Status</th>
         ${isSTA ? '<th data-sort-type="text">Parent AP</th>' : '<th data-sort-type="number">Clients</th>'}
         <th data-sort-type="text">Site</th>
         <th data-sort-type="text">Platform</th>
@@ -11014,22 +11070,27 @@ function performanceDeviceTable(devices, role) {
         <th data-sort-type="number">RX</th>
         <th data-sort-type="number">Capacity</th>
         <th data-sort-type="number">CPU</th>
+        <th data-sort-type="number">RAM</th>
       </tr></thead>
       <tbody>${devices.map(device => {
         const quality = performanceSignalQuality(device)
+        const rateLabel = { throughput: 'Traffic', capacity: 'Capacity', link_rate: 'Link rate' }[device.rate_type] || ''
+        const status = device.status || (device.online === true ? 'online' : 'unknown')
         return `
           <tr>
             <td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong><small class="report-row-subtitle">${escapeHTML(device.product || device.flavor || '')}</small></td>
             <td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td>
+            <td data-sort-value="${escapeAttr(status)}" title="Last seen ${escapeAttr(reportLastSeen(device.last_seen))}">${reportStatusPill(status)}</td>
             ${isSTA ? `<td>${escapeHTML(device.parent_hostname || '—')}</td>` : `<td data-sort-value="${reportSafeNumber(device.client_count)}">${reportInteger(device.client_count)}</td>`}
             <td>${escapeHTML(device.site || 'Unassigned')}</td>
-            <td>${escapeHTML(reportPlatformLabel(device.platform))}</td>
+            <td>${escapeHTML(reportPlatformLabel(device.platform))}${rateLabel ? `<small class="report-row-subtitle">${escapeHTML(rateLabel)}</small>` : ''}</td>
             <td>${escapeHTML(device.band || '—')}</td>
-            ${isSTA ? `<td data-sort-value="${reportSafeNumber(device.signal)}">${reportQualityPill(quality, device.signal, device.band)}</td>` : `<td data-sort-value="${reportSafeNumber(device.poor_pct)}"><span class="${reportSafeNumber(device.poor_pct) >= 20 ? 'report-value-bad' : ''}">${reportInteger(device.poor_clients)} / ${reportInteger(device.measured_clients)} · ${reportPercent(device.poor_pct)}</span></td>`}
-            <td data-sort-value="${reportSafeNumber(device.tx_rate)}">${escapeHTML(formatRate(device.tx_rate))}</td>
-            <td data-sort-value="${reportSafeNumber(device.rx_rate)}">${escapeHTML(formatRate(device.rx_rate))}</td>
-            <td data-sort-value="${reportSafeNumber(device.capacity)}">${escapeHTML(formatRate(device.capacity))}</td>
-            <td data-sort-value="${reportSafeNumber(device.cpu)}">${reportInteger(device.cpu)}%</td>
+            ${isSTA ? `<td data-sort-value="${device.signal < 0 ? reportSafeNumber(device.signal) : ''}">${reportQualityPill(quality, device.signal, device.band, device.signal_source)}</td>` : performanceRiskCell(device)}
+            ${reportRateCell(device, 'tx_rate')}
+            ${reportRateCell(device, 'rx_rate')}
+            ${device.capacity > 0 ? reportRateCell(device, 'capacity') : '<td data-sort-value="">—</td>'}
+            ${reportResourceCell(device.cpu)}
+            ${reportResourceCell(device.ram)}
           </tr>
         `
       }).join('')}</tbody>
@@ -11037,76 +11098,100 @@ function performanceDeviceTable(devices, role) {
   `, 'report-table-wrap-tall')
 }
 
-function formatPerformanceReport(data) {
+function formatPerformanceReport(data, pending) {
   const summary = data.summary || {}
   const coverage = data.coverage || {}
   const signal = data.signal_quality || data.link_quality || {}
-  const apDevices = Array.isArray(data.ap_devices) ? data.ap_devices : []
-  const staDevices = Array.isArray(data.sta_devices) ? data.sta_devices : []
-  const legacyDevices = Array.isArray(data.devices) ? data.devices : []
-  if (apDevices.length === 0 && staDevices.length === 0 && legacyDevices.length) {
-    legacyDevices.forEach(device => (device.is_sta ? staDevices : apDevices).push(device))
+  const { aps: apDevices, stations: staDevices, sites, risk: capacityRisk, riskCount,
+    missing, missingCount, legacy, notes } = performanceView(data)
+  const rateCard = direction => {
+    const key = direction.toLowerCase()
+    const total = summary[`total_${key}_rate`]
+    const ap = reportSafeNumber(summary[`ap_${key}_rate`])
+    const sta = reportSafeNumber(summary[`sta_${key}_rate`])
+    if (summary.rate_samples === 0) return reportMetricCard(`Traffic ${direction}`, 'No sample', 'No traffic counters available')
+    const detail = legacy ? `${reportRate(ap)} AP · ${reportRate(sta)} STA`
+      : `${reportRate(ap)} AP + ${reportRate(total - ap)} STA fallback`
+    return reportMetricCard(`${legacy ? 'Reported' : 'Traffic'} ${direction}`, reportRate(total), detail, 'performance')
   }
-  const missing = Array.isArray(data.missing_devices) ? data.missing_devices : []
-  const capacityRisk = Array.isArray(data.capacity_risk) ? data.capacity_risk : []
+  const storedRowsNote = (shown, total, label) => total > shown
+    ? `<p class="report-chart-note">This snapshot lists ${reportInteger(shown)} of ${reportInteger(total)} ${label}.</p>` : ''
   const topAPs = [...apDevices].sort((a, b) => (reportSafeNumber(b.tx_rate) + reportSafeNumber(b.rx_rate)) - (reportSafeNumber(a.tx_rate) + reportSafeNumber(a.rx_rate)))
   const topSTAs = [...staDevices].sort((a, b) => (reportSafeNumber(b.tx_rate) + reportSafeNumber(b.rx_rate)) - (reportSafeNumber(a.tx_rate) + reportSafeNumber(a.rx_rate)))
-  const weakSTAs = [...staDevices].filter(device => reportSafeNumber(device.signal) < 0).sort((a, b) => reportSafeNumber(a.signal) - reportSafeNumber(b.signal))
+  const weakSTAs = [...staDevices].filter(device => reportSafeNumber(device.signal) < 0 && (!device.status || device.status === 'online')).sort((a, b) => reportSafeNumber(a.signal) - reportSafeNumber(b.signal))
 
   const metrics = `
     <div class="report-metric-grid">
-      ${reportMetricCard('Aggregate TX', formatRate(summary.total_tx_rate), `${formatRate(summary.ap_tx_rate)} AP · ${formatRate(summary.sta_tx_rate)} STA`, 'performance')}
-      ${reportMetricCard('Aggregate RX', formatRate(summary.total_rx_rate), `${formatRate(summary.ap_rx_rate)} AP · ${formatRate(summary.sta_rx_rate)} STA`, 'performance')}
-      ${reportMetricCard('Metric coverage', reportPercent(coverage.coverage_pct), `${reportInteger(coverage.metrics_devices)} measured · ${reportInteger(coverage.missing_metrics)} missing`, reportSafeNumber(coverage.coverage_pct) >= 95 ? 'good' : 'warning')}
-      ${reportMetricCard('Average STA signal', reportSafeNumber(summary.avg_signal) < 0 ? `${reportSafeNumber(summary.avg_signal).toFixed(0)} dBm` : 'No sample', `${reportInteger(coverage.signal_samples)} signal samples`, reportSafeNumber(signal.poor) > 0 ? 'warning' : 'good')}
+      ${rateCard('TX')}
+      ${rateCard('RX')}
+      ${reportMetricCard('Metric coverage', reportPercent(coverage.coverage_pct), `${reportInteger(coverage.metrics_devices)} with status · ${reportInteger(coverage.missing_metrics)} missing`, reportSafeNumber(coverage.coverage_pct) >= 95 ? 'good' : 'warning')}
+      ${reportMetricCard(legacy ? 'Saved average signal' : 'Average STA signal', reportSafeNumber(summary.avg_signal) < 0 ? `${reportSafeNumber(summary.avg_signal).toFixed(0)} dBm` : 'No sample', `${reportInteger(coverage.signal_samples)} signal samples`, reportSafeNumber(signal.poor) > 0 ? 'warning' : 'good')}
     </div>
   `
 
   const platformRows = Array.isArray(data.platforms) ? data.platforms : Object.entries(data.platform_breakdown || {}).map(([key, value]) => ({ key, ...value }))
   const platformTable = platformRows.length ? reportTableWrap(`
     <table class="report-table report-sortable"><thead><tr><th data-sort-type="text">Platform</th><th data-sort-type="text">Metric</th><th data-sort-type="number">APs</th><th data-sort-type="number">STAs</th><th data-sort-type="number">TX</th><th data-sort-type="number">RX</th><th data-sort-type="number">Avg signal</th><th data-sort-type="number">Poor / no signal</th></tr></thead>
-    <tbody>${platformRows.map(platform => `<tr><td><strong>${escapeHTML(platform.name || reportPlatformLabel(platform.key))}</strong></td><td>${escapeHTML(formatMetricName(platform.metric_type || 'unknown'))}</td><td data-sort-value="${reportSafeNumber(platform.ap_count)}">${reportInteger(platform.ap_count)}</td><td data-sort-value="${reportSafeNumber(platform.sta_count)}">${reportInteger(platform.sta_count)}</td><td data-sort-value="${reportSafeNumber(platform.tx_rate)}">${escapeHTML(formatRate(platform.tx_rate))}</td><td data-sort-value="${reportSafeNumber(platform.rx_rate)}">${escapeHTML(formatRate(platform.rx_rate))}</td><td data-sort-value="${reportSafeNumber(platform.avg_signal)}">${reportSafeNumber(platform.avg_signal) < 0 ? `${reportInteger(platform.avg_signal)} dBm` : '—'}</td><td data-sort-value="${reportSafeNumber(platform.poor) + reportSafeNumber(platform.no_signal)}"><span class="${reportSafeNumber(platform.poor) + reportSafeNumber(platform.no_signal) > 0 ? 'report-value-bad' : ''}">${reportInteger(platform.poor)} / ${reportInteger(platform.no_signal)}</span></td></tr>`).join('')}</tbody></table>
+    <tbody>${platformRows.map(platform => `<tr><td><strong>${escapeHTML(platform.name || reportPlatformLabel(platform.key))}</strong></td><td>${escapeHTML(formatMetricName(platform.metric_type || 'unknown'))}</td><td data-sort-value="${reportSafeNumber(platform.ap_count)}">${reportInteger(platform.ap_count)}</td><td data-sort-value="${reportSafeNumber(platform.sta_count)}">${reportInteger(platform.sta_count)}</td>${reportRateCell(platform, 'tx_rate')}${reportRateCell(platform, 'rx_rate')}<td data-sort-value="${reportSafeNumber(platform.avg_signal)}">${reportSafeNumber(platform.avg_signal) < 0 ? `${reportInteger(platform.avg_signal)} dBm` : '—'}</td><td data-sort-value="${reportSafeNumber(platform.poor) + reportSafeNumber(platform.no_signal)}"><span class="${reportSafeNumber(platform.poor) + reportSafeNumber(platform.no_signal) > 0 ? 'report-value-bad' : ''}">${reportInteger(platform.poor)} / ${reportInteger(platform.no_signal)}</span></td></tr>`).join('')}</tbody></table>
   `) : reportEmptyState('No platform metrics', 'No platform aggregate rows were captured.', 'performance')
 
   const riskTable = capacityRisk.length ? reportTableWrap(`
     <table class="report-table report-sortable"><thead><tr><th data-sort-type="text">AP</th><th data-sort-type="ip">IP</th><th data-sort-type="text">Site</th><th data-sort-type="number">Clients</th><th data-sort-type="number">Measured</th><th data-sort-type="number">Poor</th><th data-sort-type="number">Poor %</th><th data-sort-type="number">TX</th><th data-sort-type="number">RX</th></tr></thead>
-    <tbody>${capacityRisk.map(device => `<tr><td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td><td>${escapeHTML(device.site || 'Unassigned')}</td><td data-sort-value="${reportSafeNumber(device.client_count)}">${reportInteger(device.client_count)}</td><td data-sort-value="${reportSafeNumber(device.measured_clients)}">${reportInteger(device.measured_clients)}</td><td data-sort-value="${reportSafeNumber(device.poor_clients)}"><span class="report-value-bad">${reportInteger(device.poor_clients)}</span></td><td data-sort-value="${reportSafeNumber(device.poor_pct)}"><span class="report-value-bad">${reportPercent(device.poor_pct)}</span></td><td data-sort-value="${reportSafeNumber(device.tx_rate)}">${escapeHTML(formatRate(device.tx_rate))}</td><td data-sort-value="${reportSafeNumber(device.rx_rate)}">${escapeHTML(formatRate(device.rx_rate))}</td></tr>`).join('')}</tbody></table>
+    <tbody>${capacityRisk.map(device => `<tr><td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td><td>${escapeHTML(device.site || 'Unassigned')}</td><td data-sort-value="${reportSafeNumber(device.client_count)}">${reportInteger(device.client_count)}</td><td data-sort-value="${reportSafeNumber(device.measured_clients)}">${reportInteger(device.measured_clients)}</td><td data-sort-value="${reportSafeNumber(device.poor_clients)}"><span class="report-value-bad">${reportInteger(device.poor_clients)}</span></td><td data-sort-value="${reportSafeNumber(device.poor_pct)}"><span class="report-value-bad">${reportPercent(device.poor_pct)}</span></td>${reportRateCell(device, 'tx_rate')}${reportRateCell(device, 'rx_rate')}</tr>`).join('')}</tbody></table>
   `) : reportEmptyState('No capacity-risk APs', 'No AP had at least 20% poor measured subscriber signals.', 'performance')
 
   const missingTable = missing.length ? reportTableWrap(`
     <table class="report-table report-sortable"><thead><tr><th data-sort-type="text">Device</th><th data-sort-type="ip">IP</th><th data-sort-type="text">Role</th><th data-sort-type="text">Site</th><th data-sort-type="text">Inventory status</th></tr></thead>
     <tbody>${missing.map(device => `<tr><td><strong>${escapeHTML(device.hostname || device.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(device.ip || '')}">${escapeHTML(device.ip || '—')}</td><td>${device.is_sta ? 'STA' : 'AP'}</td><td>${escapeHTML(device.site || 'Unassigned')}</td><td>${reportStatusPill(device.status)}</td></tr>`).join('')}</tbody></table>
-  `) : reportEmptyState('Complete metric coverage', 'Every inventory device had a live metric snapshot.', 'performance')
+  `) : reportEmptyState(missingCount ? 'Details unavailable' : 'Complete metric coverage', missingCount ? 'This snapshot contains only the missing count.' : 'Every inventory device had a status snapshot.', 'performance')
 
-  const weakTable = weakSTAs.length ? performanceDeviceTable(weakSTAs, 'STA') : reportEmptyState('No measured STA signal', 'No subscriber signal samples were present.', 'performance')
+  // A fleet can contribute thousands of rows to both station tables.
+  // Build each hidden table on first use or just before printing.
+  const stationTable = (tab, devices) => {
+    if (!pending) return performanceDeviceTable(devices, 'STA')
+    pending.set(tab, () => performanceDeviceTable(devices, 'STA'))
+    return ''
+  }
+  const weakTable = weakSTAs.length ? stationTable('performance-weak', weakSTAs) : reportEmptyState('No measured STA signal', 'No subscriber signal samples were present.', 'performance')
   const tabset = `
     <div class="report-tabset">
       <div class="report-tabs" role="tablist">
         <button type="button" class="report-tab active" data-report-tab="performance-aps" aria-selected="true">APs <span>${apDevices.length}</span></button>
         <button type="button" class="report-tab" data-report-tab="performance-stas" aria-selected="false">STAs <span>${staDevices.length}</span></button>
         <button type="button" class="report-tab" data-report-tab="performance-weak" aria-selected="false">Weakest signal <span>${weakSTAs.length}</span></button>
-        <button type="button" class="report-tab" data-report-tab="performance-risk" aria-selected="false">Capacity risk <span>${capacityRisk.length}</span></button>
-        <button type="button" class="report-tab" data-report-tab="performance-missing" aria-selected="false">Missing metrics <span>${missing.length}</span></button>
+        <button type="button" class="report-tab" data-report-tab="performance-risk" aria-selected="false">Capacity risk <span>${reportInteger(riskCount)}</span></button>
+        <button type="button" class="report-tab" data-report-tab="performance-missing" aria-selected="false">Missing metrics <span>${reportInteger(missingCount)}</span></button>
       </div>
       <div data-report-panel="performance-aps">${performanceDeviceTable(topAPs, 'AP')}</div>
-      <div class="hidden" data-report-panel="performance-stas">${performanceDeviceTable(topSTAs, 'STA')}</div>
+      <div class="hidden" data-report-panel="performance-stas">${stationTable('performance-stas', topSTAs)}</div>
       <div class="hidden" data-report-panel="performance-weak">${weakTable}</div>
-      <div class="hidden" data-report-panel="performance-risk">${riskTable}</div>
-      <div class="hidden" data-report-panel="performance-missing">${missingTable}</div>
+      <div class="hidden" data-report-panel="performance-risk">${storedRowsNote(capacityRisk.length, riskCount, 'APs at risk')}${riskTable}</div>
+      <div class="hidden" data-report-panel="performance-missing">${storedRowsNote(missing.length, missingCount, 'devices without metrics')}${missingTable}</div>
     </div>
   `
 
   return `
     ${reportMetaStrip(data, [['Inventory split', `${reportInteger(summary.inventory_ap_count || summary.ap_count)} APs · ${reportInteger(summary.inventory_sta_count || summary.sta_count)} STAs`]])}
+    ${notes.length ? `<div class="report-legacy-note">${escapeHTML(notes.join(' '))}</div>` : ''}
     ${metrics}
-    ${reportSection('Captured throughput history', 'Aggregate network rate samples stored inside this report—not fetched from the current dashboard.', '<div id="reportThroughputNote" class="report-chart-note"></div><div id="reportThroughputChart" class="throughput-chart-container"><div class="chart-loading"><span class="report-loading-ring"></span><span>Rendering captured history…</span></div></div>', 'report-section-chart')}
-    <div class="report-two-column">
-      ${reportSection('Subscriber signal distribution', 'Band-aware quality categories across measured STAs.', reportSignalDistribution(signal))}
-      ${reportSection('Platform performance', 'Throughput and capacity aggregates remain labeled by metric type.', platformTable)}
+    ${reportSection(legacy ? 'Saved rate history' : 'Captured throughput history', legacy ? 'Reported rates at the time of capture.' : 'Traffic counters only. Station counters fill gaps in AP totals.', '<div id="reportThroughputNote" class="report-chart-note"></div><div id="reportThroughputChart" class="throughput-chart-container"><div class="chart-loading"><span class="report-loading-ring"></span><span>Rendering captured history…</span></div></div>', 'report-section-chart')}
+    <div class="report-two-column report-platform-grid">
+      ${reportSection('Subscriber signal distribution', 'Signal quality and stations without a reading at capture.', reportSignalDistribution(signal))}
+      ${reportSection('Platform performance', legacy ? 'Original rate totals and labels at capture.' : 'Traffic where measured, otherwise reported AP capacity.', platformTable)}
     </div>
-    ${reportSection('Site performance', 'Metric coverage, radio exceptions, and aggregate rates by site.', reportSiteSummaryTable(data.site_summary, { metrics: true, rf: true, rates: true }))}
-    ${reportSection('Device-level performance', 'Sort the complete measured AP/STA snapshot or isolate risk and coverage gaps.', tabset, 'report-section-performance')}
+    ${reportSection('Site performance', legacy ? 'Captured rates may include both traffic and capacity.' : 'Traffic and device status by site. Devices without a snapshot count as unknown.', reportSiteSummaryTable(sites, { metrics: true, rf: true, rates: true }))}
+    ${reportSection('Device-level performance', legacy ? 'Original device rates and signal readings at capture.' : 'Station receive level first. AP RX marks an uplink fallback. Each platform lists the type of TX and RX rates.', tabset, 'report-section-performance')}
   `
+}
+
+function reportSpreadCell(issue, side, threshold) {
+  const spread = measuredSpread(issue, side)
+  if (spread == null) return '<td data-sort-value="">—</td>'
+  return `<td data-sort-value="${spread}" class="${spread > threshold ? 'report-value-bad' : ''}">${reportInteger(spread)} dB</td>`
+}
+
+function reportAddressCell(ip) {
+  return `<td data-sort-value="${escapeAttr(ip || '')}">${escapeHTML(ip || '—')}</td>`
 }
 
 function formatChainReport(data) {
@@ -11115,24 +11200,39 @@ function formatChainReport(data) {
   const issues = Array.isArray(data.issues) ? data.issues : []
   const threshold = reportSafeNumber(summary.threshold_db, 5)
   const total = reportSafeNumber(summary.total_issues, issues.length)
+  const matches = data.report_version === 2 ? matchingChainCopies(issues) : 0
+  const note = matches
+    ? `<div class="report-legacy-note">${reportInteger(matches)} ${matches === 1 ? 'device finding matches' : 'device findings match'} a peer’s MAC, band and AP chain values. The original count includes both rows.</div>` : ''
   const metrics = `
     <div class="report-metric-grid">
       ${reportMetricCard('Threshold', `${threshold} dB`, 'Maximum acceptable chain spread', 'neutral')}
       ${reportMetricCard('Total findings', reportInteger(total), `${reportInteger(summary.device_issues)} device · ${reportInteger(summary.peer_issues)} peer`, total > 0 ? 'warning' : 'good')}
-      ${reportMetricCard('Affected side', reportInteger(summary.both_issues), `${reportInteger(summary.ap_only_issues)} AP-only · ${reportInteger(summary.sta_only_issues)} STA-only`, reportSafeNumber(summary.both_issues) > 0 ? 'bad' : 'neutral')}
+      ${reportMetricCard('Both sides affected', reportInteger(summary.both_issues), `${reportInteger(summary.ap_only_issues)} AP-only · ${reportInteger(summary.sta_only_issues)} STA-only`, reportSafeNumber(summary.both_issues) > 0 ? 'bad' : 'neutral')}
       ${reportMetricCard('Metric coverage', reportPercent(coverage.coverage_pct), `${reportInteger(coverage.metrics_devices)} of ${reportInteger(coverage.inventory_devices)} inventory devices`, reportSafeNumber(coverage.coverage_pct) >= 95 ? 'good' : 'warning')}
     </div>
   `
   const table = issues.length ? reportTableWrap(`
-    <table class="report-table report-sortable report-table-dense"><thead><tr><th data-sort-type="text">Scope</th><th data-sort-type="text">Band</th><th data-sort-type="text">Device / link</th><th data-sort-type="ip">Affected IP</th><th data-sort-type="text">Parent AP</th><th data-sort-type="text">Site</th><th data-sort-type="text">Side</th><th data-sort-type="number">AP spread</th><th data-sort-type="number">STA spread</th><th data-sort-type="number">Max spread</th><th data-sort-type="text">AP chains</th><th data-sort-type="text">STA chains</th></tr></thead>
+    <table class="report-table report-sortable report-table-dense"><thead><tr><th data-sort-type="text">Scope</th><th data-sort-type="text">Band</th><th data-sort-type="text">Device / link</th><th data-sort-type="ip">Affected IP</th><th data-sort-type="text">Parent AP</th><th data-sort-type="text">Site</th><th data-sort-type="text">Side</th><th data-sort-type="number">STA spread</th><th data-sort-type="number">AP spread</th><th data-sort-type="number">Max spread</th><th data-sort-type="text">STA chains</th><th data-sort-type="text">AP chains</th></tr></thead>
     <tbody>${issues.map(issue => {
-      const apChains = Array.isArray(issue.ap_chains) ? issue.ap_chains.join(' / ') : '—'
-      const staChains = Array.isArray(issue.sta_chains) ? issue.sta_chains.join(' / ') : '—'
+      const chains = values => Array.isArray(values) && values.length ? escapeHTML(values.join(' / ')) : '—'
       const side = issue.mismatch_side === 'ap_only' ? 'AP only' : issue.mismatch_side === 'sta_only' ? 'STA only' : issue.mismatch_side === 'both' ? 'Both sides' : formatMetricName(issue.mismatch_side || issue.scope)
-      return `<tr><td>${escapeHTML(formatMetricName(issue.scope || '—'))}</td><td>${escapeHTML(issue.band || '—')}</td><td><strong>${escapeHTML(issue.hostname || issue.ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(issue.affected_ip || issue.ip || '')}">${escapeHTML(issue.affected_ip || issue.ip || '—')}</td><td>${escapeHTML(issue.parent_hostname || issue.parent_ip || '—')}</td><td>${escapeHTML(issue.site || 'Unassigned')}</td><td><span class="report-diagnostic-pill">${escapeHTML(side)}</span></td><td data-sort-value="${reportSafeNumber(issue.ap_spread_db)}" class="${reportSafeNumber(issue.ap_spread_db) > threshold ? 'report-value-bad' : ''}">${reportInteger(issue.ap_spread_db)} dB</td><td data-sort-value="${reportSafeNumber(issue.sta_spread_db)}" class="${reportSafeNumber(issue.sta_spread_db) > threshold ? 'report-value-bad' : ''}">${reportInteger(issue.sta_spread_db)} dB</td><td data-sort-value="${reportSafeNumber(issue.spread_db)}"><strong class="report-value-bad">${reportInteger(issue.spread_db)} dB</strong></td><td class="report-mono">${escapeHTML(apChains)}</td><td class="report-mono">${escapeHTML(staChains)}</td></tr>`
+      return `<tr>
+        <td>${escapeHTML(formatMetricName(issue.scope || '—'))}</td>
+        <td>${escapeHTML(issue.band || '—')}</td>
+        <td><strong>${escapeHTML(issue.hostname || issue.ip || issue.mac || 'Unknown')}</strong></td>
+        ${reportAddressCell(issue.affected_ip || issue.ip || issue.parent_ip)}
+        <td>${escapeHTML(issue.parent_hostname || issue.parent_ip || '—')}</td>
+        <td>${escapeHTML(issue.site || 'Unassigned')}</td>
+        <td><span class="report-diagnostic-pill">${escapeHTML(side)}</span></td>
+        ${reportSpreadCell(issue, 'sta', threshold)}
+        ${reportSpreadCell(issue, 'ap', threshold)}
+        <td data-sort-value="${reportSafeNumber(issue.spread_db)}"><strong class="report-value-bad">${reportInteger(issue.spread_db)} dB</strong></td>
+        <td class="report-mono">${chains(issue.sta_chains)}</td>
+        <td class="report-mono">${chains(issue.ap_chains)}</td>
+      </tr>`
     }).join('')}</tbody></table>
   `, 'report-table-wrap-tall') : reportEmptyState('No chain imbalance found', `No device or peer-side chain spread exceeded ${threshold} dB.`, 'chain')
-  return `${reportMetaStrip(data, [['Threshold', `${threshold} dB`]])}${metrics}${reportSection('Ranked chain findings', 'Largest maximum spread appears first; sort any column for alternate triage.', table, 'report-section-diagnostic')}`
+  return `${reportMetaStrip(data, [['Threshold', `${threshold} dB`]])}${note}${metrics}${reportSection('Ranked chain findings', 'Largest spread first. A dash means fewer than two chains were recorded on that side.', table, 'report-section-diagnostic')}`
 }
 
 function formatRxMismatchReport(data) {
@@ -11145,15 +11245,34 @@ function formatRxMismatchReport(data) {
     <div class="report-metric-grid">
       ${reportMetricCard('Threshold', `${threshold} dB`, 'Maximum AP/STA RX disagreement', 'neutral')}
       ${reportMetricCard('Mismatched links', reportInteger(total), 'Ranked by absolute RX delta', total > 0 ? 'warning' : 'good')}
-      ${reportMetricCard('AP RX stronger', reportInteger(summary.ap_stronger_issues), `${reportInteger(summary.sta_stronger_issues)} links favor STA RX`, reportSafeNumber(summary.ap_stronger_issues) > 0 ? 'neutral' : 'good')}
+      ${reportMetricCard('STA RX stronger', reportInteger(summary.sta_stronger_issues), `${reportInteger(summary.ap_stronger_issues)} links favor AP RX`, 'neutral')}
       ${reportMetricCard('Metric coverage', reportPercent(coverage.coverage_pct), `${reportInteger(coverage.metrics_devices)} of ${reportInteger(coverage.inventory_devices)} inventory devices`, reportSafeNumber(coverage.coverage_pct) >= 95 ? 'good' : 'warning')}
     </div>
   `
   const table = issues.length ? reportTableWrap(`
-    <table class="report-table report-sortable report-table-dense"><thead><tr><th data-sort-type="text">Band</th><th data-sort-type="text">AP</th><th data-sort-type="ip">AP IP</th><th data-sort-type="text">STA</th><th data-sort-type="ip">STA IP</th><th data-sort-type="text">Site</th><th data-sort-type="number">AP RX</th><th data-sort-type="number">STA RX</th><th data-sort-type="number">Delta</th><th data-sort-type="text">Stronger side</th></tr></thead>
-    <tbody>${issues.map(issue => `<tr><td>${escapeHTML(issue.band || '—')}</td><td><strong>${escapeHTML(issue.ap_hostname || issue.ap_ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(issue.ap_ip || '')}">${escapeHTML(issue.ap_ip || '—')}</td><td><strong>${escapeHTML(issue.sta_hostname || issue.sta_ip || 'Unknown')}</strong></td><td data-sort-value="${escapeAttr(issue.sta_ip || '')}">${escapeHTML(issue.sta_ip || '—')}</td><td>${escapeHTML(issue.site || 'Unassigned')}</td><td data-sort-value="${reportSafeNumber(issue.ap_rx)}">${reportInteger(issue.ap_rx)} dBm</td><td data-sort-value="${reportSafeNumber(issue.sta_rx)}">${reportInteger(issue.sta_rx)} dBm</td><td data-sort-value="${reportSafeNumber(issue.delta_db)}"><strong class="report-value-bad">${reportInteger(issue.delta_db)} dB</strong></td><td><span class="report-diagnostic-pill">${issue.stronger_side === 'ap_rx' ? 'AP RX' : issue.stronger_side === 'sta_rx' ? 'STA RX' : 'Equal'}</span></td></tr>`).join('')}</tbody></table>
+    <table class="report-table report-sortable report-table-dense">
+      <thead><tr>
+        <th data-sort-type="text">Band</th><th data-sort-type="text">STA</th>
+        <th data-sort-type="ip">Affected IP</th><th data-sort-type="text">AP</th>
+        <th data-sort-type="ip">AP IP</th><th data-sort-type="text">Site</th>
+        <th data-sort-type="number">STA RX</th><th data-sort-type="number">AP RX</th>
+        <th data-sort-type="number">Delta</th><th data-sort-type="text">Stronger side</th>
+      </tr></thead>
+      <tbody>${issues.map(issue => `<tr>
+        <td>${escapeHTML(issue.band || '—')}</td>
+        <td><strong>${escapeHTML(issue.sta_hostname || issue.sta_ip || issue.mac || 'Unknown')}</strong></td>
+        ${reportAddressCell(issue.affected_ip || issue.sta_ip || issue.ap_ip)}
+        <td><strong>${escapeHTML(issue.ap_hostname || issue.ap_ip || 'Unknown')}</strong></td>
+        ${reportAddressCell(issue.ap_ip)}
+        <td>${escapeHTML(issue.site || 'Unassigned')}</td>
+        <td data-sort-value="${reportSafeNumber(issue.sta_rx)}">${reportInteger(issue.sta_rx)} dBm</td>
+        <td data-sort-value="${reportSafeNumber(issue.ap_rx)}">${reportInteger(issue.ap_rx)} dBm</td>
+        <td data-sort-value="${reportSafeNumber(issue.delta_db)}"><strong class="report-value-bad">${reportInteger(issue.delta_db)} dB</strong></td>
+        <td><span class="report-diagnostic-pill">${issue.stronger_side === 'ap_rx' ? 'AP RX' : issue.stronger_side === 'sta_rx' ? 'STA RX' : 'Equal'}</span></td>
+      </tr>`).join('')}</tbody>
+    </table>
   `, 'report-table-wrap-tall') : reportEmptyState('No RX mismatch found', `No AP/STA receive-level delta exceeded ${threshold} dB.`, 'rx_mismatch')
-  return `${reportMetaStrip(data, [['Threshold', `${threshold} dB`]])}${metrics}${reportSection('Ranked receive-level mismatches', 'Largest absolute AP/STA difference appears first.', table, 'report-section-diagnostic')}`
+  return `${reportMetaStrip(data, [['Threshold', `${threshold} dB`]])}${metrics}${reportSection('Ranked receive-level mismatches', 'Largest difference first. Affected IP uses the station address when available, then the AP address.', table, 'report-section-diagnostic')}`
 }
 
 function formatRate(bps) {

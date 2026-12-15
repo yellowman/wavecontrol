@@ -5833,6 +5833,10 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   margin-bottom: 1rem;
 }
 
+.report-platform-grid {
+  grid-template-columns: minmax(280px, 1fr) minmax(780px, 2fr);
+}
+
 .report-two-column-uneven {
   grid-template-columns: minmax(0, 1.75fr) minmax(280px, 0.8fr);
 }
@@ -6190,7 +6194,8 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 .report-status-offline .report-status-dot { background: var(--danger); }
 .report-status-unknown .report-status-dot { background: var(--text-3); }
 
-.report-quality-pill strong {
+.report-signal-reading {
+  font-weight: 400;
   margin-left: 0.18rem;
   color: inherit !important;
   font-family: var(--font-mono);
@@ -6331,6 +6336,10 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   border-radius: 0;
 }
 
+.report-tabset > [data-report-panel] > .report-table-wrap:not(:first-child) {
+  margin-top: 0;
+}
+
 /* Empty/error states */
 .report-empty-state {
   display: grid;
@@ -6402,6 +6411,9 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 }
 
 .report-legacy-note {
+  margin-bottom: 0.75rem;
+  font-size: 0.74rem;
+  line-height: 1.5;
   padding: 0.6rem 0.7rem;
   border: 1px solid rgba(var(--warning-rgb), 0.25);
   border-radius: 8px;
@@ -6538,8 +6550,9 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .report-two-column-uneven {
-    grid-template-columns: 1fr;
+  .report-two-column-uneven,
+  .report-platform-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
