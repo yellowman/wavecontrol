@@ -861,18 +861,16 @@ type peerRadioEntry struct {
 
 func getPeerRadioEntries(peer *stats.PeerStats) []peerRadioEntry {
 	entries := make([]peerRadioEntry, 0, 4)
-	if peer.Radio60GHz != nil {
-		entries = append(entries, peerRadioEntry{name: "60 GHz", r: peer.Radio60GHz})
+	add := func(r *stats.PeerRadioStats, fallback string) {
+		if r != nil {
+			label := stats.RadioBandLabel(r.Frequency, r.DisplayBandOverride, radioSlotLabel(r.ID, fallback))
+			entries = append(entries, peerRadioEntry{name: label, r: r})
+		}
 	}
-	if peer.Radio6GHz != nil {
-		entries = append(entries, peerRadioEntry{name: "6 GHz", r: peer.Radio6GHz})
-	}
-	if peer.Radio5GHz != nil {
-		entries = append(entries, peerRadioEntry{name: "5 GHz", r: peer.Radio5GHz})
-	}
-	if peer.RadioLTU != nil {
-		entries = append(entries, peerRadioEntry{name: "LTU", r: peer.RadioLTU})
-	}
+	add(peer.Radio60GHz, "60 GHz")
+	add(peer.Radio6GHz, "6 GHz")
+	add(peer.Radio5GHz, "5 GHz")
+	add(peer.RadioLTU, "LTU")
 	return entries
 }
 
@@ -968,29 +966,24 @@ func signalChainSpread(chains []int) int {
 	return maxV - minV
 }
 
+// airMAX uses ath0 in the legacy 5 GHz slot on every band. Without a
+// frequency the slot alone cannot tell us which band is in use.
+func radioSlotLabel(id, fallback string) string {
+	if id == "ath0" || fallback == "" {
+		return "Radio"
+	}
+	return fallback
+}
+
 func radioBandLabel(r *stats.RadioStats, fallback string) string {
 	if r == nil {
 		return fallback
 	}
-	if strings.TrimSpace(r.DisplayBandOverride) != "" {
-		return strings.TrimSpace(r.DisplayBandOverride)
+	fallback = radioSlotLabel(r.ID, fallback)
+	if name := strings.TrimSpace(r.Name); name != "" {
+		fallback = name
 	}
-	if r.Frequency >= 57000 {
-		return "60 GHz"
-	}
-	if r.Frequency >= 5925 {
-		return "6 GHz"
-	}
-	if r.Frequency > 0 {
-		return "5 GHz"
-	}
-	if strings.TrimSpace(r.Name) != "" {
-		return strings.TrimSpace(r.Name)
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return "Radio"
+	return stats.RadioBandLabel(r.Frequency, r.DisplayBandOverride, fallback)
 }
 
 func buildCredentialCandidates(explicitUser, explicitPass string, apCreds, staCreds []Credential) []Credential {

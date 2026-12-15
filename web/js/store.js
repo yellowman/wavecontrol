@@ -58,6 +58,18 @@ function rebuildChildIndex(devices) {
 
 // Default visible columns
 
+export const RADIO_BAND_LABELS = {
+  band900: '900 MHz',
+  band2: '2.4 GHz',
+  band3: '3 GHz',
+  band5: '5 GHz',
+  band6: '6 GHz',
+  band11: '11 GHz',
+  band16: '16 GHz',
+  band24: '24 GHz',
+  band60: '60 GHz'
+}
+
 const DASHBOARD_SCOPE_STORAGE_KEY = 'wavecontrol.dashboardExclusions.v1'
 
 function defaultDashboardExclusions() {
@@ -70,16 +82,7 @@ function defaultDashboardExclusions() {
       waveMlo5: false,
       waveMlo6: false
     },
-    bands: {
-      band2: false,
-      band3: false,
-      band5: false,
-      band6: false,
-      band11: false,
-      band16: false,
-      band24: false,
-      band60: false
-    }
+    bands: Object.fromEntries(Object.keys(RADIO_BAND_LABELS).map(key => [key, false]))
   }
 }
 
@@ -104,19 +107,35 @@ function saveDashboardExclusions(exclusions) {
   } catch (_) {}
 }
 
-function getBandKeysFromFrequency(freqMHz) {
-  const bands = []
-  const f = Number(freqMHz || 0)
-  if (!f) return bands
-  if (f >= 57000) bands.push('band60')
-  else if (f >= 5925) bands.push('band6')
-  else if (f >= 23000) bands.push('band24')
-  else if (f >= 15000) bands.push('band16')
-  else if (f >= 10500) bands.push('band11')
-  else if (f >= 4900) bands.push('band5')
-  else if (f >= 2900) bands.push('band3')
-  else if (f >= 1800) bands.push('band2')
-  return bands
+// Keep these MHz cutoffs in sync with stats.RadioBandLabel. The legacy slot
+// can carry any airMAX/airFiber channel or a second 5 GHz Wave radio.
+export function getRadioBandKey(radio) {
+  if (radio?.display_band_override) {
+    const label = radio.display_band_override.toLowerCase().replaceAll(' ', '')
+    const key = Object.keys(RADIO_BAND_LABELS).find(k => label.startsWith(RADIO_BAND_LABELS[k].toLowerCase().replaceAll(' ', '')))
+    if (key) return key
+  }
+  const f = Number(radio?.frequency || radio?.frequency_tx)
+  if (f >= 57000) return 'band60'
+  if (f >= 23000) return 'band24'
+  if (f >= 15000) return 'band16'
+  if (f >= 10500) return 'band11'
+  if (f >= 5925) return 'band6'
+  if (f >= 4900) return 'band5'
+  if (f >= 2900) return 'band3'
+  if (f >= 1800) return 'band2'
+  if (f >= 800 && f < 1000) return 'band900'
+  return ''
+}
+
+// Older API snapshots omit the channel on airMAX peers. Only use the
+// associated AP when the station has no channel of its own.
+export function getLinkRadio(device) {
+  const radio = device?.radio_5ghz
+  if (!radio || radio.frequency || device.platform !== 'airmax' || !device.parent_id || device.managed) return radio
+  const parent = deviceById.get(device.parent_id)?.radio_5ghz
+  if (!parent?.frequency || (radio.id && parent.id && radio.id !== parent.id)) return radio
+  return { ...radio, frequency: parent.frequency }
 }
 
 function detectDeviceType(device) {
@@ -137,16 +156,10 @@ function detectDeviceType(device) {
 
 function getDeviceBands(device) {
   const set = new Set()
-  const addRadioBand = (radio) => {
-    if (!radio) return
-    const override = String(radio.display_band_override || '').toLowerCase()
-    if (override.includes('5')) set.add('band5')
-    for (const key of getBandKeysFromFrequency(radio.frequency)) set.add(key)
+  for (const radio of [device?.radio_60ghz, device?.radio_6ghz, getLinkRadio(device), device?.radio_ltu]) {
+    const key = getRadioBandKey(radio)
+    if (key) set.add(key)
   }
-  addRadioBand(device?.radio_60ghz)
-  addRadioBand(device?.radio_6ghz)
-  addRadioBand(device?.radio_5ghz)
-  addRadioBand(device?.radio_ltu)
   const product = String(device?.product || '').toLowerCase()
   const model = String(device?.model || '').toLowerCase()
   const text = `${product} ${model}`
@@ -155,8 +168,10 @@ function getDeviceBands(device) {
     if (/\b16\b|airfiber 16/.test(text)) set.add('band16')
     if (/\b11\b|11fx|airfiber 11/.test(text)) set.add('band11')
     if (/\b3\b|3ghz|airfiber 3/.test(text)) set.add('band3')
-    if (/\b2\b|2\.4|2ghz|900/.test(text)) set.add('band2')
-    if (/5ac|5x|5u|5ghz|5 g|rocket|powerbeam|nanobeam|litebeam|mlo5/.test(text)) set.add('band5')
+    if (/900/.test(text)) set.add('band900')
+    if (/\b2\b|2\.4|2ghz|2ac|\bm2\b/.test(text) || /^2(xc|wa)$/i.test(device?.flavor)) set.add('band2')
+    if (/5ac|5x|5u|5ghz|5 g|mlo5/.test(text)) set.add('band5')
+    if (!set.size && /rocket|powerbeam|nanobeam|litebeam/.test(text)) set.add('band5')
     if (/wave|60ghz|60 g/.test(text) && !text.includes('mlo')) set.add('band60')
     if (/mlo6/.test(text)) set.add('band6')
   }
@@ -200,12 +215,13 @@ const defaultColumns = {
   site: true,
   signal60: true,   // AP 60GHz
   sta60: false,     // STA 60GHz - what STA receives from AP
-  signal5: true,      // AP 5GHz (MRC) - what AP receives from STA
-  signal5c0: false,   // AP 5GHz Chain 0
-  signal5c1: false,   // AP 5GHz Chain 1
-  sta5: false,        // STA 5GHz (MRC) - what STA receives from AP
-  sta5c0: false,      // STA 5GHz Chain 0
-  sta5c1: false,      // STA 5GHz Chain 1
+  // Shared airMAX, airFiber, LTU and Wave 5 GHz signal columns.
+  signal5: true,      // AP RX (MRC) - what AP receives from STA
+  signal5c0: false,   // AP RX Chain 0
+  signal5c1: false,   // AP RX Chain 1
+  sta5: false,        // STA RX (MRC) - what STA receives from AP
+  sta5c0: false,      // STA RX Chain 0
+  sta5c1: false,      // STA RX Chain 1
   dir: false,         // Directional RF diagnosis (DL/UL)
   health: false,      // Signal quality bars
   distance: true,
@@ -273,6 +289,7 @@ export const store = {
   get bulkSelectedDeviceIds() { return Array.from(state.bulkSelected) },
   get currentPage() { return state.currentPage },
   get filters() { return state.filters },
+  get dashboardExclusions() { return state.dashboardExclusions },
   get searchQuery() { return state.searchQuery },
   get treeExpanded() { return state.treeExpanded },
   get sortColumn() { return state.sortColumn },

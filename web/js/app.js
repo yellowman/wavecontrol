@@ -1,11 +1,11 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=17'
+import { store } from './store.js?v=18'
 import { renderDevices, renderTree, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=71'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=72'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=17'
+} from './virtual-integration.js?v=18'
 
 // Debounced renderTree - prevents excessive re-renders with many devices
 let renderTreeTimeout = null

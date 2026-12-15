@@ -119,9 +119,37 @@ type WirelessInfo struct {
 	GPSState    int `json:"gps_state,omitempty"`
 }
 
-// WirelessInfo helper methods
+// firstFrequencyMHz accepts airMAX channels in MHz and airFiber channels in kHz.
+func firstFrequencyMHz(values ...int) int {
+	for _, v := range values {
+		if v > 100_000 {
+			return v / 1_000
+		}
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
 func (w *WirelessInfo) GetFrequency() int {
-	return w.Frequency
+	return firstFrequencyMHz(w.Frequency, w.Center1Freq)
+}
+
+// RadioFrequencyMHz returns the operating channel, including airFiber links
+// that supply only separate TX/RX frequencies.
+func (s *Status) RadioFrequencyMHz() int {
+	if f := s.Wireless.GetFrequency(); f != 0 {
+		return f
+	}
+	if af := s.Airfiber; af != nil {
+		return firstFrequencyMHz(af.Frequency, af.TXFrequency, af.RXFrequency)
+	}
+	return 0
+}
+
+func (s *Station) RadioFrequencyMHz() int {
+	return firstFrequencyMHz(s.Frequency, s.TxFrequency, s.RxFrequency)
 }
 
 func (w *WirelessInfo) GetChanBW() int {
@@ -585,6 +613,9 @@ func (s *Station) UnmarshalJSON(data []byte) error {
 
 	s.TXPower = mapInt(m, "txpower", "tx_power")
 	s.Distance = mapInt(m, "distance")
+	s.Frequency = mapInt(m, "frequency")
+	s.TxFrequency = mapInt(m, "tx_frequency", "txfrequency", "txfreq")
+	s.RxFrequency = mapInt(m, "rx_frequency", "rxfrequency", "rxfreq")
 	s.Uptime = mapInt64(m, "uptime")
 	// Counters: multiple naming variants exist.
 	s.TXBytes = mapInt64(m, "txbytes", "tx_bytes")
@@ -1534,12 +1565,8 @@ func parseWirelessLenient(raw json.RawMessage, w *WirelessInfo, logHost string) 
 		w.Security = v
 	}
 	// Numeric fields (JSON numbers are float64)
-	if v, ok := m["frequency"].(float64); ok {
-		w.Frequency = int(v)
-	}
-	if v, ok := m["center1_freq"].(float64); ok {
-		w.Center1Freq = int(v)
-	}
+	w.Frequency = mapInt(m, "frequency")
+	w.Center1Freq = mapInt(m, "center1_freq")
 	if v, ok := m["chanbw"].(float64); ok {
 		w.ChanBW = int(v)
 	}
@@ -1989,16 +2016,6 @@ func (s *Status) GetStations() []Station {
 					// - otherwise assume already kbps
 					return v
 				}
-				// AirFiber tx/rx frequency is commonly reported in kHz (e.g. 11645000 -> 11645 MHz).
-				normalizeMHz := func(v int) int {
-					if v <= 0 {
-						return 0
-					}
-					if v > 100_000 {
-						return v / 1_000
-					}
-					return v
-				}
 				avg := func(vals []int) int {
 					if len(vals) == 0 {
 						return 0
@@ -2037,16 +2054,9 @@ func (s *Status) GetStations() []Station {
 					remoteSignal = avg(remoteChain)
 				}
 
-				freq := s.Wireless.Frequency
-				txFreq := normalizeMHz(af.TXFrequency)
-				rxFreq := normalizeMHz(af.RXFrequency)
-				if freq == 0 {
-					if txFreq != 0 {
-						freq = txFreq
-					} else if rxFreq != 0 {
-						freq = rxFreq
-					}
-				}
+				freq := s.RadioFrequencyMHz()
+				txFreq := firstFrequencyMHz(af.TXFrequency)
+				rxFreq := firstFrequencyMHz(af.RXFrequency)
 				if txFreq == 0 {
 					txFreq = freq
 				}

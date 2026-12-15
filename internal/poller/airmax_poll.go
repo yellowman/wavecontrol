@@ -285,13 +285,13 @@ func (p *Poller) convertAirMAXStats(status *airmax.Status) *stats.DeviceStats {
 		ds.GPS.Sats = status.GPS.Sats
 	}
 
-	// Standard AirMAX wireless stats (also used for AirFiber links)
-	// NoiseF is the general radio noise floor (always present)
+	// Keep the legacy API slot for airMAX and airFiber at every frequency.
+	frequency := status.RadioFrequencyMHz()
 	ds.Wireless.Radio5GHz = &stats.RadioStats{
 		ID:         "ath0",
-		Name:       "5GHz",
+		Name:       stats.RadioBandLabel(frequency, "", "Radio"),
 		LinkState:  "up",
-		Frequency:  status.Wireless.GetFrequency(),
+		Frequency:  frequency,
 		TxPower:    status.Wireless.GetTXPower(),
 		NoiseFloor: status.Wireless.GetNoiseF(),
 		ChannelBW:  status.Wireless.GetChanBW(),
@@ -442,12 +442,13 @@ func (p *Poller) convertAirMAXPeers(status *airmax.Status) []*stats.PeerStats {
 			Uptime:     sta.GetUptime(),
 		}
 
-		// Per-chain signal for 5GHz radio
+		// Per-chain signal for the airMAX radio
 		// Note: sta.GetChainSignals() converts positive RSSI to dBm using rssiToDbm().
 		// AirMAX ChainRSSI may be [35, 33] (positive RSSI) → [-60, -62] (dBm)
 		// The MRC combined signal is then computed from the dBm values.
 		peer.Radio5GHz = &stats.PeerRadioStats{
 			ID:        "ath0",
+			Frequency: sta.RadioFrequencyMHz(), // UpdatePeers fills a missing channel from the AP.
 			Active:    true,
 			Connected: true,
 			LinkState: "connected",
@@ -761,7 +762,7 @@ func (p *Poller) updateAirMAXDeviceInfo(deviceID int64, ip string, status *airma
 		flavor,
 		role,
 		ssid,
-		status.Wireless.GetFrequency(),
+		status.RadioFrequencyMHz(),
 		status.Wireless.GetChanBW(),
 		lat,
 		lon,
@@ -785,7 +786,7 @@ func (p *Poller) updateAirMAXDeviceInfo(deviceID int64, ip string, status *airma
 				"flavor":           flavor,
 				"role":             role,
 				"ssid":             ssid,
-				"frequency":        status.Wireless.GetFrequency(),
+				"frequency":        status.RadioFrequencyMHz(),
 				"channel_width":    status.Wireless.GetChanBW(),
 			}
 			if !macConflict && mac != "" {

@@ -85,7 +85,8 @@ Reports are immutable, versioned snapshots stored in PostgreSQL. Opening an exis
 - Every report records a schema version, generation timestamp, inventory scope, and explicit metric coverage.
 - Performance reports store the current in-memory throughput-history ring inside the report. Reopening the report uses those captured samples.
 - Legacy performance reports that predate captured history are clearly labeled before the UI offers current history as a fallback.
-- Radio selection includes Wave 60 GHz, MLO 6 GHz, 5 GHz, LTU, and additional reported radios.
+- Reports use the operating frequency to label radio bands. When a station omits it, WaveControl uses the matching access point radio. A 2432 MHz airMAX link appears as 2.4 GHz on both ends.
+- Saved reports retain their original labels. Generate a new report after the next poll to capture current measurements.
 - Health offenders and RF diagnostics are severity-ranked rather than returned in arbitrary iteration order.
 - Performance CSV includes both AP and STA rows. Empty diagnostic reports still export a valid header-only CSV.
 
@@ -305,7 +306,7 @@ make check
 
 `make check` verifies Go formatting, confirms that the three distributed environment templates are identical, runs `go test ./...`, and runs `go vet ./...`.
 
-With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard virtual scrolling.
+With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard radio filters and virtual scrolling.
 
 Install from the same source tree after a successful build:
 

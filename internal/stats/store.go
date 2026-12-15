@@ -203,7 +203,7 @@ type WirelessStats struct {
 
 	// Per-radio stats
 	Radio60GHz *RadioStats `json:"radio_60ghz,omitempty"` // Wave AP/LR main radio
-	Radio5GHz  *RadioStats `json:"radio_5ghz,omitempty"`  // Wave AP/LR backup radio
+	Radio5GHz  *RadioStats `json:"radio_5ghz,omitempty"`  // Wave backup or airMAX/airFiber (check Frequency)
 	Radio6GHz  *RadioStats `json:"radio_6ghz,omitempty"`  // MLO 6GHz backup radio
 	RadioLTU   *RadioStats `json:"radio_ltu,omitempty"`   // LTU main radio
 	// Radios contains all parsed radios in a stable order (when available).
@@ -423,10 +423,12 @@ type PeerStats struct {
 
 // PeerRadioStats holds per-radio signal stats for a peer
 type PeerRadioStats struct {
-	ID        string `json:"id"`
-	Active    bool   `json:"active"`
-	Connected bool   `json:"connected"`
-	LinkState string `json:"link_state"`
+	Frequency           int    `json:"frequency,omitempty"`
+	DisplayBandOverride string `json:"display_band_override,omitempty"`
+	ID                  string `json:"id"`
+	Active              bool   `json:"active"`
+	Connected           bool   `json:"connected"`
+	LinkState           string `json:"link_state"`
 
 	// Signal levels (AP RX - what AP receives from STA)
 	Signal         int    `json:"signal"`
@@ -761,12 +763,7 @@ func (s *Store) UpdatePeers(apMAC, apIP string, peers []*PeerStats) map[string]s
 
 	apMAC = NormalizeMAC(apMAC)
 
-	// Update AP's peer list (best-effort)
 	if apMAC != "" {
-		if ap, ok := s.devices[apMAC]; ok && ap != nil {
-			ap.PeerCount = len(peers)
-			ap.Peers = peers
-		}
 		// Keep MAC/IP mapping for the AP up to date
 		if apIP != "" {
 			// Clear conflicting mapping if this IP was already associated to another MAC
@@ -784,23 +781,33 @@ func (s *Store) UpdatePeers(apMAC, apIP string, peers []*PeerStats) map[string]s
 			s.byIP[apIP] = apMAC
 		}
 	} else if apIP != "" {
-		// Fallback: if caller didn't provide AP MAC, try resolving from IP mapping
-		if mapped, ok := s.byIP[apIP]; ok && mapped != "" {
-			apMAC = mapped
-			if ap, ok := s.devices[apMAC]; ok && ap != nil {
-				ap.PeerCount = len(peers)
-				ap.Peers = peers
-			}
-		} else if ap, ok := s.devices[ipKey(apIP)]; ok && ap != nil {
-			ap.PeerCount = len(peers)
-			ap.Peers = peers
-		}
+		apMAC = s.byIP[apIP]
+	}
+
+	ap := s.devices[apMAC]
+	if apMAC == "" && apIP != "" {
+		ap = s.devices[ipKey(apIP)]
+	}
+	if ap != nil {
+		ap.PeerCount = len(peers)
+		ap.Peers = peers
 	}
 
 	// Create/update STA entries
 	for _, peer := range peers {
+		if peer == nil {
+			continue
+		}
+		// Station lists often omit the channel. Capture it from the matching
+		// AP radio in this poll, before the peer and STA snapshots diverge.
+		if ap != nil {
+			peer.Radio5GHz.inheritBand(ap.Wireless.Radio5GHz)
+			peer.Radio6GHz.inheritBand(ap.Wireless.Radio6GHz)
+			peer.Radio60GHz.inheritBand(ap.Wireless.Radio60GHz)
+			peer.RadioLTU.inheritBand(ap.Wireless.RadioLTU)
+		}
 		// MAC is authoritative - skip peers without MAC
-		if peer == nil || peer.MAC == "" {
+		if peer.MAC == "" {
 			continue
 		}
 
@@ -884,6 +891,18 @@ func (s *Store) UpdatePeers(apMAC, apIP string, peers []*PeerStats) map[string]s
 	return ipChanges
 }
 
+func (pr *PeerRadioStats) inheritBand(ap *RadioStats) {
+	if pr == nil || ap == nil || (pr.ID != "" && ap.ID != "" && pr.ID != ap.ID) {
+		return
+	}
+	if pr.Frequency <= 0 {
+		pr.Frequency = ap.Frequency
+	}
+	if pr.DisplayBandOverride == "" && pr.Frequency == ap.Frequency {
+		pr.DisplayBandOverride = ap.DisplayBandOverride
+	}
+}
+
 // peerRadioToRadioStats converts per-peer radio stats (from an AP's peer list)
 // into a simplified RadioStats struct suitable for the STA device entry.
 //
@@ -911,12 +930,14 @@ func peerRadioToRadioStats(pr *PeerRadioStats) *RadioStats {
 	}
 
 	return &RadioStats{
-		ID:             pr.ID,
-		LinkState:      pr.LinkState,
-		Signal:         pr.Signal,
-		NoiseFloor:     pr.NoiseFloor,
-		SignalPerChain: chains,
-		Capacity:       capCopy,
+		ID:                  pr.ID,
+		Frequency:           pr.Frequency,
+		DisplayBandOverride: pr.DisplayBandOverride,
+		LinkState:           pr.LinkState,
+		Signal:              pr.Signal,
+		NoiseFloor:          pr.NoiseFloor,
+		SignalPerChain:      chains,
+		Capacity:            capCopy,
 	}
 }
 

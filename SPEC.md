@@ -4015,7 +4015,8 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 - Database inventory is authoritative for device count, AP/STA role, site/region, parent relationship, firmware, and persisted status.
 - In-memory metrics are joined to inventory by normalized lowercase MAC.
 - Each report includes `coverage.inventory_devices`, `coverage.metrics_devices`, `coverage.missing_metrics`, `coverage.signal_samples`, and `coverage.coverage_pct` where applicable.
-- Radio evaluation covers 60 GHz, 6 GHz, 5 GHz, LTU, and additional reported radio entries.
+- Health, performance, chain imbalance, and RX mismatch reports honor explicit band labels such as `5 GHz #2`, then classify the operating frequency in MHz. The `radio_5ghz` field can also carry other airMAX and airFiber bands.
+- If the station omits its channel, the poller uses the corresponding AP radio from that poll. The AP peer entry and the station snapshot carry the same frequency and display override into reports and CSV exports.
 - STA signal grading uses 60 GHz thresholds for 60 GHz links and the standard 5 GHz/LTU thresholds for other supported bands.
 - Offender, weak-signal, chain, RX-mismatch, capacity-risk, flap, and reboot lists are deterministically severity-ranked.
 
@@ -5373,7 +5374,7 @@ When a device successfully responds to a different protocol than expected, the p
   - Wave MLO5
   - Wave MLO6
 - Users can also exclude frequency bands from the dashboard view:
-  - 2 GHz, 3 GHz, 5 GHz, 6 GHz, 11 GHz, 16 GHz, 24 GHz, 60 GHz
+  - 900 MHz, 2.4 GHz, 3 GHz, 5 GHz, 6 GHz, 11 GHz, 16 GHz, 24 GHz, 60 GHz
 - Exclusions apply to:
   - the main dashboard/devices list
   - the left-hand tree while on dashboard/devices

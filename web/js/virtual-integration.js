@@ -10,7 +10,7 @@
 //
 
 import { VirtualTable } from './virtual-table.js?v=10'
-import { store } from './store.js?v=17'
+import { store } from './store.js?v=18'
 
 // Re-export for components.js
 export { VirtualTable }

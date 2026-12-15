@@ -1,4 +1,4 @@
-import { store } from './store.js?v=17'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=18'
 import { api } from './api.js?v=28'
 import { 
   VirtualTable, 
@@ -8,7 +8,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=17'
+} from './virtual-integration.js?v=18'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -127,17 +127,7 @@ const DASHBOARD_SCOPE_TYPE_OPTIONS = [
   { key: 'waveMlo6', label: 'Wave MLO6' }
 ]
 
-const DASHBOARD_SCOPE_BAND_OPTIONS = [
-  { key: 'band2', label: '2 GHz' },
-  { key: 'band3', label: '3 GHz' },
-  { key: 'band5', label: '5 GHz' },
-  { key: 'band6', label: '6 GHz' },
-  { key: 'band11', label: '11 GHz' },
-  { key: 'band16', label: '16 GHz' },
-  { key: 'band24', label: '24 GHz' },
-  { key: 'band60', label: '60 GHz' }
-]
-
+const DASHBOARD_SCOPE_BAND_OPTIONS = Object.entries(RADIO_BAND_LABELS).map(([key, label]) => ({ key, label }))
 
 function countActiveDashboardScope(exclusions = store.dashboardExclusions) {
   if (!exclusions) return 0
@@ -828,12 +818,12 @@ function buildColumnMenu(cols) {
         <label><input type="checkbox" data-col="site" ${cols.site ? 'checked' : ''}/> Site</label>
         <label><input type="checkbox" data-col="signal60" ${cols.signal60 ? 'checked' : ''}/> AP 60GHz</label>
         <label><input type="checkbox" data-col="sta60" ${cols.sta60 ? 'checked' : ''}/> STA 60GHz</label>
-        <label><input type="checkbox" data-col="signal5" ${cols.signal5 ? 'checked' : ''}/> AP 5GHz</label>
-        <label><input type="checkbox" data-col="signal5c0" ${cols.signal5c0 ? 'checked' : ''}/> AP 5GHz C0</label>
-        <label><input type="checkbox" data-col="signal5c1" ${cols.signal5c1 ? 'checked' : ''}/> AP 5GHz C1</label>
-        <label><input type="checkbox" data-col="sta5" ${cols.sta5 ? 'checked' : ''}/> STA 5GHz</label>
-        <label><input type="checkbox" data-col="sta5c0" ${cols.sta5c0 ? 'checked' : ''}/> STA 5GHz C0</label>
-        <label><input type="checkbox" data-col="sta5c1" ${cols.sta5c1 ? 'checked' : ''}/> STA 5GHz C1</label>
+        <label><input type="checkbox" data-col="signal5" ${cols.signal5 ? 'checked' : ''}/> AP RX</label>
+        <label><input type="checkbox" data-col="signal5c0" ${cols.signal5c0 ? 'checked' : ''}/> AP RX C0</label>
+        <label><input type="checkbox" data-col="signal5c1" ${cols.signal5c1 ? 'checked' : ''}/> AP RX C1</label>
+        <label><input type="checkbox" data-col="sta5" ${cols.sta5 ? 'checked' : ''}/> STA RX</label>
+        <label><input type="checkbox" data-col="sta5c0" ${cols.sta5c0 ? 'checked' : ''}/> STA RX C0</label>
+        <label><input type="checkbox" data-col="sta5c1" ${cols.sta5c1 ? 'checked' : ''}/> STA RX C1</label>
         <label><input type="checkbox" data-col="dir" ${cols.dir ? 'checked' : ''}/> Dir Diag</label>
         <label><input type="checkbox" data-col="health" ${cols.health ? 'checked' : ''}/> Health Bars</label>
         <label><input type="checkbox" data-col="distance" ${cols.distance ? 'checked' : ''}/> Distance</label>
@@ -862,10 +852,10 @@ function renderDeviceHeader() {
       ${cols.site ? `<th class="cell-site sortable" data-sort="site">Site${sortIcon('site')}</th>` : ''}
       ${cols.signal60 ? `<th class="cell-signal sortable" data-sort="signal_60ghz">AP 60G${sortIcon('signal_60ghz')}</th>` : ''}
       ${cols.sta60 ? `<th class="cell-signal sortable" data-sort="sta_60ghz">STA 60G${sortIcon('sta_60ghz')}</th>` : ''}
-      ${cols.signal5 ? `<th class="cell-signal sortable" data-sort="signal_5ghz">AP 5G${sortIcon('signal_5ghz')}</th>` : ''}
+      ${cols.signal5 ? `<th class="cell-signal sortable" data-sort="signal_5ghz" title="AP receive signal for airMAX, airFiber, LTU or Wave 5 GHz">AP RX${sortIcon('signal_5ghz')}</th>` : ''}
       ${cols.signal5c0 ? `<th class="cell-signal sortable" data-sort="signal_5ghz_c0">AP C0${sortIcon('signal_5ghz_c0')}</th>` : ''}
       ${cols.signal5c1 ? `<th class="cell-signal sortable" data-sort="signal_5ghz_c1">AP C1${sortIcon('signal_5ghz_c1')}</th>` : ''}
-      ${cols.sta5 ? `<th class="cell-signal sortable" data-sort="sta_5ghz">STA 5G${sortIcon('sta_5ghz')}</th>` : ''}
+      ${cols.sta5 ? `<th class="cell-signal sortable" data-sort="sta_5ghz" title="Station receive signal for airMAX, airFiber, LTU or Wave 5 GHz">STA RX${sortIcon('sta_5ghz')}</th>` : ''}
       ${cols.sta5c0 ? `<th class="cell-signal sortable" data-sort="sta_5ghz_c0">STA C0${sortIcon('sta_5ghz_c0')}</th>` : ''}
       ${cols.sta5c1 ? `<th class="cell-signal sortable" data-sort="sta_5ghz_c1">STA C1${sortIcon('sta_5ghz_c1')}</th>` : ''}
       ${cols.dir ? '<th class="cell-dir">Dir</th>' : ''}
@@ -918,26 +908,27 @@ function renderDeviceRowContent(device, cols) {
   const sta60Quality = device.radio_60ghz?.remote_signal_quality
   const colSta60 = cols.sta60 ? `<td class="cell-signal ${sta60 ? getSignalClassFromQuality(sta60Quality, sta60, '60ghz') : ''}">${sta60 ? `${sta60} dBm` : '-'}</td>` : ''
   
-  // 5GHz signals - prefer server-computed quality
+  // The shared signal columns also carry airMAX, airFiber and LTU links.
+  const linkLabel = getRadioLabel(getLinkRadio(device) || device.radio_ltu, device.radio_ltu ? 'ltu' : '5ghz', device.platform)
   const chains = getSignal5GHzChains(device)
   const signal5Combined = getSignal5GHz(device)
   const signal5Quality = device.radio_5ghz?.signal_quality || device.radio_ltu?.signal_quality
   const signal5C0 = chains[0] || 0
   const signal5C1 = chains[1] || 0
   
-  const col5Combined = cols.signal5 ? `<td class="cell-signal cell-signal-5ghz ${signal5Combined ? getSignalClassFromQuality(signal5Quality, signal5Combined, '5ghz') : ''}">${signal5Combined ? `${signal5Combined} dBm` : '-'}</td>` : ''
+  const col5Combined = cols.signal5 ? `<td title="${linkLabel}" class="cell-signal cell-signal-5ghz ${signal5Combined ? getSignalClassFromQuality(signal5Quality, signal5Combined, '5ghz') : ''}">${signal5Combined ? `${signal5Combined} dBm` : '-'}</td>` : ''
   // Per-chain: no server quality, use JS (but these are rarely shown)
   const col5C0 = cols.signal5c0 ? `<td class="cell-signal ${signal5C0 ? getSignalClass5(signal5C0) : ''}">${signal5C0 || '-'}</td>` : ''
   const col5C1 = cols.signal5c1 ? `<td class="cell-signal ${signal5C1 ? getSignalClass5(signal5C1) : ''}">${signal5C1 || '-'}</td>` : ''
   
-  // STA 5GHz (remote)
+  // Station receive signal
   const staChains = getSTASignal5GHzChains(device)
   const sta5Combined = getSTASignal5GHz(device)
   const sta5Quality = device.radio_5ghz?.remote_signal_quality || device.radio_ltu?.remote_signal_quality || device.remote_signal_quality
   const sta5C0 = staChains[0] || 0
   const sta5C1 = staChains[1] || 0
   
-  const colSta5Combined = cols.sta5 ? `<td class="cell-signal ${sta5Combined ? getSignalClassFromQuality(sta5Quality, sta5Combined, '5ghz') : ''}">${sta5Combined ? `${sta5Combined} dBm` : '-'}</td>` : ''
+  const colSta5Combined = cols.sta5 ? `<td title="${linkLabel}" class="cell-signal ${sta5Combined ? getSignalClassFromQuality(sta5Quality, sta5Combined, '5ghz') : ''}">${sta5Combined ? `${sta5Combined} dBm` : '-'}</td>` : ''
   // Per-chain: no server quality, use JS
   const colSta5C0 = cols.sta5c0 ? `<td class="cell-signal ${sta5C0 ? getSignalClass5(sta5C0) : ''}">${sta5C0 || '-'}</td>` : ''
   const colSta5C1 = cols.sta5c1 ? `<td class="cell-signal ${sta5C1 ? getSignalClass5(sta5C1) : ''}">${sta5C1 || '-'}</td>` : ''
@@ -1536,6 +1527,7 @@ function renderDirectionalDetailSection(device) {
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
   
+  const linkRadio = getLinkRadio(device)
   const role = String(device.role || (!device.parent_id ? 'ap' : 'sta')).toLowerCase()
   const isAP = role === 'ap'
   const roleLabel = isAP ? 'AP' : 'STA'
@@ -1870,7 +1862,7 @@ export function renderDeviceDetail(panel, device) {
           <div class="detail-label">Signal</div>
           <div class="detail-value">
             <div class="signal-display">
-              ${getSignalBars(device.remote_signal, getRadioBandFromFreq(device.radio_5ghz?.frequency))}
+              ${getSignalBars(device.remote_signal, getRadioBand(linkRadio))}
               <span>${device.remote_signal} dBm</span>
             </div>
           </div>
@@ -1887,21 +1879,21 @@ export function renderDeviceDetail(panel, device) {
       ` : ''}
       
       ${renderAirViewUtilizationSection(ls?.wireless?.airview_utilization)}
-      ${renderRadioListSection(ls?.wireless?.radios, device.platform)}
+      ${renderRadioListSection(ls?.wireless?.radios)}
 
-      ${device.radio_5ghz ? `
+      ${linkRadio ? `
       <div class="detail-section">
-        <h4>${getRadioLabel(device.radio_5ghz, '5ghz', device.platform)}</h4>
-        ${device.platform === 'airmax' ? renderRadioStats(device.radio_5ghz) : `
+        <h4>${getRadioLabel(linkRadio, '5ghz', device.platform)}</h4>
+        ${device.platform === 'airmax' ? renderRadioStats(linkRadio) : `
         <div class="radio-perspectives">
           <div class="perspective">
             <h5>AP RX</h5>
-            ${renderRadioSignalStats(device.radio_5ghz, '5ghz')}
+            ${renderRadioSignalStats(linkRadio, '5ghz')}
           </div>
-          ${device.radio_5ghz.remote_signal ? `
+          ${linkRadio.remote_signal ? `
           <div class="perspective">
             <h5>STA RX</h5>
-            ${renderRemoteSignalStats(device.radio_5ghz, '5ghz')}
+            ${renderRemoteSignalStats(linkRadio, '5ghz')}
           </div>
           ` : ''}
         </div>
@@ -2022,11 +2014,15 @@ function renderRadioStats(radio) {
       <div class="detail-label">Signal</div>
       <div class="detail-value">
         <div class="signal-display">
-          ${hasSignal ? getSignalBars(signal, '5ghz') : ''}
+          ${hasSignal ? getSignalBars(signal, getRadioBand(radio)) : ''}
           <span>${signalDisplay}</span>
         </div>
       </div>
       
+      ${radio.frequency ? `
+        <div class="detail-label">Frequency</div>
+        <div class="detail-value">${escapeHTML(radio.frequency)} MHz</div>
+      ` : ''}
       ${radio.connection_time ? `
         <div class="detail-label">Connection Time</div>
         <div class="detail-value">${formatUptime(radio.connection_time)}</div>
@@ -2259,10 +2255,12 @@ function renderAirViewUtilizationSection(util) {
 
   if (!points.length) return ''
 
-  // Band buckets by frequency (MHz)
-  const pts5 = points.filter(p => p.f < 5925)
-  const pts6 = points.filter(p => p.f >= 5925 && p.f < 57000)
-  const pts60 = points.filter(p => p.f >= 57000)
+  const byBand = new Map()
+  for (const point of points) {
+    point.band = RADIO_BAND_LABELS[getRadioBandKey({ frequency: point.f })] || 'Unknown'
+    if (!byBand.has(point.band)) byBand.set(point.band, [])
+    byBand.get(point.band).push(point)
+  }
 
   const summarize = (pts) => {
     if (!pts || pts.length === 0) return null
@@ -2308,9 +2306,9 @@ function renderAirViewUtilizationSection(util) {
     })
   }
 
-  addRow('5 GHz', pts5)
-  addRow('6 GHz', pts6)
-  addRow('60 GHz', pts60)
+  for (const label of [...Object.values(RADIO_BAND_LABELS), 'Unknown']) {
+    if (byBand.has(label)) addRow(label, byBand.get(label))
+  }
 
   const summaryHtml = rows.map(r => `
     <div class="detail-label">${escapeHTML(r.label)}</div>
@@ -2325,16 +2323,10 @@ function renderAirViewUtilizationSection(util) {
     </tr>
   `).join('')
 
-  const bandLabel = (f) => {
-    if (f >= 57000) return '60 GHz'
-    if (f >= 5925) return '6 GHz'
-    return '5 GHz'
-  }
-
   const allSorted = [...points].sort((a, b) => a.f - b.f)
   const allRows = allSorted.map(p => `
     <tr>
-      <td>${escapeHTML(bandLabel(p.f))}</td>
+      <td>${escapeHTML(p.band)}</td>
       <td>${escapeHTML(String(p.f))}</td>
       <td>${escapeHTML(String(p.u))}%</td>
     </tr>
@@ -2385,7 +2377,7 @@ function renderAirViewUtilizationSection(util) {
 
 
 
-function renderRadioListSection(radios, platform = 'wave') {
+function renderRadioListSection(radios) {
   if (!Array.isArray(radios) || radios.length === 0) return ''
 
   const fmt = (v, suffix = '') => {
@@ -2396,147 +2388,51 @@ function renderRadioListSection(radios, platform = 'wave') {
   }
 
   const rows = radios.map(r => {
-    const label = r.display_band_override || r.band || 'Radio'
-    const name = r.name || r.id || ''
-    const title = name ? `${label} (${name})` : label
+    const label = r.display_band_override || RADIO_BAND_LABELS[getRadioBandKey(r)] || r.band || 'Radio'
+    const title = r.name && r.name !== label && r.name !== '5GHz' ? `${label} (${r.name})` : label
 
-    const pow = (r.output_power_eirp || r.output_power) ? `${(r.output_power_eirp || r.output_power)} dBm` : '—'
+    const pow = r.output_power_eirp || r.output_power || r.tx_power_eirp || r.tx_power
     const dfs = r.dfs_enabled ? (r.dfs_cac_remaining ? `CAC ${r.dfs_cac_remaining}s` : 'on') : (r.dfs_enabled === false ? 'off' : '—')
     const afc = r.afc ? (r.afc.label || r.afc.status || 'AFC') : '—'
 
     return `
-      <tr>
-        <td>${escapeHTML(title)}</td>
-        <td>${escapeHTML(String(r.id || '—'))}</td>
-        <td>${escapeHTML(String(r.link_state || '—'))}</td>
-        <td>${fmt(r.frequency_tx, ' MHz')}</td>
-        <td>${fmt(r.channel_width_tx, ' MHz')}</td>
-        <td>${escapeHTML(pow)}</td>
-        <td>${escapeHTML(dfs)}</td>
-        <td>${escapeHTML(afc)}</td>
-      </tr>
+      <div class="detail-section">
+        <h4>${escapeHTML(title)}</h4>
+        <div class="detail-grid compact">
+          <div class="detail-label">ID</div><div class="detail-value">${fmt(r.id)}</div>
+          <div class="detail-label">Link</div><div class="detail-value">${fmt(r.link_state)}</div>
+          <div class="detail-label">TX Freq</div><div class="detail-value">${fmt(r.frequency_tx || r.frequency, ' MHz')}</div>
+          <div class="detail-label">TX Width</div><div class="detail-value">${fmt(r.channel_width_tx || r.channel_width || r.channel_bw, ' MHz')}</div>
+          <div class="detail-label">Power</div><div class="detail-value">${fmt(pow, ' dBm')}</div>
+          <div class="detail-label">DFS</div><div class="detail-value">${escapeHTML(dfs)}</div>
+          <div class="detail-label">AFC</div><div class="detail-value">${escapeHTML(afc)}</div>
+        </div>
+      </div>
     `
   }).join('')
 
   return `
-    <details style="margin-top: 8px;">
+    <details class="radio-list">
       <summary>All radios</summary>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Radio</th>
-            <th>ID</th>
-            <th>Link</th>
-            <th>TX Freq</th>
-            <th>TX Width</th>
-            <th>Power</th>
-            <th>DFS</th>
-            <th>AFC</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rows}
-        </tbody>
-      </table>
+      ${rows}
     </details>
   `
 }
 
-
-// Get radio band label from frequency or default
-function getRadioBandFromFreq(freq) {
-  if (!freq) return '5ghz'
-  if (freq >= 57000) return '60ghz'
-  if (freq >= 5925) return '6ghz'
-  if (freq >= 5000) return '5ghz'
-  if (freq >= 2400) return '2ghz'
-  return '5ghz'
-}
-
-// Get radio band for signal thresholds
+// Signal thresholds use compact identifiers (e.g. "60ghz").
 function getRadioBand(radio, defaultBand = '5ghz') {
-  if (!radio) return defaultBand
-
-  // Backend override for UI bucketing (ex: Wave MLO5 stores a 2nd 5GHz radio in the radio_6ghz slot).
-  const override = radio.display_band_override || ''
-  if (override) {
-    const o = override.toLowerCase()
-    if (o.includes('60')) return '60ghz'
-    if (o.includes('6')) return '6ghz'
-    if (o.includes('5')) return '5ghz'
-    if (o.includes('2.4')) return '2ghz'
-    if (o.includes('ltu')) return 'ltu'
-  }
-  // Check frequency first
-  if (radio.frequency) {
-    return getRadioBandFromFreq(radio.frequency)
-  }
-  // Fall back to default
-  return defaultBand
+  const key = getRadioBandKey(radio)
+  if (!key) return defaultBand
+  return key === 'band900' ? '900mhz' : key.slice(4) + 'ghz'
 }
 
-// Get radio section label based on frequency and platform
-function getRadioLabel(radio, defaultBand = '5ghz', platform = 'wave') {
-  if (!radio) {
-    switch (defaultBand) {
-      case '60ghz':
-        return '60GHz Radio'
-      case '6ghz':
-        return '6GHz Radio'
-      case '5ghz':
-        return '5GHz Radio'
-      case '2ghz':
-        return '2.4GHz Radio'
-      case '900mhz':
-      case '900':
-        return '900MHz Radio'
-      case 'ltu':
-        return 'LTU Radio'
-      default:
-        return 'Radio'
-    }
-  }
-
-  // Backend override (ex: Wave MLO5 stores a 2nd 5GHz radio in the radio_6ghz slot)
-  const override = radio.display_band_override || ''
-  if (override) return override
-
-  // Use frequency if available
-  if (radio.frequency) {
-    const freq = radio.frequency
-    if (freq >= 57000) return '60GHz Radio'
-    if (freq >= 5925) return '6GHz Radio'
-    if (freq >= 5000) return '5GHz Radio'
-    if (freq >= 2400) return '2.4GHz Radio'
-    if (freq >= 900) return '900MHz Radio'
-  }
-
-  // Use name if set
-  if (radio.name && radio.name !== '5GHz') {
-    return radio.name
-  }
-
-  // airMAX platform - be generic since we might not know the exact band
-  if (platform === 'airmax') {
-    return 'Radio'
-  }
-
-  // Default based on slot
-  switch (defaultBand) {
-    case '60ghz':
-      return '60GHz Radio'
-    case '6ghz':
-      return '6GHz Radio'
-    case '2ghz':
-      return '2.4GHz Radio'
-    case '900mhz':
-    case '900':
-      return '900MHz Radio'
-    case 'ltu':
-      return 'LTU Radio'
-    default:
-      return '5GHz Radio'
-  }
+function getRadioLabel(radio, defaultBand, platform) {
+  if (radio?.display_band_override) return escapeHTML(radio.display_band_override)
+  const label = RADIO_BAND_LABELS[getRadioBandKey(radio)]
+  if (label) return label + ' Radio'
+  if (radio?.name && radio.name !== '5GHz') return escapeHTML(radio.name)
+  if (platform === 'airmax') return 'Radio'
+  return { '60ghz': '60 GHz Radio', '6ghz': '6 GHz Radio', '5ghz': '5 GHz Radio', ltu: 'LTU Radio' }[defaultBand] || 'Radio'
 }
 
 // Render remote signal stats for STA RX perspective
