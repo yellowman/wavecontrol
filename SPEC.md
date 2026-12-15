@@ -20,9 +20,13 @@ waveControl is a device management and monitoring system for Ubiquiti Wave (60GH
 
 The web UI is optimized for deployments with 5000+ devices using several techniques:
 
-### Virtual Scrolling (500+ devices)
+### Dashboard scrolling
 
-When device count exceeds 500, the table automatically switches to virtual scrolling:
+The dashboard and devices pages use the document as their only scroll container. The tree, table, and host details grow with their content. The table header stays visible, and its columns wrap at the same points as the cells below. A host selected anywhere in the list opens alongside the visible rows. Search targets the table row and highlights the matching tree node.
+
+### Virtual scrolling above 500 devices
+
+The table body reserves the height of the full list. A resize observer measures the wrapped header to determine the height of each row. The document viewport and the table body's position determine which rows to render.
 
 - **Only visible rows rendered**: ~50 rows in viewport + 100 row buffer above/below
 - **Memory efficient**: 5000 devices = ~250 DOM nodes instead of 5000
@@ -49,9 +53,9 @@ Virtual scrolling is a trade-off: it introduces constant latency from JavaScript
 
 **Performance-critical code paths:**
 Since virtual scrolling runs JS on every scroll, these paths must be optimized:
-- `VirtualTable.handleScroll()` - Called on every scroll event
-- `VirtualTable.renderRows()` - Generates visible row HTML
-- `renderDeviceRow()` - Single row HTML generation
+- `VirtualTable._onScroll()` coalesces window scroll and resize events.
+- `VirtualTable._renderViewport()` updates the visible rows and buffer.
+- `renderDeviceRowContent()` builds cells for both table modes.
 - `getSignalClass*()` / `getDeviceSignal()` - Called per-row for styling
 
 Guidelines for these hot paths:
@@ -81,11 +85,7 @@ Key optimizations in the virtual scrolling implementation:
 **Viewport Rendering (`_renderViewport`):**
 - Early-exit when buffer range unchanged (small scrolls within buffer)
 - Avoids Set allocation - iterates cache directly for removal check
-- Updates row positions with string concatenation (faster than template literals)
-
-**Row Creation (`_createRow`):**
-- Single `cssText` assignment instead of multiple `style.*` properties
-- String concatenation for transform values
+- Repositions existing rows with `translateY` when their height changes.
 
 **Signal Bars (`getSignalBars`):**
 - Pre-computed bar indices constant
@@ -165,9 +165,6 @@ Virtual table rows use CSS containment for smoother scrolling:
 ```css
 .virtual-body-table tbody tr {
   contain: layout style;  /* Isolate layout/style recalculations */
-}
-.virtual-body-table tbody {
-  will-change: contents;  /* Hint GPU acceleration for transforms */
 }
 ```
 
@@ -5446,7 +5443,7 @@ When a device successfully responds to a different protocol than expected, the p
 
 ## Dashboard header controls
 - Dashboard filter/focus and column-selection menus are rendered inline in the header row.
-- Their dropdowns use viewport-positioned overlays so they are not clipped by sticky headers, table overflow, or virtual-scroll wrappers.
+- Their dropdowns use viewport-positioned overlays so they are not clipped by sticky headers, table overflow, or surrounding elements.
 - Clicking the focus or column button must open/close the respective menu reliably for both regular and virtual dashboard renders.
 
 ## Report export consistency

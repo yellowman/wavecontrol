@@ -612,41 +612,222 @@ button.status-badge.ultra-btn:hover {
   height: calc(100vh - var(--header-height));
 }
 
-/* Dashboard uses internal scrolling (virtual device list) - avoid nested scrollbars */
-body.page-dashboard #app.main-content,
-body.page-devices #app.main-content {
-  overflow: hidden;
+/* Dashboard and Devices use the document scrollbar. Keep other pages' fixed
+   shell and independent panes, including their existing modal behavior. */
+.sidebar-controls,
+.detail-column {
+  display: contents;
 }
 
-
-/* Split view layout for devices */
-.devices-split-view {
-  display: flex;
-  flex-direction: column;
-  height: calc(100vh - var(--header-height));
-  min-height: 0;
-  overflow: hidden;
+body:is(.page-dashboard, .page-devices) .app-header {
+  position: sticky;
+  height: auto;
+  min-height: var(--header-height);
+  padding-block: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
 }
 
-.devices-split-view .device-table-wrapper {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
+body:is(.page-dashboard, .page-devices) :is(.header-tabs, .header-status) {
+  flex-wrap: wrap;
+  margin-left: 0;
 }
 
-/* When using virtual scrolling, need explicit flex setup */
-.devices-split-view .device-table-wrapper.virtual-mode {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+body:is(.page-dashboard, .page-devices) .header-tabs a {
+  padding-inline: 0.65rem;
 }
 
-.devices-split-view.has-selection {
-  overflow: hidden;
+body:is(.page-dashboard, .page-devices) .header-search {
+  min-width: 0;
 }
 
-.devices-split-view.has-selection .device-table-wrapper {
-  flex: 2;
+body:is(.page-dashboard, .page-devices) .search-input {
+  min-width: 0;
+}
+
+body:is(.page-dashboard, .page-devices) .app-body {
+  --dashboard-top: var(--dashboard-header-height, var(--header-height));
+  --dashboard-bottom: calc(100dvh - var(--bulk-height, 0px));
+  margin-top: 0;
+  padding-bottom: var(--bulk-height, 0px);
+  overflow-anchor: none;
+}
+
+body:is(.page-dashboard, .page-devices) .main-content {
+  margin-left: 0;
+  min-width: 0;
+  height: auto;
+  overflow: visible;
+}
+
+/* A tall side column moves with the rows until its bottom is in view.
+   A shorter one stays directly under the navigation. */
+body:is(.page-dashboard, .page-devices) .sidebar {
+  position: sticky;
+  align-self: flex-start;
+  flex: none;
+  width: clamp(170px, 13.5vw, var(--sidebar-width));
+  min-height: calc(var(--dashboard-bottom) - var(--dashboard-top));
+  top: min(var(--dashboard-top), calc(var(--dashboard-bottom) - var(--tree-height, 0px)));
+  bottom: auto;
+}
+
+body:is(.page-dashboard, .page-devices) .sidebar-controls {
+  display: block;
+  position: sticky;
+  top: var(--dashboard-top);
+  background: var(--bg-sidebar);
+  z-index: 1;
+}
+
+body:is(.page-dashboard, .page-devices) .sidebar-tree {
+  overflow: visible;
+  flex: 1 0 auto;
+}
+
+body:is(.page-dashboard, .page-devices) .sidebar-footer {
+  position: sticky;
+  bottom: var(--bulk-height, 0px);
+  background: var(--bg-sidebar);
+}
+
+body:is(.page-dashboard, .page-devices) .detail-column:has(> .detail-panel:not(.hidden)) {
+  display: block;
+  flex: none;
+  width: clamp(300px, 23.5vw, 320px);
+  min-width: 0;
+  background: var(--bg-2);
+}
+
+/* Open a host alongside the current rows, even deep into a large fleet. */
+body:is(.page-dashboard, .page-devices) .detail-column:has(> .detail-panel:not(.hidden))::before {
+  content: "";
+  display: block;
+  height: var(--detail-offset, 0px);
+}
+
+body:is(.page-dashboard, .page-devices) .detail-panel {
+  --inset: min(0px, calc(var(--dashboard-bottom) - var(--dashboard-top) - var(--detail-height, 0px)));
+  position: sticky;
+  top: calc(var(--dashboard-top) + var(--inset));
+  bottom: calc(var(--bulk-height, 0px) + var(--inset));
+  width: 100%;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
+
+body:is(.page-dashboard, .page-devices) .detail-header {
+  top: var(--dashboard-top);
+  z-index: 1;
+}
+
+body:is(.page-dashboard, .page-devices) :is(.detail-quick-actions, .interface-item, .interface-stats) {
+  flex-wrap: wrap;
+}
+
+body:is(.page-dashboard, .page-devices) .radio-perspectives {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body:is(.page-dashboard, .page-devices) .detail-panel :is(.data-table th, .data-table td) {
+  padding: 0.3rem;
+  font-size: 0.75rem;
+}
+
+body:is(.page-dashboard, .page-devices) .bulk-toolbar {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.5rem;
+}
+
+@media (max-width: 1600px) {
+  body:is(.page-dashboard, .page-devices) .header-tabs {
+    flex: 1 0 75%;
+    justify-content: flex-end;
+  }
+
+  body:is(.page-dashboard, .page-devices) .header-tabs a {
+    padding-inline: 0.5rem;
+  }
+}
+
+@media (max-width: 900px) {
+  body:is(.page-dashboard, .page-devices) .sidebar:not(.open) {
+    display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  body:is(.page-dashboard, .page-devices) .header-search {
+    flex: 1 1 10rem;
+  }
+
+  body:is(.page-dashboard, .page-devices) .search-info:empty {
+    display: none;
+  }
+
+  body:is(.page-dashboard, .page-devices) .header-tabs {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 680px), (max-height: 500px) {
+  body:is(.page-dashboard, .page-devices) .app-header {
+    position: static;
+    justify-content: space-between;
+    padding-inline: 0.5rem;
+  }
+
+  body:is(.page-dashboard, .page-devices) .app-body {
+    --dashboard-top: 0px;
+  }
+
+  body:is(.page-dashboard, .page-devices) .header-search {
+    order: 2;
+    flex: 1 0 100%;
+  }
+
+  body:is(.page-dashboard, .page-devices) .search-input {
+    flex: 1;
+  }
+}
+
+@media (max-width: 680px) {
+  body:is(.page-dashboard, .page-devices) .header-tabs a {
+    padding-inline: 0.35rem;
+    font-size: clamp(0.7rem, 2.4vw, 0.85rem);
+    letter-spacing: 0.2px;
+  }
+
+  body:is(.page-dashboard, .page-devices) .header-right {
+    min-width: 0;
+    gap: 0.4rem;
+  }
+
+  body:is(.page-dashboard, .page-devices) .user-badge {
+    max-width: 20vw;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  body:is(.page-dashboard, .page-devices) .app-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body:is(.page-dashboard, .page-devices) :is(.main-content, .detail-column) {
+    grid-area: 1 / 1;
+  }
+
+  body:is(.page-dashboard, .page-devices) .detail-column:has(> .detail-panel:not(.hidden)) {
+    justify-self: end;
+    width: min(320px, 100%);
+    z-index: 10;
+  }
 }
 
 /* Device info pane (top panel when device selected) */
@@ -779,34 +960,58 @@ body.page-devices #app.main-content {
   transition: transform 0.2s;
 }
 
-/* Device table */
-.device-table-wrapper {
-  overflow-x: auto;
+/* Use the same line sizes and column widths for headers and rows. Additional
+   columns wrap as a group of cells instead of creating a horizontal scroller. */
+.device-table {
+  --line-height: 32px;
+  display: block;
+  width: 100%;
+  font-size: 0.85rem;
+  border-spacing: 0;
 }
 
-.device-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-  table-layout: fixed;
+.device-table thead {
+  display: block;
+  position: sticky;
+  top: var(--dashboard-top, 0px);
+  background: var(--bg-1);
+  z-index: 5;
+}
+
+.device-table tbody {
+  display: block;
+  position: relative;
+}
+
+.device-table tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  position: relative;
+  padding-right: 80px;
+  box-shadow: inset 0 -1px var(--border);
+}
+
+.device-table th,
+.device-table td {
+  display: block;
+  min-width: 0;
+  height: var(--line-height);
+  line-height: var(--line-height);
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .device-table th {
-  position: sticky;
-  top: 0;
-  background: var(--bg-1);
   text-align: left;
-  padding: 0.4rem 0.5rem;
   font-weight: 600;
   font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.3px;
   color: var(--text-2);
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
   user-select: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .device-table th.sortable {
@@ -827,31 +1032,45 @@ body.page-devices #app.main-content {
   content: ' ^';
 }
 
-.device-table td {
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.device-table .cell-checkbox { flex: 0 0 26px; text-align: center; }
+.device-table .cell-status { flex: 0 0 20px; text-align: center; }
+.device-table .cell-name { flex: 3 0 120px; min-width: 0; }
+.device-table .cell-ip { flex: 1 0 104px; font-family: var(--font-mono); font-size: 0.85rem; }
+.device-table .cell-mac { flex: 1 0 118px; font-family: var(--font-mono); font-size: 0.8rem; }
+.device-table .cell-product { flex: 2 0 89px; }
+.device-table .cell-site { flex: 1 0 50px; }
+.device-table .cell-signal { flex: 0.6 0 57px; text-align: center; }
+.device-table .cell-health { flex: 0.5 0 52px; }
+.device-table .cell-dir { flex: 0.5 0 58px; }
+.device-table .cell-distance { flex: 0.5 0 56px; }
+.device-table .cell-capacity { flex: 1 0 74px; }
+.device-table .cell-firmware { flex: 1 0 65px; }
+.device-table td.cell-firmware { font-size: 0.8rem; }
+
+.device-table tr .cell-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  position: absolute;
+  right: 0;
+  width: 80px;
+  text-align: center;
+  overflow: visible;
 }
 
-/* Column widths by class - consistent between th and td */
-/* Fixed-width columns stay compact */
-.device-table .cell-checkbox { width: 32px; min-width: 32px; text-align: center; }
-.device-table .cell-status { width: 32px; min-width: 32px; text-align: center; }
-.device-table .cell-name { width: 200px; min-width: 140px; }
-.device-table .cell-ip { width: 115px; min-width: 100px; font-family: var(--font-mono); font-size: 0.85rem; }
-.device-table .cell-mac { width: 120px; min-width: 110px; font-family: var(--font-mono); font-size: 0.8rem; }
-.device-table .cell-product { width: 140px; min-width: 100px; }
-.device-table .cell-site { width: 60px; min-width: 50px; }
-.device-table .cell-signal { width: 65px; min-width: 55px; text-align: center; }
-.device-table .cell-health { width: 60px; min-width: 50px; }
-.device-table .cell-dir { width: 60px; min-width: 50px; }
-.device-table .cell-distance { width: 60px; min-width: 50px; }
-.device-table .cell-capacity { width: 75px; min-width: 65px; }
-.device-table .cell-firmware { width: 100px; min-width: 80px; font-size: 0.8rem; }
-.device-table .cell-actions { width: 75px; min-width: 70px; overflow: visible; }
+.device-table .cell-checkbox input,
+.device-table .status-dot {
+  vertical-align: middle;
+}
+
+.device-table .cell-checkbox input {
+  margin: 0;
+}
+
+.device-table .empty-state {
+  flex: 1;
+}
 
 /* Signal level colors */
 .cell-signal.signal-excellent {
@@ -967,10 +1186,6 @@ body.page-devices #app.main-content {
 
 .device-table tr.sta-row {
   font-size: 0.8rem;
-}
-
-.device-table tr.sta-row td:first-child {
-  padding-left: 2.5rem;
 }
 
 /* Table cell types */
@@ -2574,6 +2789,10 @@ body.not-authed .main-content {
   gap: 0.5rem;
 }
 
+.detail-title :is(.status-dot, .detail-role) {
+  flex: none;
+}
+
 .detail-header h3 {
   margin: 0;
   font-size: 1rem;
@@ -2682,6 +2901,15 @@ body.not-authed .main-content {
 .detail-grid.compact {
   gap: 0.2rem 0.5rem;
   font-size: 0.75rem;
+}
+
+.radio-list {
+  margin-block: 0.75rem;
+}
+
+.radio-list summary {
+  cursor: pointer;
+  margin-bottom: 0.75rem;
 }
 
 .radio-perspectives {
@@ -7647,161 +7875,23 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   color: var(--text-2);
 }
 
-/* =============================================================================
-   Virtual Scrolling Table
-
-   HEIGHT CHAIN (critical for virtual scrolling):
-   .devices-split-view (height: calc(100vh - header))
-     └─ .device-table-wrapper.virtual-mode (flex: 1)
-          └─ #virtualTableContainer (flex: 1)
-               └─ .virtual-table-wrapper (height: 100%)
-                    ├─ .virtual-header-table (fixed height)
-                    └─ .virtual-scroll-container (flex: 1, overflow-y: auto)
-                         └─ .virtual-spacer (height = rows * rowHeight)
-                              └─ .virtual-body-table (absolute positioned)
-   ============================================================================= */
-
-/* Container passed to VirtualTable - needs explicit height */
-#virtualTableContainer {
-  flex: 1;
-  min-height: 0;      /* Critical: allows flex child to shrink */
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* Wrapper for virtual table - also in flex chain */
-.device-table-wrapper.virtual-mode {
-  flex: 1;
-  min-height: 0;      /* Critical: allows flex child to shrink */
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* Main wrapper created by VirtualTable.mount() */
-.virtual-table-wrapper {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* Header stays fixed vertically while its viewport mirrors body scrollLeft. */
-.virtual-header-viewport {
-  flex-shrink: 0;
-  width: 100%;
-  overflow: hidden;
-}
-
-.virtual-header-table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-}
-
-.virtual-header-table thead {
-  display: table;
-  width: 100%;
-  table-layout: fixed;
-}
-
-/* Scroll container - this is what actually scrolls */
-.virtual-scroll-container {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  position: relative;
-  -webkit-overflow-scrolling: touch;
-}
-
-/* Spacer - creates the scrollable height */
-.virtual-spacer {
-  position: relative;
-  width: 100%;
-  pointer-events: none;
-}
-
-/* Body table - positioned inside spacer */
+/* The virtual tbody reserves the entire list height in the document.
+   Only visible rows and their buffer are positioned inside it. */
 .virtual-body-table {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
+  --line-height: 40px;
 }
 
-/* Tbody needs relative positioning for absolute rows */
-.virtual-body-table tbody {
-  display: block;
-  position: relative;
-  /* Hint to browser that children will transform during scroll */
-  will-change: contents;
-}
-
-/* Each row is absolutely positioned */
 .virtual-body-table tbody tr {
-  display: table;
-  table-layout: fixed;
-  width: 100%;
-  /* position, transform set inline by JS */
-  /* Performance: contain layout/style calculations to this element */
+  position: absolute;
+  inset: 0 0 auto;
   contain: layout style;
 }
 
-/* Column widths - use classes for consistency across dynamic column visibility */
-.virtual-header-table th,
-.virtual-body-table td {
-  padding: 0.4rem 0.5rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media (max-width: 1200px) {
+  .device-table {
+    --line-height: 28px;
+  }
 }
-
-/* Fixed-width columns stay compact */
-.virtual-header-table .cell-checkbox,
-.virtual-body-table .cell-checkbox { width: 32px; min-width: 32px; max-width: 32px; text-align: center; }
-
-.virtual-header-table .cell-status,
-.virtual-body-table .cell-status { width: 32px; min-width: 32px; max-width: 32px; text-align: center; }
-
-.virtual-header-table .cell-name,
-.virtual-body-table .cell-name { width: 200px; min-width: 140px; max-width: 300px; }
-
-.virtual-header-table .cell-ip,
-.virtual-body-table .cell-ip { width: 115px; min-width: 100px; max-width: 130px; font-family: var(--font-mono); font-size: 0.85rem; }
-
-.virtual-header-table .cell-product,
-.virtual-body-table .cell-product { width: 140px; min-width: 100px; max-width: 180px; }
-
-.virtual-header-table .cell-site,
-.virtual-body-table .cell-site { width: 60px; min-width: 50px; max-width: 100px; }
-
-.virtual-header-table .cell-signal,
-.virtual-body-table .cell-signal { width: 65px; min-width: 55px; max-width: 75px; text-align: center; }
-
-.virtual-header-table .cell-health,
-.virtual-body-table .cell-health { width: 60px; min-width: 50px; max-width: 70px; }
-
-.virtual-header-table .cell-dir,
-.virtual-body-table .cell-dir { width: 60px; min-width: 50px; max-width: 70px; }
-
-.virtual-header-table .cell-distance,
-.virtual-body-table .cell-distance { width: 60px; min-width: 50px; max-width: 70px; }
-
-.virtual-header-table .cell-capacity,
-.virtual-body-table .cell-capacity { width: 75px; min-width: 65px; max-width: 90px; }
-
-.virtual-header-table .cell-firmware,
-.virtual-body-table .cell-firmware { width: 100px; min-width: 80px; max-width: 130px; font-size: 0.8rem; }
-
-.virtual-header-table .cell-actions,
-.virtual-body-table .cell-actions { width: 75px; min-width: 70px; max-width: 85px; overflow: visible; }
-
-.virtual-header-table .cell-mac,
-.virtual-body-table .cell-mac { width: 120px; min-width: 110px; max-width: 140px; font-family: var(--font-mono); font-size: 0.8rem; }
 
 /* Row highlight animation */
 .virtual-body-table tr.highlighted {
@@ -8281,23 +8371,17 @@ body.drilldown-active .main-content {
 }
 
 /* Keep action header aligned with icon/button rows */
-.device-table th.cell-actions,
-.virtual-header-table th.cell-actions,
 .antenna-table th.cell-actions {
   text-align: center;
   display: table-cell;
 }
 
-.device-table td.cell-actions,
-.virtual-body-table td.cell-actions,
 .antenna-table td.cell-actions {
   display: table-cell;
   text-align: center;
   white-space: nowrap;
 }
 
-.device-table td.cell-actions .btn,
-.virtual-body-table td.cell-actions .btn,
 .antenna-table td.cell-actions .btn {
   margin: 0 2px;
 }
@@ -8713,7 +8797,7 @@ body.drilldown-active .main-content {
 
 .dashboard-status-foot {
   position: sticky;
-  bottom: 0.35rem;
+  bottom: calc(var(--bulk-height, 0px) + 0.35rem);
   margin-left: auto;
   margin-top: 0.35rem;
   width: fit-content;
@@ -8807,31 +8891,28 @@ body.drilldown-active .main-content {
 }
 
 
+@media (max-height: 695px), (max-width: 980px) {
+  .column-dropdown {
+    width: min(340px, calc(100vw - 2rem));
+    columns: 2;
+    column-gap: 0.25rem;
+  }
+
+  .column-dropdown label {
+    break-inside: avoid;
+    padding-inline: 0.25rem;
+  }
+}
+
+@media (max-height: 400px) {
+  .column-dropdown label {
+    padding-block: 0.15rem;
+  }
+}
+
 /* Dashboard header controls live inside the header row (no extra toolbar line) */
 .dashboard-toolbar {
   display: none !important;
-}
-
-.device-table th.cell-checkbox,
-.virtual-header-table th.cell-checkbox {
-  width: 2.1rem;
-  min-width: 2.1rem;
-  max-width: 2.1rem;
-  padding-left: 0.35rem;
-  padding-right: 0.2rem;
-}
-
-.device-table th.cell-actions.cell-header-tools,
-.virtual-header-table th.cell-actions.cell-header-tools {
-  width: 6.2rem;
-  min-width: 6.2rem;
-  max-width: 6.2rem;
-  padding: 0.2rem 0.35rem;
-  overflow: visible;
-  text-overflow: clip;
-  position: sticky;
-  right: 0;
-  z-index: 4;
 }
 
 .dashboard-header-tools {
@@ -8843,6 +8924,11 @@ body.drilldown-active .main-content {
 
 .header-mini-group {
   margin-left: auto;
+  line-height: 1.4;
+}
+
+.header-mini-group .column-menu {
+  inset: auto;
 }
 
 .toolbar-mini-group > .dashboard-scope,
@@ -8871,17 +8957,6 @@ body.drilldown-active .main-content {
 .header-mini-group .scope-count-mini {
   display: none;
 }
-
-.device-table th.cell-actions,
-.virtual-header-table th.cell-actions {
-  text-align: right;
-}
-
-.device-table-wrapper,
-.device-table-wrapper.virtual-mode {
-  position: relative;
-}
-
 
 .report-sort-header {
   cursor: pointer;
@@ -9571,18 +9646,4 @@ body.drilldown-active .main-content {
   .alert-rules-table {
     min-width: 760px;
   }
-}
-
-
-.virtual-empty-state {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  pointer-events: none;
-}
-.virtual-empty-state.hidden {
-  display: none;
 }

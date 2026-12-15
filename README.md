@@ -28,16 +28,11 @@ These sample views use fictional rural Washington tower sites, customer stations
 
 waveControl is designed from the ground up to handle **large ISP deployments with thousands of devices** without the browser slowdowns that plague other network management tools.
 
-### Virtual Scrolling
+### Dashboard scrolling
 
-The device dashboard uses **virtual scrolling** - only the rows visible on screen (plus a small buffer) are actually rendered in the DOM. This means:
+The device tree, table, and host details share one page scrollbar. Columns wrap when space is tight. Selecting a device opens its details beside the current rows. On phones, the details overlay the list.
 
-- **5,000 devices** renders as fast as 50 devices
-- No browser freezing when scrolling through massive device lists
-- Instant search and filtering (data stays in memory, only rendering is virtualized)
-- WebSocket updates are batched to prevent UI stutter during poll cycles
-
-Previous tools like UNMS/UISP would grind to a halt with 500+ devices. waveControl handles 5,000+ without breaking a sweat.
+Above 500 devices, the table renders the visible rows and a buffer on each side. Search, sorting, and filtering use the full inventory in memory. The browser batches WebSocket updates to keep scrolling responsive.
 
 ### Memory-Efficient Architecture
 
@@ -309,6 +304,8 @@ make check
 ```
 
 `make check` verifies Go formatting, confirms that the three distributed environment templates are identical, runs `go test ./...`, and runs `go vet ./...`.
+
+With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard virtual scrolling.
 
 Install from the same source tree after a successful build:
 

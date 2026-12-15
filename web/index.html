@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
-  <link rel="stylesheet" href="css/styles.css?v=60"/>
+  <link rel="stylesheet" href="css/styles.css?v=61"/>
 </head>
 <body class="not-authed">
   <div id="networkBanner" class="network-banner hidden">Checking connection...</div>
@@ -67,12 +67,14 @@
     </header>
     <div class="app-body">
       <aside class="sidebar" id="sidebar">
-        <div class="sidebar-header">
-          <button class="btn-add" id="btnAddDevice" title="Add Device">+ ADD</button>
-          <button class="btn-add btn-secondary" id="btnBulkAdd" title="Bulk Add">+ BULK</button>
-        </div>
-        <div class="sidebar-search">
-          <input type="text" id="treeSearch" placeholder="Filter tree..." />
+        <div class="sidebar-controls">
+          <div class="sidebar-header">
+            <button class="btn-add" id="btnAddDevice" title="Add Device">+ ADD</button>
+            <button class="btn-add btn-secondary" id="btnBulkAdd" title="Bulk Add">+ BULK</button>
+          </div>
+          <div class="sidebar-search">
+            <input type="text" id="treeSearch" placeholder="Filter tree..." />
+          </div>
         </div>
         <div class="sidebar-tree" id="deviceTree"></div>
         <div class="sidebar-footer">
@@ -80,7 +82,9 @@
         </div>
       </aside>
       <main id="app" class="main-content"></main>
-      <aside class="detail-panel hidden" id="detailPanel"></aside>
+      <div class="detail-column">
+        <aside class="detail-panel hidden" id="detailPanel"></aside>
+      </div>
     </div>
   </div>
   
@@ -467,6 +471,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
   <script src="js/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=127"></script>
+  <script type="module" src="js/app.js?v=128"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=16'
+} from './virtual-integration.js?v=17'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -168,7 +168,7 @@ function buildDashboardScopeFooter(visibleCount, totalCount) {
 }
 
 
-function buildDashboardScopeControl(visibleCount, totalCount) {
+function buildDashboardScopeControl() {
   const exclusions = store.dashboardExclusions || { types: {}, bands: {} }
   const activeCount = countActiveDashboardScope(exclusions)
   const renderOption = (group, opt) => {
@@ -208,11 +208,11 @@ function buildDashboardScopeControl(visibleCount, totalCount) {
 }
 
 
-function buildDashboardHeaderTools(visibleCount, totalCount, cols) {
+function buildDashboardHeaderTools(cols) {
   return `
     <div class="dashboard-header-tools">
       <div class="toolbar-mini-group header-mini-group">
-        ${buildDashboardScopeControl(visibleCount, totalCount)}
+        ${buildDashboardScopeControl()}
         ${buildColumnMenu(cols)}
       </div>
     </div>
@@ -242,57 +242,48 @@ function positionHeaderDropdown(trigger, dropdown) {
   dropdown.style.top = `${top}px`
 }
 
-function resetHeaderDropdownPosition(dropdown) {
-  if (!dropdown) return
-  dropdown.style.position = ''
-  dropdown.style.left = ''
-  dropdown.style.top = ''
-  dropdown.style.right = ''
-}
+function setupDashboardHeaderHandlers(container) {
+  if (container.dataset.dashboardHeaderBound) return
+  container.dataset.dashboardHeaderBound = 'true'
 
-
-function setupDashboardScopeHandlers(container) {
-  if (!container || container.dataset.dashboardScopeBound === 'true') return
-  container.dataset.dashboardScopeBound = 'true'
-
-  const closeAllMenus = () => {
-    container.querySelectorAll('.dashboard-scope-dropdown').forEach(el => {
-      el.classList.add('hidden')
-      resetHeaderDropdownPosition(el)
-    })
-    container.querySelectorAll('.column-dropdown').forEach(el => {
-      el.classList.add('hidden')
-      resetHeaderDropdownPosition(el)
-    })
+  // Only one menu can be open. Avoid querying the table on every page scroll.
+  let openMenu = null
+  function closeMenu() {
+    openMenu?.previousElementSibling?.setAttribute('aria-expanded', 'false')
+    openMenu?.classList.add('hidden')
+    openMenu = null
   }
-
-  // Scroll does not bubble, so listen in capture phase on the stable page
-  // container. This covers both the regular wrapper and virtual scroller even
-  // after their DOM is rebuilt.
-  container.addEventListener('scroll', closeAllMenus, { passive: true, capture: true })
-  window.addEventListener('resize', closeAllMenus)
+  function showMenu(toggle) {
+    closeMenu()
+    openMenu = toggle?.nextElementSibling
+    if (openMenu) {
+      toggle.setAttribute('aria-expanded', 'true')
+      positionHeaderDropdown(toggle, openMenu)
+    }
+  }
+  window.addEventListener('scroll', closeMenu, { passive: true })
+  window.addEventListener('resize', closeMenu)
+  container.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !openMenu) return
+    const trigger = openMenu.previousElementSibling
+    closeMenu()
+    trigger?.focus({ preventScroll: true })
+  })
 
   container.addEventListener('click', (e) => {
-    const scopeToggle = e.target.closest('.js-toggle-dashboard-scope')
-    if (scopeToggle) {
+    const toggle = e.target.closest('.js-toggle-dashboard-scope, .js-toggle-column-menu')
+    if (toggle) {
       e.preventDefault()
       e.stopPropagation()
-      const scope = scopeToggle.closest('.dashboard-scope')
-      const dropdown = scope?.querySelector('.dashboard-scope-dropdown')
-      if (!dropdown) return
-      const willOpen = dropdown.classList.contains('hidden')
-      closeAllMenus()
-      if (willOpen) positionHeaderDropdown(scopeToggle, dropdown)
+      if (openMenu === toggle.nextElementSibling) closeMenu()
+      else showMenu(toggle)
       return
     }
 
-    const scopeReset = e.target.closest('.js-reset-dashboard-scope')
-    if (scopeReset) {
-      e.preventDefault()
-      e.stopPropagation()
+    if (e.target.closest('.js-reset-dashboard-scope')) {
+      closeMenu()
       store.resetDashboardExclusions()
-      triggerUpdateCounts()
-      renderTree(store.treeFilter || '')
+      renderTree()
       renderDevices(container)
       return
     }
@@ -303,21 +294,24 @@ function setupDashboardScopeHandlers(container) {
       e.stopPropagation()
       const group = scopeChip.dataset.scopeGroup
       const key = scopeChip.dataset.scopeKey
-      const current = !!store.dashboardExclusions?.[group]?.[key]
-      store.setDashboardExclusion(group, key, !current)
-      triggerUpdateCounts()
-      renderTree(store.treeFilter || '')
+      store.setDashboardExclusion(group, key, !store.dashboardExclusions?.[group]?.[key])
+      renderTree()
       renderDevices(container)
       // Re-open the scope menu after render so toggles feel responsive.
-      const reopenedToggle = container.querySelector('.js-toggle-dashboard-scope')
-      const reopenedDropdown = container.querySelector('.dashboard-scope-dropdown')
-      if (reopenedToggle && reopenedDropdown) positionHeaderDropdown(reopenedToggle, reopenedDropdown)
+      showMenu(container.querySelector('.js-toggle-dashboard-scope'))
       return
     }
 
-    if (!e.target.closest('.dashboard-header-tools') && !e.target.closest('.dashboard-scope-dropdown') && !e.target.closest('.column-dropdown')) {
-      closeAllMenus()
-    }
+    if (!e.target.closest('.dashboard-header-tools')) closeMenu()
+  })
+
+  container.addEventListener('change', (e) => {
+    const cb = e.target.closest('.column-dropdown input[data-col]')
+    if (!cb) return
+    e.stopPropagation()
+    store.toggleColumn(cb.dataset.col)
+    renderDevices(container)
+    showMenu(container.querySelector('.js-toggle-column-menu'))
   })
 }
 
@@ -437,7 +431,7 @@ export function renderTree(filter = '') {
               <div class="tree-node-content ${store.selectedDevice === sta.id ? 'selected' : ''}" data-id="${sta.id}">
                 <span class="tree-toggle empty">></span>
                 <span class="tree-status ${staStatus}"></span>
-                <span class="tree-label">${escapeHTML(staName)}</span>
+                <span class="tree-label" title="${escapeAttr(staName)}">${escapeHTML(staName)}</span>
               </div>
             </div>
           `}).join('')}
@@ -452,7 +446,7 @@ export function renderTree(filter = '') {
         <div class="tree-node-content ${store.selectedDevice === ap.id ? 'selected' : ''}" data-id="${ap.id}">
           <span class="tree-toggle ${shouldExpand ? 'expanded' : ''} ${!hasChildren ? 'empty' : ''}" data-id="${ap.id}">></span>
           <span class="tree-status ${apStatus}"></span>
-          <span class="tree-label">${escapeHTML(apName)}</span>
+          <span class="tree-label" title="${escapeAttr(apName)}">${escapeHTML(apName)}</span>
         </div>
         ${childrenHtml}
       </div>
@@ -478,141 +472,166 @@ export function renderTree(filter = '') {
     node.addEventListener('click', () => {
       const id = parseInt(node.dataset.id)
       store.set({ selectedDevice: id })
-      // Update detail panel
-      const device = store.devices.find(d => d.id === id)
-      const detailPanel = document.getElementById('detailPanel')
-      if (device && detailPanel) {
-        renderDeviceDetail(detailPanel, device)
-        detailPanel.classList.remove('hidden')
-      }
       renderTree(filter)
       scrollToDevice(id)
     })
   })
 }
 
-// Scroll to device in table
-function scrollToDevice(id) {
-  // Large fleets use a virtual table, so the target row may not exist in the
-  // DOM until the virtual scroller is moved to it.
-  if (scrollToDeviceById(id)) return
-
-  const row = document.querySelector(`tr[data-id="${id}"]`)
-  if (row) {
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' })
+// The tree and the table share the page. Navigate to the matching table row
+// even when a collapsed parent means the two lists have different heights.
+export function scrollToDevice(id) {
+  resizeDeviceTable()
+  if (!scrollToDeviceById(id)) {
+    const row = document.querySelector(`tr[data-id="${id}"]`)
+    if (!row) return
+    row.scrollIntoView({ block: 'center' })
     row.classList.add('highlighted')
     setTimeout(() => row.classList.remove('highlighted'), 2000)
   }
+  alignDashboardDetail()
 }
 
-// Render device info pane (top panel when device selected)
-// Render main device table
-export function renderDevices(container) {
-  const useVirtual = shouldUseVirtualTable()
-  // Avoid noisy logging on large installs; the devices list can re-render
-  // frequently (filters/search/page switches) and console logging can
-  // noticeably slow down the UI.
-  
-  // Use virtual scrolling for large datasets (500+ devices)
-  if (useVirtual) {
-    renderDevicesVirtual(container)
+// Sticky dashboard columns share the document viewport. The header may wrap,
+// and the tree and host details can change height during live updates.
+const appBody = document.querySelector('.app-body')
+const dashboardHeader = document.querySelector('.app-header')
+const bulkToolbar = document.getElementById('bulkToolbar')
+const dashboardSizes = new Map([
+  [dashboardHeader, '--dashboard-header-height'],
+  [document.getElementById('sidebar'), '--tree-height'],
+  [document.getElementById('detailPanel'), '--detail-height'],
+  [bulkToolbar, '--bulk-height']
+])
+const dashboardObserver = new ResizeObserver(entries => {
+  // The sidebar's minimum height depends on the header. Apply the dimensions
+  // together on the next frame, outside the resize notification cycle.
+  requestAnimationFrame(() => {
+    for (const { target, borderBoxSize } of entries) {
+      const height = borderBoxSize?.[0]?.blockSize ?? target.offsetHeight
+      appBody.style.setProperty(dashboardSizes.get(target), `${height}px`)
+    }
+    if (store.selectedDevice && entries.some(e => e.target === dashboardHeader)) alignDashboardDetail()
+  })
+})
+dashboardSizes.forEach((_, element) => dashboardObserver.observe(element))
+
+// The header wraps at exactly the same points as each data row. Use it as
+// the single size reference for both normal and virtual lists.
+let deviceHeader = null
+let deviceRowHeight = 0
+const deviceResizeObserver = new ResizeObserver(() => resizeDeviceTable())
+
+function resizeDeviceTable(y = window.scrollY) {
+  if (!deviceHeader?.isConnected) return
+  const height = deviceHeader.offsetHeight
+  if (!height) return
+  const oldHeight = deviceRowHeight
+  deviceRowHeight = height
+  virtualTableInstance?.setRowHeight(height)
+
+  // Keep the middle of the viewport stable when columns reflow.
+  // On small screens the navigation scrolls away before the table sticks.
+  const changed = oldHeight && oldHeight !== height
+  if (changed) {
+    const top = Math.max(0, dashboardHeader.getBoundingClientRect().bottom)
+    const start = window.scrollY + deviceHeader.closest('table').getBoundingClientRect().top - top
+    if (y > start) {
+      const center = (window.innerHeight - top) / 2
+      y += (y - start + center) * (height / oldHeight - 1)
+    }
+  }
+  if (Math.round(y) !== window.scrollY) window.scrollTo(0, y)
+  if (changed) alignDashboardDetail()
+}
+
+// Capture the page position before showing or hiding the detail column.
+export function updateDashboardSelection(y) {
+  if (!deviceHeader?.isConnected) return
+  resizeDeviceTable(y)
+  alignDashboardDetail()
+  if (!virtualTableInstance) {
+    const table = deviceHeader.closest('table')
+    table.querySelector('tr.selected')?.classList.remove('selected')
+    table.querySelector(`tr[data-id="${store.selectedDevice}"]`)?.classList.add('selected')
+  }
+}
+
+// Open alongside the current rows. Cap the spacer at the last page of the
+// list so filtering can never leave a large gap above the details.
+function alignDashboardDetail(keepPosition = false) {
+  if (!deviceHeader?.isConnected) return
+  const panel = document.getElementById('detailPanel')
+  const column = panel.parentElement
+  if (panel.classList.contains('hidden')) {
+    column.style.removeProperty('--detail-offset')
     return
   }
+  const table = deviceHeader.closest('.devices-split-view')
+  const top = Math.max(0, dashboardHeader.getBoundingClientRect().bottom)
+  const offset = (keepPosition ? panel.getBoundingClientRect().top : top) - table.getBoundingClientRect().top
+  const maxOffset = table.offsetHeight - (window.innerHeight - bulkToolbar.offsetHeight - top)
+  column.style.setProperty('--detail-offset', `${Math.max(0, Math.min(offset, maxOffset))}px`)
+}
 
-  cleanupVirtualTableInstance()
-  renderDevicesRegular(container)
+// When the sticky pane reaches either edge, keep its current reading position
+// so reversing direction reveals the rest of the details immediately.
+window.addEventListener('scrollend', () => {
+  if (store.selectedDevice) alignDashboardDetail(true)
+})
+
+function toggleDeviceRow(row, id) {
+  const top = row.getBoundingClientRect().top
+  store.set({ selectedDevice: store.selectedDevice === id ? null : id })
+  // Keep the clicked row in view if opening the pane wraps the columns.
+  const target = Math.min(window.innerHeight - bulkToolbar.offsetHeight - deviceRowHeight,
+    Math.max(top, deviceHeader.getBoundingClientRect().bottom))
+  window.scrollBy(0, row.getBoundingClientRect().top - target)
+  alignDashboardDetail()
+}
+
+export function renderDevices(container) {
+  // Replacing a table can briefly collapse the document. Remember the page
+  // position before that happens, including when crossing the virtual threshold.
+  const y = window.scrollY
+  const oldHeight = container.querySelector('.devices-split-view')?.offsetHeight
+  const sorted = getSortedFilteredDevices()
+  if (shouldUseVirtualTable()) {
+    renderDevicesVirtual(container, sorted)
+  } else {
+    cleanupVirtualTableInstance()
+    renderDevicesRegular(container, sorted)
+  }
+  const header = container.querySelector('.device-table thead')
+  if (header !== deviceHeader) {
+    deviceResizeObserver.disconnect()
+    deviceHeader = header
+    deviceResizeObserver.observe(header)
+  }
+  resizeDeviceTable(y)
+  const table = header.closest('.devices-split-view')
+  if (oldHeight > table.offsetHeight) {
+    const bottom = table.getBoundingClientRect().bottom
+    if (bottom < window.innerHeight) window.scrollBy(0, bottom - window.innerHeight)
+    alignDashboardDetail()
+  }
+  setupDashboardHeaderHandlers(container)
+  for (const th of header.querySelectorAll('th.sortable')) {
+    th.onclick = () => sortDevices(th.dataset.sort, container)
+  }
 }
 
 // Regular (non-virtual) device rendering
-function renderDevicesRegular(container) {
-  const sorted = getSortedFilteredDevices()
-  const sortCol = store.sortColumn
-  const sortDir = store.sortDirection || 'asc'
-  
-  const sortIcon = (col) => sortCol === col ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
+function renderDevicesRegular(container, sorted) {
   const cols = store.columns
-  
-  // Count visible columns for colspan
-  let colSpan = 2 // checkbox + actions always visible
-  if (cols.status) colSpan++
-  if (cols.name) colSpan++
-  if (cols.ip) colSpan++
-  if (cols.mac) colSpan++
-  if (cols.product) colSpan++
-  if (cols.site) colSpan++
-  if (cols.signal60) colSpan++
-  if (cols.sta60) colSpan++
-  if (cols.signal5) colSpan++
-  if (cols.signal5c0) colSpan++
-  if (cols.signal5c1) colSpan++
-  if (cols.sta5) colSpan++
-  if (cols.sta5c0) colSpan++
-  if (cols.sta5c1) colSpan++
-  if (cols.dir) colSpan++
-  if (cols.health) colSpan++
-  if (cols.distance) colSpan++
-  if (cols.capacity) colSpan++
-  if (cols.firmware) colSpan++
-  
-  // Column toggle menu
-  const columnMenu = `
-    <div class="column-menu" id="columnMenu">
-      <button class="btn btn-subtle toolbar-mini-btn" id="toggleColumnMenu" title="Column menu" aria-label="Column menu"><span class="toolbar-mini-icon">☰</span></button>
-      <div class="column-dropdown hidden" id="columnDropdown">
-        <label><input type="checkbox" data-col="status" ${cols.status ? 'checked' : ''}/> Status</label>
-        <label><input type="checkbox" data-col="name" ${cols.name ? 'checked' : ''}/> Name</label>
-        <label><input type="checkbox" data-col="ip" ${cols.ip ? 'checked' : ''}/> IP Address</label>
-        <label><input type="checkbox" data-col="mac" ${cols.mac ? 'checked' : ''}/> MAC Address</label>
-        <label><input type="checkbox" data-col="product" ${cols.product ? 'checked' : ''}/> Product</label>
-        <label><input type="checkbox" data-col="site" ${cols.site ? 'checked' : ''}/> Site</label>
-        <label><input type="checkbox" data-col="signal60" ${cols.signal60 ? 'checked' : ''}/> AP 60GHz</label>
-        <label><input type="checkbox" data-col="sta60" ${cols.sta60 ? 'checked' : ''}/> STA 60GHz</label>
-        <label><input type="checkbox" data-col="signal5" ${cols.signal5 ? 'checked' : ''}/> AP 5GHz</label>
-        <label><input type="checkbox" data-col="signal5c0" ${cols.signal5c0 ? 'checked' : ''}/> AP 5GHz C0</label>
-        <label><input type="checkbox" data-col="signal5c1" ${cols.signal5c1 ? 'checked' : ''}/> AP 5GHz C1</label>
-        <label><input type="checkbox" data-col="sta5" ${cols.sta5 ? 'checked' : ''}/> STA 5GHz</label>
-        <label><input type="checkbox" data-col="sta5c0" ${cols.sta5c0 ? 'checked' : ''}/> STA 5GHz C0</label>
-        <label><input type="checkbox" data-col="sta5c1" ${cols.sta5c1 ? 'checked' : ''}/> STA 5GHz C1</label>
-        <label><input type="checkbox" data-col="dir" ${cols.dir ? 'checked' : ''}/> Dir Diag</label>
-        <label><input type="checkbox" data-col="health" ${cols.health ? 'checked' : ''}/> Health Bars</label>
-        <label><input type="checkbox" data-col="distance" ${cols.distance ? 'checked' : ''}/> Distance</label>
-        <label><input type="checkbox" data-col="capacity" ${cols.capacity ? 'checked' : ''}/> Capacity</label>
-        <label><input type="checkbox" data-col="firmware" ${cols.firmware ? 'checked' : ''}/> Firmware</label>
-      </div>
-    </div>
-  `
   container.innerHTML = `
     <div class="devices-split-view">
       <div class="device-table-wrapper">
         <table class="device-table">
-          <thead>
-            <tr>
-              <th class="cell-checkbox"></th>
-              ${cols.status ? '<th class="cell-status"></th>' : ''}
-              ${cols.name ? `<th class="cell-name sortable" data-sort="hostname">Name${sortIcon('hostname')}</th>` : ''}
-              ${cols.ip ? `<th class="cell-ip sortable" data-sort="ip">IP${sortIcon('ip')}</th>` : ''}
-              ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
-              ${cols.product ? `<th class="cell-product sortable" data-sort="product">Product${sortIcon('product')}</th>` : ''}
-              ${cols.site ? `<th class="cell-site sortable" data-sort="site">Site${sortIcon('site')}</th>` : ''}
-              ${cols.signal60 ? `<th class="cell-signal sortable" data-sort="signal_60ghz">AP 60G${sortIcon('signal_60ghz')}</th>` : ''}
-              ${cols.sta60 ? `<th class="cell-signal sortable" data-sort="sta_60ghz">STA 60G${sortIcon('sta_60ghz')}</th>` : ''}
-              ${cols.signal5 ? `<th class="cell-signal sortable" data-sort="signal_5ghz">AP 5G${sortIcon('signal_5ghz')}</th>` : ''}
-              ${cols.signal5c0 ? `<th class="cell-signal sortable" data-sort="signal_5ghz_c0">AP C0${sortIcon('signal_5ghz_c0')}</th>` : ''}
-              ${cols.signal5c1 ? `<th class="cell-signal sortable" data-sort="signal_5ghz_c1">AP C1${sortIcon('signal_5ghz_c1')}</th>` : ''}
-              ${cols.sta5 ? `<th class="cell-signal sortable" data-sort="sta_5ghz">STA 5G${sortIcon('sta_5ghz')}</th>` : ''}
-              ${cols.sta5c0 ? `<th class="cell-signal sortable" data-sort="sta_5ghz_c0">STA C0${sortIcon('sta_5ghz_c0')}</th>` : ''}
-              ${cols.sta5c1 ? `<th class="cell-signal sortable" data-sort="sta_5ghz_c1">STA C1${sortIcon('sta_5ghz_c1')}</th>` : ''}
-              ${cols.dir ? `<th class="cell-dir">Dir</th>` : ''}
-              ${cols.health ? '<th class="cell-health">Health</th>' : ''}
-              ${cols.distance ? `<th class="cell-distance sortable" data-sort="distance">Dist${sortIcon('distance')}</th>` : ''}
-              ${cols.capacity ? `<th class="cell-capacity sortable" data-sort="capacity">Capacity${sortIcon('capacity')}</th>` : ''}
-              ${cols.firmware ? `<th class="cell-firmware sortable" data-sort="firmware">Firmware${sortIcon('firmware')}</th>` : ''}
-              <th class="cell-actions cell-header-tools">${buildDashboardHeaderTools(sorted.length, store.devices.length, cols)}</th>
-            </tr>
-          </thead>
+          <thead>${renderDeviceHeader()}</thead>
           <tbody>
             ${sorted.map(d => renderDeviceRow(d, cols)).join('')}
-            ${sorted.length === 0 ? `<tr><td colspan="${colSpan}" class="empty-state">No devices found</td></tr>` : ''}
+            ${sorted.length === 0 ? `<tr><td class="empty-state">No devices found</td></tr>` : ''}
           </tbody>
         </table>
         ${buildDashboardScopeFooter(sorted.length, store.devices.length)}
@@ -620,62 +639,12 @@ function renderDevicesRegular(container) {
     </div>
   `
   
-  setupDashboardScopeHandlers(container)
-
-  setupColumnMenuHandlers(container)
-
-  // Sort header click handlers
-  container.querySelectorAll('th.sortable').forEach(th => {
-    th.addEventListener('click', (e) => {
-      const col = th.dataset.sort
-      if (store.sortColumn === col) {
-        // Toggle direction, or clear sort to return to hierarchy
-        if (store.sortDirection === 'desc') {
-          store.set({ sortColumn: null, sortDirection: 'asc' })
-        } else {
-          store.set({ sortDirection: 'desc' })
-        }
-      } else {
-        store.set({ sortColumn: col, sortDirection: 'asc' })
-      }
-      // Preserve scroll position during re-render
-      const tableWrapper = container.querySelector('.device-table-wrapper')
-      const scrollTop = tableWrapper?.scrollTop || 0
-      renderDevices(container)
-      const newWrapper = container.querySelector('.device-table-wrapper')
-      if (newWrapper) newWrapper.scrollTop = scrollTop
-    })
-  })
-  
-  // Row click for detail - show info pane
   container.querySelectorAll('tbody tr[data-id]').forEach(row => {
     row.addEventListener('click', e => {
-      if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return
-      const id = parseInt(row.dataset.id)
-      // Toggle selection - clicking same device again closes the pane
-      if (store.selectedDevice === id) {
-        store.set({ selectedDevice: null })
-        document.getElementById('detailPanel')?.classList.add('hidden')
-      } else {
-        store.set({ selectedDevice: id })
-        // Immediately update detail panel
-        const device = store.devices.find(d => d.id === id)
-        const detailPanel = document.getElementById('detailPanel')
-        if (device && detailPanel) {
-          renderDeviceDetail(detailPanel, device)
-          detailPanel.classList.remove('hidden')
-        }
-      }
-      // Preserve scroll position during re-render
-      const tableWrapper = container.querySelector('.device-table-wrapper')
-      const scrollTop = tableWrapper?.scrollTop || 0
-      renderDevices(container)
-      // Restore scroll position after render
-      const newWrapper = container.querySelector('.device-table-wrapper')
-      if (newWrapper) newWrapper.scrollTop = scrollTop
+      if (!e.target.closest('button, input')) toggleDeviceRow(row, Number(row.dataset.id))
     })
   })
-  
+
   bindRegularRowActions(container, container)
 }
 
@@ -794,22 +763,17 @@ function getSTASignal60GHz(device) {
 let virtualTableInstance = null
 
 // Render devices using virtual scrolling
-function renderDevicesVirtual(container) {
+function renderDevicesVirtual(container, sorted) {
   try {
-    const cols = store.columns
-    const sortCol = store.sortColumn
-    const sortDir = store.sortDirection || 'asc'
-    
-    // Column menu (same as regular render)
-    const columnMenu = buildColumnMenu(cols)
-    
+    const header = renderDeviceHeader()
+    const footer = buildDashboardScopeFooter(sorted.length, store.devices.length)
     // Build or reuse virtual table
     if (!virtualTableInstance) {
       container.innerHTML = `
         <div class="devices-split-view">
           <div class="device-table-wrapper virtual-mode">
             <div id="virtualTableContainer"></div>
-            ${buildDashboardScopeFooter(getSortedFilteredDevices().length, store.devices.length)}
+            ${footer}
           </div>
         </div>
       `
@@ -817,7 +781,7 @@ function renderDevicesVirtual(container) {
       const vtContainer = document.getElementById('virtualTableContainer')
       if (!vtContainer) {
         console.error('VirtualTable: container #virtualTableContainer not found')
-        renderDevicesRegular(container)
+        renderDevicesRegular(container, sorted)
         return
       }
       
@@ -826,8 +790,8 @@ function renderDevicesVirtual(container) {
         container: vtContainer,
         rowHeight: 40,
         bufferSize: 100,
-        renderRow: (d) => renderDeviceRowContent(d, cols),
-        renderHeader: () => renderVirtualHeader(cols, sortCol, sortDir),
+        renderRow: (d) => renderDeviceRowContent(d, store.columns),
+        renderHeader: () => header,
         getRowClass: (d) => getDeviceRowClasses(d),
         emptyMessage: 'No devices found',
         onRowClick: handleVirtualRowClick,
@@ -835,42 +799,17 @@ function renderDevicesVirtual(container) {
         getRowIp: d => d.ip_address
       })
       
-      // Enable debug logging temporarily
-      // virtualTableInstance.debug = true
-      
       virtualTableInstance.mount()
-      
-      // Store reference for WebSocket batcher
       setVirtualTableRef(virtualTableInstance)
-      
-      // Set up column menu handlers
-      setupColumnMenuHandlers(container)
     } else {
-      // Update header if sort changed
-      const thead = container.querySelector('thead')
-      if (thead) {
-        thead.innerHTML = renderVirtualHeader(cols, sortCol, sortDir)
-      }
+      container.querySelector('thead').innerHTML = header
+      container.querySelector('.dashboard-status-foot').outerHTML = footer
     }
-    
-    setupDashboardScopeHandlers(container)
-    setupColumnMenuHandlers(container)
-
-    // Get sorted/filtered data and update virtual table
-    const data = getSortedFilteredDevices()
-    virtualTableInstance.setData(data)
-    const footer = container.querySelector('.dashboard-status-foot')
-    if (footer) footer.outerHTML = buildDashboardScopeFooter(data.length, store.devices.length)
-    
-    // Set up sort click handlers on header
-    container.querySelectorAll('th.sortable').forEach(th => {
-      th.onclick = () => handleVirtualSort(th.dataset.sort, container)
-    })
+    virtualTableInstance.setData(sorted)
   } catch (err) {
     console.error('VirtualTable error:', err)
-    virtualTableInstance = null
-    setVirtualTableRef(null)
-    renderDevicesRegular(container)
+    cleanupVirtualTableInstance()
+    renderDevicesRegular(container, sorted)
   }
 }
 
@@ -905,8 +844,11 @@ function buildColumnMenu(cols) {
   `
 }
 
-// Render header for virtual table
-function renderVirtualHeader(cols, sortCol, sortDir) {
+// Shared markup keeps the column widths and wrapping identical in both modes.
+function renderDeviceHeader() {
+  const cols = store.columns
+  const sortCol = store.sortColumn
+  const sortDir = store.sortDirection || 'asc'
   const sortIcon = (col) => sortCol === col ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
   
   return `
@@ -931,7 +873,7 @@ function renderVirtualHeader(cols, sortCol, sortDir) {
       ${cols.distance ? `<th class="cell-distance sortable" data-sort="distance">Dist${sortIcon('distance')}</th>` : ''}
       ${cols.capacity ? `<th class="cell-capacity sortable" data-sort="capacity">Capacity${sortIcon('capacity')}</th>` : ''}
       ${cols.firmware ? `<th class="cell-firmware sortable" data-sort="firmware">Firmware${sortIcon('firmware')}</th>` : ''}
-      <th class="cell-actions cell-header-tools">${buildDashboardHeaderTools(getSortedFilteredDevices().length, store.devices.length, cols)}</th>
+      <th class="cell-actions cell-header-tools">${buildDashboardHeaderTools(cols)}</th>
     </tr>
   `
 }
@@ -1021,15 +963,15 @@ function renderDeviceRowContent(device, cols) {
     <td class="cell-checkbox"><input type="checkbox" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} /></td>
     ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span></td>` : ''}
     ${cols.name !== false ? `
-      <td class="cell-name">
-        ${isSTA ? '<span class="sta-indent">+-</span>' : ''}
+      <td class="cell-name" title="${deviceName}">
+        ${isSTA ? '<span class="sta-indent" aria-hidden="true">+-</span>' : ''}
         <span class="device-name">${deviceName}</span>${directBadge}${managedStaBadge}${alertSilencedBadge}
       </td>
     ` : ''}
     ${cols.ip !== false ? `<td class="cell-ip">${escapeHTML(device.ip_address || '-')}</td>` : ''}
     ${cols.mac ? `<td class="cell-mac">${escapedMAC}</td>` : ''}
-    ${cols.product !== false ? `<td class="cell-product">${escapedProduct}</td>` : ''}
-    ${cols.site !== false ? `<td class="cell-site">${siteName}</td>` : ''}
+    ${cols.product !== false ? `<td class="cell-product" title="${escapedProduct}">${escapedProduct}</td>` : ''}
+    ${cols.site !== false ? `<td class="cell-site" title="${siteName}">${siteName}</td>` : ''}
     ${cols.signal60 !== false ? `<td class="cell-signal cell-signal-60 ${signal60Class}">${signal60Display}</td>` : ''}
     ${colSta60}
     ${col5Combined}
@@ -1042,7 +984,7 @@ function renderDeviceRowContent(device, cols) {
     ${healthCol}
     ${cols.distance !== false ? `<td class="cell-distance">${distanceStr}</td>` : ''}
     ${cols.capacity !== false ? `<td class="cell-capacity">${capacityStr}</td>` : ''}
-    ${cols.firmware !== false ? `<td class="cell-firmware">${firmware}</td>` : ''}
+    ${cols.firmware !== false ? `<td class="cell-firmware" title="${firmware}">${firmware}</td>` : ''}
     <td class="cell-actions">
       <button class="btn btn-icon-xs btn-refresh" data-id="${device.id}" title="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
       <button class="btn btn-icon-xs btn-upgrade" data-id="${device.id}" title="Upgrade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg></button>
@@ -1069,29 +1011,10 @@ function handleVirtualRowClick(device, tr, e) {
   // Don't toggle selection when clicking the checkbox
   if (e.target.closest('input')) return
   
-  // Toggle selection
-  if (store.selectedDevice === device.id) {
-    store.set({ selectedDevice: null })
-    document.getElementById('detailPanel')?.classList.add('hidden')
-  } else {
-    store.set({ selectedDevice: device.id })
-    const detailPanel = document.getElementById('detailPanel')
-    if (detailPanel) {
-      renderDeviceDetail(detailPanel, device)
-      detailPanel.classList.remove('hidden')
-    }
-  }
-  virtualTableInstance?.refreshRowClasses()
+  toggleDeviceRow(tr, device.id)
 }
 
-// Handle context menu in virtual table
-function handleVirtualRowContext(device, tr, e) {
-  e.preventDefault()
-  // TODO: Show context menu
-}
-
-// Handle sort click in virtual table
-function handleVirtualSort(col, container) {
+function sortDevices(col, container) {
   if (store.sortColumn === col) {
     if (store.sortDirection === 'desc') {
       store.set({ sortColumn: null, sortDirection: 'asc' })
@@ -1102,70 +1025,7 @@ function handleVirtualSort(col, container) {
     store.set({ sortColumn: col, sortDirection: 'asc' })
   }
   
-  // Re-render with new sort
-  if (virtualTableInstance) {
-    const data = getSortedFilteredDevices()
-    virtualTableInstance.setData(data)
-    const footer = container.querySelector('.dashboard-status-foot')
-    if (footer) footer.outerHTML = buildDashboardScopeFooter(data.length, store.devices.length)
-    
-    // Update header
-    const thead = container.querySelector('thead')
-    if (thead) {
-      thead.innerHTML = renderVirtualHeader(store.columns, store.sortColumn, store.sortDirection)
-      container.querySelectorAll('th.sortable').forEach(th => {
-        th.onclick = () => handleVirtualSort(th.dataset.sort, container)
-      })
-    }
-  }
-}
-
-
-// Set up column menu handlers
-function setupColumnMenuHandlers(container) {
-  if (!container || container.dataset.columnMenuBound === 'true') return
-  container.dataset.columnMenuBound = 'true'
-
-  const closeAllColumnMenus = () => {
-    container.querySelectorAll('.column-dropdown').forEach(el => {
-      el.classList.add('hidden')
-      resetHeaderDropdownPosition(el)
-    })
-  }
-
-  container.addEventListener('scroll', closeAllColumnMenus, { passive: true, capture: true })
-  window.addEventListener('resize', closeAllColumnMenus)
-
-  container.addEventListener('click', (e) => {
-    const toggle = e.target.closest('.js-toggle-column-menu')
-    if (toggle) {
-      e.preventDefault()
-      e.stopPropagation()
-      const menu = toggle.closest('.column-menu')
-      const dropdown = menu?.querySelector('.column-dropdown')
-      if (!dropdown) return
-      const willOpen = dropdown.classList.contains('hidden')
-      closeAllColumnMenus()
-      if (willOpen) positionHeaderDropdown(toggle, dropdown)
-      return
-    }
-
-    if (!e.target.closest('.column-menu') && !e.target.closest('.column-dropdown')) {
-      closeAllColumnMenus()
-    }
-  })
-
-  container.addEventListener('change', (e) => {
-    const cb = e.target.closest('.column-dropdown input[data-col]')
-    if (!cb) return
-    e.stopPropagation()
-    store.toggleColumn(cb.dataset.col)
-    cleanupVirtualTableInstance()
-    renderDevices(container)
-    const reopenedToggle = container.querySelector('.js-toggle-column-menu')
-    const reopened = container.querySelector('.column-dropdown')
-    if (reopenedToggle && reopened) positionHeaderDropdown(reopenedToggle, reopened)
-  })
+  renderDevices(container)
 }
 
 // Cleanup virtual table instance
@@ -1247,6 +1107,9 @@ async function handleDeleteClick(deviceId, renderContainer = null) {
 
 // Destroy virtual table on page navigation
 export function cleanupVirtualTable() {
+  deviceResizeObserver.disconnect()
+  deviceHeader = null
+  deviceRowHeight = 0
   cleanupVirtualTableInstance()
 }
 

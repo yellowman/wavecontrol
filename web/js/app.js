@@ -1,11 +1,11 @@
 import { api, auth, ws, sync } from './api.js?v=28'
 import { store } from './store.js?v=17'
-import { renderDevices, renderTree, renderLogs, renderDeviceDetail, renderDirectionalCell, showToast, updateWarningsPanel,
+import { renderDevices, renderTree, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=70'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=71'
 import { 
-  wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, scrollToDeviceById, refreshVirtualRowClasses 
-} from './virtual-integration.js?v=16'
+  wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
+} from './virtual-integration.js?v=17'
 
 // Debounced renderTree - prevents excessive re-renders with many devices
 let renderTreeTimeout = null
@@ -25,22 +25,7 @@ function scheduleDeviceMembershipRender() {
     deviceMembershipRenderTimeout = null
     if (!['dashboard', 'devices'].includes(store.currentPage)) return
 
-    const currentScroller =
-      document.querySelector('.virtual-scroll-container') ||
-      document.querySelector('.device-table-wrapper')
-    const scrollTop = currentScroller?.scrollTop || 0
-    const scrollLeft = currentScroller?.scrollLeft || 0
-
     renderCurrentPage()
-
-    requestAnimationFrame(() => {
-      const nextScroller =
-        document.querySelector('.virtual-scroll-container') ||
-        document.querySelector('.device-table-wrapper')
-      if (!nextScroller) return
-      nextScroller.scrollTop = scrollTop
-      nextScroller.scrollLeft = scrollLeft
-    })
   }, 250)
 }
 
@@ -553,22 +538,6 @@ function parsePrefixesForDisplay(jsonStr) {
 function prefixesToJSON(text) {
   const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0)
   return JSON.stringify(lines)
-}
-
-// Scroll to device in table and highlight
-function scrollToDevice(id) {
-  // Try virtual table first (for large datasets)
-  if (scrollToDeviceById(id)) {
-    return
-  }
-  
-  // Fall back to regular table row
-  const row = document.querySelector(`tr[data-id="${id}"]`)
-  if (row) {
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    row.classList.add('highlighted')
-    setTimeout(() => row.classList.remove('highlighted'), 2000)
-  }
 }
 
 // Initialize theme
@@ -1630,6 +1599,8 @@ function get5GHzCombined(device) {
 
 // Show login page
 function showLoginPage() {
+  cleanupVirtualTable()
+  updateBodyPageClass(null)
   const main = document.getElementById('app')
   main.innerHTML = `
     <div class="login-page">
@@ -3421,10 +3392,11 @@ async function renderAlertsPage(container) {
   }
 }
 
-// Render current page
-
 function updateBodyPageClass(page) {
   const prefix = 'page-'
+  if (document.body.classList.contains(prefix + page)) return
+  // A page change leaves the old dashboard scroll position behind.
+  window.scrollTo(0, 0)
   // Remove any existing page-* classes (for page-scoped layout tweaks)
   Array.from(document.body.classList).forEach(cls => {
     if (cls.startsWith(prefix)) document.body.classList.remove(cls)
@@ -11222,32 +11194,29 @@ store.on(() => {
     a.classList.toggle('active', a.dataset.page === store.currentPage)
   })
   
-  // Update detail panel
+  // The column can change the number of lines per device. Save the scroll
+  // position before the browser clamps it to a newly shortened document.
   const detailPanel = document.getElementById('detailPanel')
-  const wasHidden = detailPanel?.classList.contains('hidden')
-  
-  if (store.selectedDevice && ['dashboard', 'devices', 'associations', 'drilldown'].includes(store.currentPage)) {
-    const device = store.devices.find(d => d.id === store.selectedDevice)
+  const dashboard = ['dashboard', 'devices'].includes(store.currentPage)
+  const wasHidden = detailPanel.classList.contains('hidden')
+  const changed = detailPanel.dataset.deviceId !== String(store.selectedDevice)
+  const y = dashboard ? window.scrollY : 0
+
+  if (store.selectedDevice && (dashboard || ['associations', 'drilldown'].includes(store.currentPage))) {
+    const device = store.getDeviceById(store.selectedDevice)
     if (device) {
+      detailPanel.dataset.deviceId = device.id
       renderDeviceDetail(detailPanel, device)
-      detailPanel?.classList.remove('hidden')
-      // Trigger resize so virtual table recalculates
-      if (wasHidden) {
-        setTimeout(() => window.dispatchEvent(new Event('resize')), 50)
-      }
+      detailPanel.classList.remove('hidden')
     } else {
-      detailPanel?.classList.add('hidden')
-      if (!wasHidden) {
-        setTimeout(() => window.dispatchEvent(new Event('resize')), 50)
-      }
+      detailPanel.classList.add('hidden')
     }
   } else if (!['associations', 'drilldown'].includes(store.currentPage)) {
     // Don't auto-hide on associations/drilldown - let manual close handle it
-    detailPanel?.classList.add('hidden')
-    if (!wasHidden) {
-      setTimeout(() => window.dispatchEvent(new Event('resize')), 50)
-    }
+    detailPanel.classList.add('hidden')
   }
+  const hidden = detailPanel.classList.contains('hidden')
+  if (dashboard && (wasHidden !== hidden || (!hidden && changed))) updateDashboardSelection(y)
   refreshVirtualRowClasses()
   updateBulkToolbar()
 })
@@ -11329,19 +11298,8 @@ function applyStatusFiltersToUI() {
 
       // Keep the header badges visually in sync with the applied filters.
       applyStatusFiltersToUI()
-      // Preserve scroll position during filter change
-      const virtualScroll = document.querySelector('.virtual-scroll-container')
-      const tableWrapper = document.querySelector('.device-table-wrapper')
-      const scrollTop = virtualScroll?.scrollTop || tableWrapper?.scrollTop || 0
       renderCurrentPage()
       renderTree()
-      const newVirtualScroll = document.querySelector('.virtual-scroll-container')
-      const newWrapper = document.querySelector('.device-table-wrapper')
-      if (newVirtualScroll && scrollTop > 0) {
-        newVirtualScroll.scrollTop = scrollTop
-      } else if (newWrapper && scrollTop > 0) {
-        newWrapper.scrollTop = scrollTop
-      }
     })
   }
 })
@@ -11505,18 +11463,15 @@ function highlightCurrentMatch() {
       store.set({ selectedDevice: deviceId })
       renderTree()
 
-      // Find, highlight, and center the host in the scrollable sidebar.
+      // Highlight the tree entry without competing with the table's page scroll.
       const treeNode = document.querySelector(`.tree-node[data-id="${deviceId}"]`)
       if (treeNode) {
         const content = treeNode.querySelector('.tree-node-content')
         content?.classList.add('search-highlight')
         content?.classList.add('search-current')
-        treeNode.scrollIntoView({ behavior: 'smooth', block: 'center' })
       }
       
-      // Scroll to and highlight the device table row too. The small delay lets
-      // the detail pane finish changing the available virtual-table viewport.
-      setTimeout(() => scrollToDevice(deviceId), 100)
+      scrollToDevice(deviceId)
     } else if (page === 'topology') {
       // Find the card or STA chip
       if (device.parent_id) {
@@ -11629,6 +11584,7 @@ treeSearch?.addEventListener('input', () => {
     const filter = treeSearch.value.trim().toLowerCase()
     store.set({ treeFilter: filter })
     renderTree(filter)
+    if (['dashboard', 'devices'].includes(store.currentPage)) window.scrollTo(0, 0)
     // Re-render map if on map page
     if (store.currentPage === 'map') {
       initMap()
@@ -12124,6 +12080,7 @@ window.selectDevice = function(deviceId) {
   // If it's a STA and we're not on the right page, switch to dashboard
   if (!['dashboard', 'devices', 'associations'].includes(store.currentPage)) {
     store.set({ currentPage: 'dashboard' })
+    renderCurrentPage()
   }
   
   // Expand parent tree node if this is a STA
@@ -12134,7 +12091,10 @@ window.selectDevice = function(deviceId) {
   // Select the device
   store.set({ selectedDevice: deviceId })
   
-  // Scroll to the device row in the table
+  if (['dashboard', 'devices'].includes(store.currentPage)) {
+    scrollToDevice(deviceId)
+    return
+  }
   setTimeout(() => {
     const row = document.querySelector(`tr[data-id="${deviceId}"], .tree-node[data-id="${deviceId}"]`)
     if (row) {
@@ -12254,8 +12214,6 @@ document.getElementById('detailPanel')?.addEventListener('click', e => {
     e.stopPropagation()
     store.set({ selectedDevice: null })
     document.getElementById('detailPanel')?.classList.add('hidden')
-    // Trigger resize so virtual table recalculates
-    setTimeout(() => window.dispatchEvent(new Event('resize')), 50)
   }
 })
 
@@ -12412,14 +12370,10 @@ async function pollDevices() {
 
       // Preserve scroll + focused input during the one-time rebuild.
       const rerender = ['dashboard','devices'].includes(store.currentPage)
-      let scrollTop = 0
       let activeId = null
       let selStart = null
       let selEnd = null
       if (rerender) {
-        const virtualScroll = document.querySelector('.virtual-scroll-container')
-        const tableWrapper = document.querySelector('.device-table-wrapper')
-        scrollTop = virtualScroll?.scrollTop || tableWrapper?.scrollTop || 0
         const active = document.activeElement
         if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
           activeId = active.id || null
@@ -12431,10 +12385,6 @@ async function pollDevices() {
       if (hierarchyChanged || added > 0 || removed > 0) renderTree()
       if (rerender) {
         renderCurrentPage()
-        const newVirtualScroll = document.querySelector('.virtual-scroll-container')
-        const newWrapper = document.querySelector('.device-table-wrapper')
-        if (newVirtualScroll && scrollTop > 0) newVirtualScroll.scrollTop = scrollTop
-        else if (newWrapper && scrollTop > 0) newWrapper.scrollTop = scrollTop
         if (activeId) {
           const el = document.getElementById(activeId)
           if (el) {
