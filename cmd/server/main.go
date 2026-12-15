@@ -1304,7 +1304,7 @@ func checkSchema(db *sql.DB) error {
 	required := []string{
 		"roles", "users", "user_roles", "settings", "regions", "sites", "devices",
 		"firmware_jobs", "scheduled_jobs", "changelog", "device_certs", "alert_rules",
-		"alerts", "alert_states", "reports", "job_runs", "job_events",
+		"alerts", "reports", "job_runs", "job_events",
 		"maintenance_windows", "drilldown_lists", "drilldown_hosts",
 	}
 	missing := make([]string, 0)

@@ -386,19 +386,7 @@ CREATE INDEX IF NOT EXISTS idx_alerts_device ON alerts(device_id);
 CREATE INDEX IF NOT EXISTS idx_alerts_triggered ON alerts(triggered_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_rule ON alerts(rule_id);
 
--- Alert state tracking (for duration-based alerts)
-CREATE TABLE IF NOT EXISTS alert_states (
-    id SERIAL PRIMARY KEY,
-    rule_id INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
-    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-    first_triggered_at TIMESTAMPTZ DEFAULT NOW(),
-    last_value NUMERIC,
-    last_checked_at TIMESTAMPTZ DEFAULT NOW(),
-    notified BOOLEAN DEFAULT false,
-    UNIQUE(rule_id, device_id)
-);
-
-
+-- Alert samples and pending timers live in memory. Open alerts restore state on restart.
 -- Durable alert trigger/recovery delivery (email, webhook, Zabbix, or sysmon-web)
 CREATE TABLE IF NOT EXISTS alert_notification_outbox (
     id BIGSERIAL PRIMARY KEY,

@@ -141,8 +141,6 @@ func ensureRuntimeSchema(db *sql.DB) error {
 		`UPDATE alerts a SET status='resolved', resolved_at=COALESCE(resolved_at, NOW())
 		 FROM alert_rules r
 		 WHERE a.rule_id=r.id AND r.enabled=false AND a.status IN ('active','acknowledged')`,
-		`DELETE FROM alert_states s USING alert_rules r
-		 WHERE s.rule_id=r.id AND r.enabled=false`,
 	}
 
 	for i, stmt := range statements {
@@ -167,7 +165,6 @@ func validateRuntimeSchema(db *sql.DB) error {
 		"scheduled_jobs":             {"id", "status", "progress", "total_devices", "completed_devices", "error_message"},
 		"alert_rules":                {"id", "enabled", "scope", "scope_id", "target_role", "require_alertable", "metric", "operator", "threshold", "severity", "notify_channels", "notify_recovery"},
 		"alerts":                     {"id", "rule_id", "device_id", "status", "triggered_at", "resolved_at", "notified_at", "notify_error", "recovery_notified_at", "recovery_notify_error"},
-		"alert_states":               {"rule_id", "device_id", "first_triggered_at", "last_value", "last_checked_at", "notified"},
 		"alert_notification_outbox":  {"id", "alert_id", "channel", "event", "payload", "status", "attempts", "next_attempt_at", "last_error", "updated_at", "sent_at"},
 		"device_identity_mismatches": {"device_id", "expected_mac", "observed_macs", "observed_ip"},
 		"reports":                    {"id", "type", "data"},

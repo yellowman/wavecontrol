@@ -100,7 +100,6 @@ type AlertState struct {
 	RuleID           int
 	DeviceID         int
 	FirstTriggeredAt time.Time
-	LastValue        float64
 	Notified         bool // an alert row/outbox has been durably created for this occurrence
 }
 
@@ -126,6 +125,9 @@ type Manager struct {
 	statsStore *stats.Store
 	secrets    *secrets.Manager
 
+	// Serialize evaluation with rule edits and reloads so an in-flight
+	// occurrence cannot be lost while rebuilding the in-memory state.
+	evaluationMu   sync.Mutex
 	mu             sync.RWMutex
 	rules          []Rule
 	states         map[string]*AlertState
@@ -248,12 +250,14 @@ func (m *Manager) loadRules() ([]Rule, error) {
 	return rules, nil
 }
 
+// Open occurrences survive a restart. Samples and unconfirmed timers do not.
 func (m *Manager) loadStates() (map[string]*AlertState, error) {
 	rows, err := m.db.Query(`
-		SELECT s.rule_id, s.device_id, s.first_triggered_at, s.last_value, s.notified
-		FROM alert_states s
-		JOIN alert_rules r ON r.id = s.rule_id
-		WHERE r.enabled = true
+		SELECT a.rule_id, a.device_id, MAX(a.triggered_at)
+		FROM alerts a
+		JOIN alert_rules r ON r.id = a.rule_id
+		WHERE r.enabled AND a.status IN ('active', 'acknowledged')
+		GROUP BY a.rule_id, a.device_id
 	`)
 	if err != nil {
 		return nil, err
@@ -261,11 +265,11 @@ func (m *Manager) loadStates() (map[string]*AlertState, error) {
 	defer rows.Close()
 	states := make(map[string]*AlertState)
 	for rows.Next() {
-		var s AlertState
-		if err := rows.Scan(&s.RuleID, &s.DeviceID, &s.FirstTriggeredAt, &s.LastValue, &s.Notified); err != nil {
+		s := &AlertState{Notified: true}
+		if err := rows.Scan(&s.RuleID, &s.DeviceID, &s.FirstTriggeredAt); err != nil {
 			return nil, err
 		}
-		states[stateKey(s.RuleID, s.DeviceID)] = &s
+		states[stateKey(s.RuleID, s.DeviceID)] = s
 	}
 	return states, rows.Err()
 }
@@ -361,6 +365,12 @@ func (m *Manager) loadSysmonConfig() (sysmonalerter.Config, error) {
 }
 
 func (m *Manager) Reload() error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
+	return m.reloadLocked()
+}
+
+func (m *Manager) reloadLocked() error {
 	rules, err := m.loadRules()
 	if err != nil {
 		return fmt.Errorf("load rules: %w", err)
@@ -384,7 +394,18 @@ func (m *Manager) Reload() error {
 	if err := m.sysmonClient.UpdateConfig(sysmonCfg); err != nil {
 		return fmt.Errorf("load sysmon-web alerter config: %w", err)
 	}
+	enabled := make(map[int]bool, len(rules))
+	for _, rule := range rules {
+		enabled[rule.ID] = true
+	}
 	m.mu.Lock()
+	// Saving unrelated settings should not restart a persistence timer.
+	// Edited rules clear their own timers before this reload.
+	for key, state := range m.states {
+		if !state.Notified && enabled[state.RuleID] && states[key] == nil {
+			states[key] = state
+		}
+	}
 	m.rules = rules
 	m.states = states
 	m.lastNotified = last
@@ -395,6 +416,8 @@ func (m *Manager) Reload() error {
 }
 
 func (m *Manager) Evaluate(ctx context.Context) {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
 	m.mu.RLock()
 	rules := append([]Rule(nil), m.rules...)
 	m.mu.RUnlock()
@@ -425,6 +448,12 @@ func (m *Manager) Evaluate(ctx context.Context) {
 			policy, ok := policies[ds.DeviceID]
 			if !ok || !m.ruleApplies(rule, ds, policy, now) {
 				m.handleResolved(ctx, key, rule, ds.DeviceID, "device no longer matches the rule scope or alert policy")
+				continue
+			}
+			// Unknown during startup or a failed AP poll is not a recovery.
+			// Cached radio readings cannot confirm a new event either.
+			if ds.Status != stats.StatusOnline && !(ds.Status == stats.StatusOffline && rule.Metric == MetricOfflineDuration) {
+				m.discardPending(key)
 				continue
 			}
 			value, ok := m.getMetricValue(rule.Metric, ds, policy, now)
@@ -727,37 +756,13 @@ func (m *Manager) handleTriggered(rule Rule, ds *stats.DeviceStats, value float6
 	m.mu.Lock()
 	state, exists := m.states[key]
 	if !exists {
-		state = &AlertState{RuleID: rule.ID, DeviceID: ds.DeviceID, FirstTriggeredAt: now, LastValue: value}
+		state = &AlertState{RuleID: rule.ID, DeviceID: ds.DeviceID, FirstTriggeredAt: now}
 		m.states[key] = state
 	}
-	state.LastValue = value
 	firstTriggered := state.FirstTriggeredAt
 	alreadyAlerted := state.Notified
 	lastNotify, hasLast := m.lastNotified[key]
 	m.mu.Unlock()
-
-	if !exists {
-		_, err := m.db.Exec(`
-			INSERT INTO alert_states (rule_id, device_id, first_triggered_at, last_value, last_checked_at, notified)
-			VALUES ($1, $2, $3, $4, NOW(), false)
-			ON CONFLICT (rule_id, device_id) DO UPDATE SET
-			  first_triggered_at = EXCLUDED.first_triggered_at,
-			  last_value = EXCLUDED.last_value,
-			  last_checked_at = NOW(), notified = false
-		`, rule.ID, ds.DeviceID, now, value)
-		if err != nil {
-			log.Printf("persist alert state failed: %v", err)
-			m.mu.Lock()
-			if cur := m.states[key]; cur == state {
-				delete(m.states, key)
-			}
-			m.mu.Unlock()
-			return
-		}
-	} else if _, err := m.db.Exec(`UPDATE alert_states SET last_value=$1, last_checked_at=NOW() WHERE rule_id=$2 AND device_id=$3`, value, rule.ID, ds.DeviceID); err != nil {
-		log.Printf("update alert state failed: %v", err)
-		return
-	}
 
 	if now.Sub(firstTriggered) < time.Duration(rule.DurationSeconds)*time.Second || alreadyAlerted {
 		return
@@ -810,9 +815,6 @@ func (m *Manager) handleTriggered(rule Rule, ds *stats.DeviceStats, value float6
 			return
 		}
 	}
-	if _, err := tx.Exec(`UPDATE alert_states SET notified=true,last_value=$1,last_checked_at=NOW() WHERE rule_id=$2 AND device_id=$3`, value, rule.ID, ds.DeviceID); err != nil {
-		return
-	}
 	if err := tx.Commit(); err != nil {
 		log.Printf("commit alert transaction: %v", err)
 		return
@@ -827,34 +829,33 @@ func (m *Manager) handleTriggered(rule Rule, ds *stats.DeviceStats, value float6
 	m.wakeNotificationWorker()
 }
 
-func (m *Manager) handleResolved(ctx context.Context, key string, rule Rule, deviceID int, reason string) {
-	m.mu.RLock()
-	state, exists := m.states[key]
-	if exists {
-		copyState := *state
-		state = &copyState
+// discardPending returns true when no durable alert needs to be closed.
+func (m *Manager) discardPending(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	state := m.states[key]
+	if state == nil {
+		return true
 	}
-	m.mu.RUnlock()
-	if !exists {
+	if state.Notified {
+		return false
+	}
+	delete(m.states, key)
+	return true
+}
+
+func (m *Manager) handleResolved(ctx context.Context, key string, rule Rule, deviceID int, reason string) {
+	if m.discardPending(key) {
 		return
 	}
-
-	tx, err := m.db.Begin()
+	tx, err := m.db.BeginTx(ctx, nil)
 	if err != nil {
 		return
 	}
 	defer tx.Rollback()
-	enqueued := false
-	if state.Notified {
-		var err error
-		enqueued, err = m.resolveRuleDeviceAlertsTx(ctx, tx, rule, deviceID, reason)
-		if err != nil {
-			log.Printf("resolve alerts failed: %v", err)
-			return
-		}
-	}
-	if _, err := tx.Exec(`DELETE FROM alert_states WHERE rule_id=$1 AND device_id=$2`, rule.ID, deviceID); err != nil {
-		log.Printf("delete alert state failed: %v", err)
+	enqueued, err := m.resolveRuleDeviceAlertsTx(ctx, tx, rule, deviceID, reason)
+	if err != nil {
+		log.Printf("resolve alerts failed: %v", err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
@@ -1000,17 +1001,6 @@ func uniqueChannels(channels []string) []string {
 	return out
 }
 
-func (m *Manager) resetRuleStateTx(ctx context.Context, tx *sql.Tx, rule Rule, reason string) (bool, error) {
-	enqueued, err := m.resolveRuleAlertsTx(ctx, tx, rule, reason)
-	if err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM alert_states WHERE rule_id=$1`, rule.ID); err != nil {
-		return false, err
-	}
-	return enqueued, nil
-}
-
 func (m *Manager) clearRuleStateMemory(ruleID int) {
 	prefix := fmt.Sprintf("%d:", ruleID)
 	m.mu.Lock()
@@ -1028,7 +1018,7 @@ func (m *Manager) clearRuleStateMemory(ruleID int) {
 }
 
 // ClearDeviceState drops in-memory duration and cooldown state after a device
-// policy change has durably resolved its active alerts and deleted alert_states.
+// policy change has durably resolved its active alerts.
 func (m *Manager) ClearDeviceState(deviceID int) {
 	suffix := fmt.Sprintf(":%d", deviceID)
 	m.mu.Lock()
@@ -1096,6 +1086,8 @@ func (m *Manager) GetRule(id int) (Rule, error) {
 }
 
 func (m *Manager) UpdateRule(id int, rule *Rule) error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
 	normalizeRule(rule)
 	if err := ValidateRule(rule); err != nil {
 		return err
@@ -1115,7 +1107,7 @@ func (m *Manager) UpdateRule(id int, rule *Rule) error {
 	if err != nil {
 		return err
 	}
-	enqueued, err := m.resetRuleStateTx(context.Background(), tx, oldRule, "alert rule was changed or disabled")
+	enqueued, err := m.resolveRuleAlertsTx(context.Background(), tx, oldRule, "alert rule was changed or disabled")
 	if err != nil {
 		return err
 	}
@@ -1135,10 +1127,12 @@ func (m *Manager) UpdateRule(id int, rule *Rule) error {
 	if enqueued {
 		m.wakeNotificationWorker()
 	}
-	return m.Reload()
+	return m.reloadLocked()
 }
 
 func (m *Manager) DeleteRule(id int) error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
@@ -1154,7 +1148,7 @@ func (m *Manager) DeleteRule(id int) error {
 	if err != nil {
 		return err
 	}
-	enqueued, err := m.resetRuleStateTx(context.Background(), tx, oldRule, "alert rule was deleted")
+	enqueued, err := m.resolveRuleAlertsTx(context.Background(), tx, oldRule, "alert rule was deleted")
 	if err != nil {
 		return err
 	}
@@ -1168,7 +1162,7 @@ func (m *Manager) DeleteRule(id int) error {
 	if enqueued {
 		m.wakeNotificationWorker()
 	}
-	return m.Reload()
+	return m.reloadLocked()
 }
 
 func (m *Manager) ListRules() ([]Rule, error) {
@@ -1401,6 +1395,8 @@ func (m *Manager) AcknowledgeAlert(alertID, userID int) error {
 }
 
 func (m *Manager) ResolveAlert(alertID int) error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
@@ -1431,11 +1427,6 @@ func (m *Manager) ResolveAlert(alertID int) error {
 	if err != nil {
 		return err
 	}
-	if ruleID.Valid {
-		if _, err := tx.Exec(`DELETE FROM alert_states WHERE rule_id=$1 AND device_id=$2`, ruleID.Int64, deviceID); err != nil {
-			return err
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -1459,6 +1450,8 @@ func (m *Manager) ResolveAlert(alertID int) error {
 // alert policy is disabled or silenced. Recovery delivery uses each alert's
 // original rule payload so rule-specific email and webhook targets are kept.
 func (m *Manager) ResolveDeviceAlerts(ctx context.Context, deviceID int, reason string) error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
 	if deviceID <= 0 {
 		return fmt.Errorf("invalid device id")
 	}
@@ -1498,9 +1491,6 @@ func (m *Manager) ResolveDeviceAlerts(ctx context.Context, deviceID int, reason 
 			return err
 		}
 		enqueued = enqueued || queued
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM alert_states WHERE device_id=$1`, deviceID); err != nil {
-		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

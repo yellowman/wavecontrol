@@ -15,6 +15,13 @@ Each rule is evaluated against every in-scope inventory device on each alert cyc
 7. The condition must remain true for `duration_seconds` (the persistence delay).
 8. WaveControl creates one active occurrence and persists one outbox item per selected channel.
 
+The persistence delay runs in memory. Restarting resets pending timers.
+Changing unrelated settings preserves them. Open and acknowledged occurrences
+and cooldowns are reconstructed from `alerts`. Repeated samples never update
+the database. Actual alert creation, acknowledgment, recovery, and delivery
+attempts remain durable. An unknown status or an unavailable radio cannot
+confirm recovery. A fresh reading or a policy change can close the occurrence.
+
 An occurrence never repeats while it remains active or acknowledged. It resolves when the condition returns to normal, when the metric disappears, or when a rule/device policy change makes the occurrence no longer applicable. A new occurrence can be created only after the condition satisfies the persistence delay again and the prior trigger's `cooldown_seconds` has elapsed.
 
 ### Acknowledge versus resolve

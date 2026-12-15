@@ -3521,6 +3521,13 @@ Supported metrics are `signal_60ghz`, `signal_5ghz`, `signal_6ghz`, `signal_ltu`
 
 Evaluation order is: enabled rule, scope, role, device alert policy, metric availability, condition, persistence, cooldown, durable occurrence/outbox creation.
 
+The persistence delay runs in memory. Restarting resets pending timers.
+Changing unrelated settings preserves them. Open and acknowledged occurrences
+and cooldowns are reconstructed from `alerts`. Repeated samples never update
+the database. Actual alert creation, acknowledgment, recovery, and delivery
+attempts remain durable. An unknown status or an unavailable radio cannot
+confirm recovery. A fresh reading or a policy change can close the occurrence.
+
 ### Occurrence lifecycle
 
 - One rule/device pair has at most one active occurrence.
