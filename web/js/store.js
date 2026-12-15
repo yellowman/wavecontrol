@@ -271,7 +271,8 @@ let state = {
   mismatchesFilter: '',
   mismatchExpanded: {},
   treeExpanded: {}, // { deviceId: true/false }
-  sortColumn: null, // null = hierarchical/tree view
+  structuredSort: false, // Column clicks sort the whole dashboard by default.
+  sortColumn: null, // Without a column, keep the familiar AP/STA tree.
   sortDirection: 'asc',
   groupBy: null, // null, 'site', 'region'
   columns: { ...defaultColumns }, // visible columns
@@ -322,6 +323,7 @@ export const store = {
   get hiddenRadioCount() { return state.hiddenRadioIds.size },
   get reviewingHiddenRadios() { return state.reviewingHiddenRadios },
   get treeExpanded() { return state.treeExpanded },
+  get structuredSort() { return state.structuredSort },
   get sortColumn() { return state.sortColumn },
   get sortDirection() { return state.sortDirection },
   get groupBy() { return state.groupBy },
@@ -373,8 +375,8 @@ export const store = {
       // A radio can also match a type, band or status filter. Let the operator
       // review the entire hide list without losing their dashboard settings.
       if (state.reviewingHiddenRadios) {
-        const { filters, sortColumn, sortDirection, treeFilter } = state
-        state.dashboardBeforeReview = { filters, sortColumn, sortDirection, treeFilter }
+        const { filters, sortColumn, sortDirection, structuredSort, treeFilter } = state
+        state.dashboardBeforeReview = { filters, sortColumn, sortDirection, structuredSort, treeFilter }
         state.filters = { ...allStatuses }
         state.treeFilter = ''
       } else {
@@ -538,14 +540,7 @@ export const store = {
     return counts
   },
   
-  // Toggle tree node expansion
-  toggleExpanded(deviceId) {
-    const expanded = { ...state.treeExpanded }
-    expanded[deviceId] = expanded[deviceId] === false ? true : false
-    state = { ...state, treeExpanded: expanded }
-    listeners.forEach(fn => fn(state))
-  },
-  
+  // The initial expanded state depends on the size of the inventory.
   setExpanded(deviceId, value) {
     const expanded = { ...state.treeExpanded }
     expanded[deviceId] = value

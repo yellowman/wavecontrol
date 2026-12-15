@@ -1,14 +1,19 @@
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=19'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS } from './store.js?v=20'
 import { api } from './api.js?v=28'
+import {
+  dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
+  getDisplayFirmware, getSignal60GHz, getSTASignal60GHz,
+  getSignal5GHz, getSignal5GHzChains, getSTASignal5GHz, getSTASignal5GHzChains, getCapacity
+} from './dashboard-sort.js?v=1'
 import { 
-  VirtualTable, 
+  VirtualTable, placeRows,
   shouldUseVirtualTable, 
   getSortedFilteredDevices,
   setVirtualTableRef,
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=19'
+} from './virtual-integration.js?v=20'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -31,69 +36,6 @@ async function requestInput(options = {}) {
 
 // Use threshold from virtual-integration.js
 const VIRTUAL_TABLE_THRESHOLD = VIRTUAL_THRESHOLD
-
-// Extract clean firmware version from full firmware string
-// "AFLTU.ar934x.v2.4.0.hash123.date" -> "v2.4.0"
-// "GMC.ipq5018.v4.1.0.deda4ab.251212" -> "v4.1.0"
-// "XC.qca955x.v8.7.0" -> "v8.7.0"
-// "v2.4.0.00017" -> "v2.4.0.00017" (preserve build numbers)
-function extractFirmwareVersion(firmware) {
-  if (!firmware) return ''
-  
-  // Find ".v" to locate version start
-  const idx = firmware.indexOf('.v')
-  if (idx > 0) {
-    firmware = firmware.substring(idx + 1)
-  } else if (!firmware.startsWith('v')) {
-    // If it doesn't have ".v" or start with "v", return as-is
-    // (might be a clean version already)
-    return firmware
-  }
-  
-  // Parse version parts
-  if (firmware.startsWith('v')) {
-    const parts = firmware.split('.')
-    const result = []
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i]
-      if (i === 0) {
-        result.push(p)
-        continue
-      }
-      // Keep numeric parts, stop at hash/date
-      if (p.length > 0 && p[0] >= '0' && p[0] <= '9') {
-        // Check if it looks like a hash (6+ hex chars)
-        if (p.length >= 6 && /^[0-9a-fA-F]+$/.test(p.substring(0, 6))) {
-          break
-        }
-        result.push(p)
-      } else {
-        break
-      }
-    }
-    if (result.length >= 2) {
-      return result.join('.')
-    }
-  }
-  
-  return firmware
-}
-
-// Get display firmware version - extract clean version and strip 'v' prefix
-function getDisplayFirmware(device) {
-  let fw = ''
-  // Try firmware field first, then firmware_version
-  if (device.firmware) fw = device.firmware
-  else if (device.firmware_version) fw = device.firmware_version
-  else return '-'
-  
-  // Extract clean version (removes platform prefix, keeps build numbers)
-  fw = extractFirmwareVersion(fw)
-  
-  // Strip leading 'v' for cleaner display
-  if (fw.startsWith('v')) fw = fw.substring(1)
-  return fw
-}
 
 // HTML escaping to prevent XSS from device-controlled fields
 function escapeHTML(str) {
@@ -210,6 +152,13 @@ function buildDashboardHeaderTools(cols) {
   return `
     <div class="dashboard-header-tools">
       <div class="toolbar-mini-group header-mini-group">
+        <button class="toolbar-mini-btn js-structured-sort" type="button" aria-label="Structured sort by AP"
+                aria-pressed="${store.structuredSort}"
+                title="${store.structuredSort ? 'Sort all radios together' : 'Structured sort keeps APs A–Z and sorts stations within each AP'}">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <path d="M3 2v11h4M3 5h4M8 5h6M8 13h6" />
+          </svg>By AP
+        </button>
         ${buildDashboardScopeControl()}
         ${buildColumnMenu(cols)}
       </div>
@@ -269,6 +218,15 @@ function setupDashboardHeaderHandlers(container) {
   })
 
   container.addEventListener('click', (e) => {
+    if (e.target.closest('.js-structured-sort')) {
+      closeMenu()
+      store.set({ structuredSort: !store.structuredSort })
+      renderTree()
+      renderDevices(container)
+      container.querySelector('.js-structured-sort').focus({ preventScroll: true })
+      return
+    }
+
     const toggle = e.target.closest('.js-toggle-dashboard-scope, .js-toggle-column-menu')
     if (toggle) {
       e.preventDefault()
@@ -373,31 +331,14 @@ export function renderTree(filter = store.treeFilter) {
   const startTime = performance.now()
   const isLargeDataset = store.devices.length > VIRTUAL_TABLE_THRESHOLD
   
-  const aps = store.aps.filter(d => {
-    // Apply status filter
-    const status = d.online ? 'online' : (d.db_status === 'offline' ? 'offline' : 'unknown')
-    if (status === 'online' && !store.filters.online) return false
-    if (status === 'offline' && !store.filters.offline) return false
-    if (status === 'unknown' && !store.filters.unknown) return false
-    
-    // Apply search filter
-    if (filter) {
-      const matchesAP = (d.hostname || '').toLowerCase().includes(filter) ||
-                        (d.ip_address || '').includes(filter)
-      const stas = store.getSTAs(d.id)
-      const matchesSTA = stas.some(s => 
-        (s.hostname || '').toLowerCase().includes(filter) ||
-        (s.ip_address || '').includes(filter)
-      )
-      return matchesAP || matchesSTA
-    }
-    
-    return true
-  })
-  
-  // Sort APs by hostname
-  aps.sort((a, b) => (a.hostname || '').localeCompare(b.hostname || ''))
-  
+  const { roots, children, ungrouped } = groupDashboardDevices(store.filteredDevices)
+  const structured = store.structuredSort && ['dashboard', 'devices'].includes(store.currentPage)
+  const compareStations = structured ? dashboardComparator(store) : null
+  const matches = d => (d.hostname || '').toLowerCase().includes(filter) || (d.ip_address || '').includes(filter)
+  roots.sort(compareDashboardNames)
+  ungrouped.sort(compareStations || compareDashboardNames)
+  const aps = roots.concat(ungrouped).filter(d => !filter || matches(d) || children.get(d.id)?.some(matches))
+
   // Helper to strip [AP]/[STA] prefix from hostname
   const stripRolePrefix = (name) => {
     if (!name) return name
@@ -407,26 +348,20 @@ export function renderTree(filter = store.treeFilter) {
   // For very large datasets, only render AP nodes initially (not children)
   // Children are rendered on-demand when expanded
   container.innerHTML = aps.map(ap => {
-    const staCount = store.getSTAs(ap.id).length
+    const stas = children.get(ap.id) || []
     
     // PERF: Default to collapsed for large datasets (500+ devices)
     const shouldExpand = isLargeDataset 
       ? store.treeExpanded[ap.id] === true  // Must explicitly expand
       : store.treeExpanded[ap.id] !== false // Default expanded for small datasets
-    const hasChildren = staCount > 0
+    const hasChildren = stas.length > 0
     const apStatus = ap.online ? 'online' : (ap.db_status === 'offline' ? 'offline' : 'unknown')
     const apName = stripRolePrefix(ap.hostname) || ap.product || ap.ip_address || 'Unknown'
     
     // Only render children if expanded (lazy rendering for performance)
     let childrenHtml = ''
     if (hasChildren && shouldExpand) {
-      const stas = store.getSTAs(ap.id).filter(s => {
-        const status = s.online ? 'online' : (s.db_status === 'offline' ? 'offline' : 'unknown')
-        if (status === 'online' && !store.filters.online) return false
-        if (status === 'offline' && !store.filters.offline) return false
-        if (status === 'unknown' && !store.filters.unknown) return false
-        return true
-      })
+      if (compareStations) stas.sort(compareStations)
       childrenHtml = `
         <div class="tree-children">
           ${stas.map(sta => {
@@ -469,7 +404,7 @@ export function renderTree(filter = store.treeFilter) {
     toggle.addEventListener('click', e => {
       e.stopPropagation()
       const id = parseInt(toggle.dataset.id)
-      store.toggleExpanded(id)
+      store.setExpanded(id, !toggle.classList.contains('expanded'))
       renderTree(filter)
     })
   })
@@ -596,12 +531,62 @@ function toggleDeviceRow(row, id) {
   alignDashboardDetail()
 }
 
+// Only indent a station when its actual parent is present in this view.
+let dashboardRoots = null
+let dashboardRows = []
+let dashboardOrderTimer = null
+
+// A radio can move after a live measurement without the user clicking a
+// header. Coalesce a burst of peer updates, but never postpone indefinitely.
+export function scheduleDashboardOrderUpdate() {
+  if (dashboardOrderTimer || !deviceHeader?.isConnected) return
+  if (!store.sortColumn && !store.structuredSort) return
+  dashboardOrderTimer = setTimeout(updateDashboardOrder, 400)
+}
+
+function updateDashboardOrder() {
+  dashboardOrderTimer = null
+  if (!deviceHeader?.isConnected) return
+  const sorted = getSortedFilteredDevices()
+  if (sorted.length === dashboardRows.length && sorted.every((d, i) => d === dashboardRows[i])) return
+
+  // Membership and hierarchy changes also need new labels and counts.
+  const previous = new Set(dashboardRows)
+  if (sorted.length !== previous.size || sorted.some(d => !previous.has(d))) {
+    renderTree()
+    renderDevices(document.getElementById('app'))
+    return
+  }
+  dashboardRows = sorted
+  if (virtualTableInstance) {
+    virtualTableInstance.reorder(sorted)
+  } else {
+    const body = deviceHeader.nextElementSibling
+    const rows = new Map([...body.rows].map(row => [Number(row.dataset.id), row]))
+    placeRows(body, sorted.map(device => rows.get(device.id)))
+  }
+
+  if (store.structuredSort) {
+    const positions = new Map(sorted.map((d, i) => [d.id, i]))
+    for (const group of document.querySelectorAll('#deviceTree .tree-children:not(.collapsed)')) {
+      const nodes = [...group.children]
+      const index = node => positions.get(Number(node.dataset.id)) ?? Infinity
+      placeRows(group, nodes.sort((a, b) => index(a) - index(b)))
+    }
+  }
+}
+
 export function renderDevices(container) {
   // Replacing a table can briefly collapse the document. Remember the page
   // position before that happens, including when crossing the virtual threshold.
   const y = window.scrollY
   const oldHeight = container.querySelector('.devices-split-view')?.offsetHeight
+  clearTimeout(dashboardOrderTimer)
+  dashboardOrderTimer = null
   const sorted = getSortedFilteredDevices()
+  dashboardRows = sorted
+  dashboardRoots = store.structuredSort || !store.sortColumn
+    ? new Set(sorted.filter(isDashboardRoot).map(d => d.id)) : null
   if (shouldUseVirtualTable()) {
     renderDevicesVirtual(container, sorted)
   } else {
@@ -623,7 +608,17 @@ export function renderDevices(container) {
   }
   setupDashboardHeaderHandlers(container)
   for (const th of header.querySelectorAll('th.sortable')) {
+    th.tabIndex = 0
+    if (th.dataset.sort === store.sortColumn) {
+      th.setAttribute('aria-sort', store.sortDirection === 'asc' ? 'ascending' : 'descending')
+    }
     th.onclick = () => sortDevices(th.dataset.sort, container)
+    th.onkeydown = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      th.click()
+      container.querySelector(`th[data-sort="${th.dataset.sort}"]`)?.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -676,89 +671,6 @@ function bindRegularRowActions(root, renderContainer) {
       await handleDeleteClick(parseInt(btn.dataset.id), renderContainer)
     })
   })
-}
-
-// Get 5GHz signal (combined from chains) - works for Wave, airMAX, LTU
-// Uses pre-computed signal_combined from Go when available
-function getSignal5GHz(device) {
-  // Prefer pre-computed combined signal from server (Go > JS)
-  if (device.radio_5ghz?.signal_combined) return device.radio_5ghz.signal_combined
-  if (device.radio_ltu?.signal_combined) return device.radio_ltu.signal_combined
-  
-  // Fallback to single signal value
-  return device.signal_5ghz || device.signal_ltu || device.signal_airmax || 
-         device.radio_5ghz?.signal || device.radio_ltu?.signal || 0
-}
-
-// Get specific chain signal
-function getSignal5GHzChain(device, chainIdx) {
-  const chains = getSignal5GHzChains(device)
-  return chains[chainIdx] || 0
-}
-
-// Get all 5GHz chain values from device
-function getSignal5GHzChains(device) {
-  // Wave 5GHz backup
-  if (device.radio_5ghz?.signal_per_chain?.length > 0) {
-    return device.radio_5ghz.signal_per_chain
-  }
-  // LTU
-  if (device.radio_ltu?.signal_per_chain?.length > 0) {
-    return device.radio_ltu.signal_per_chain
-  }
-  // airMAX - use signal_per_chain from device level
-  if (device.signal_per_chain?.length > 0) {
-    return device.signal_per_chain
-  }
-  // Fallback to single signal value
-  const sig = device.signal_5ghz || device.signal_ltu || device.signal_airmax || 0
-  return sig ? [sig] : []
-}
-
-// Get STA 5GHz signal (remote - what STA receives from AP)
-// Uses pre-computed remote_signal_combined from Go when available
-function getSTASignal5GHz(device) {
-  // Prefer pre-computed combined signal from server (Go > JS)
-  if (device.radio_5ghz?.remote_signal_combined) return device.radio_5ghz.remote_signal_combined
-  if (device.radio_ltu?.remote_signal_combined) return device.radio_ltu.remote_signal_combined
-  if (device.remote_signal_combined) return device.remote_signal_combined
-  
-  // Fallback to single remote signal value
-  return device.radio_5ghz?.remote_signal || device.radio_ltu?.remote_signal || device.remote_signal || 0
-}
-
-function getSTASignal5GHzChain(device, chainIdx) {
-  const chains = getSTASignal5GHzChains(device)
-  return chains[chainIdx] || 0
-}
-
-function getSTASignal5GHzChains(device) {
-  // Wave 5GHz remote signal
-  if (device.radio_5ghz?.remote_signal_per_chain?.length > 0) {
-    return device.radio_5ghz.remote_signal_per_chain
-  }
-  // LTU remote signal
-  if (device.radio_ltu?.remote_signal_per_chain?.length > 0) {
-    return device.radio_ltu.remote_signal_per_chain
-  }
-  // airMAX - remote_signal_per_chain from device level
-  if (device.remote_signal_per_chain?.length > 0) {
-    return device.remote_signal_per_chain
-  }
-  // Fallback to single remote signal value
-  const remoteSig = device.radio_5ghz?.remote_signal || 
-                    device.radio_ltu?.remote_signal || 
-                    device.remote_signal || 0
-  return remoteSig ? [remoteSig] : []
-}
-
-// Get STA 60GHz signal (remote - what STA receives from AP)
-function getSTASignal60GHz(device) {
-  // Wave 60GHz remote signal
-  if (device.radio_60ghz?.remote_signal) {
-    return device.radio_60ghz.remote_signal
-  }
-  return 0
 }
 
 // ==========================================================================
@@ -855,7 +767,7 @@ function renderDeviceHeader() {
   const cols = store.columns
   const sortCol = store.sortColumn
   const sortDir = store.sortDirection || 'asc'
-  const sortIcon = (col) => sortCol === col ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
+  const sortIcon = col => sortCol === col ? `<span aria-hidden="true">${sortDir === 'asc' ? '▲' : '▼'}</span>` : ''
   
   return `
     <tr>
@@ -886,7 +798,8 @@ function renderDeviceHeader() {
 
 function getDeviceRowClasses(device) {
   const classes = []
-  if (device.parent_id && !device.managed) classes.push('sta-row')
+  if (!isDashboardRoot(device)) classes.push('sta-row')
+  else if (store.structuredSort) classes.push('ap-group-row')
   if (device.managed) classes.push('managed-row')
   if (device.alertable === false) classes.push('not-alertable-row')
   if (store.selectedDevice === device.id) classes.push('selected')
@@ -895,12 +808,12 @@ function getDeviceRowClasses(device) {
 
 // Render canonical row cells for both table modes.
 function renderDeviceRowContent(device, cols) {
-  const isSTA = !!device.parent_id && !device.managed
+  const nested = !isDashboardRoot(device) && dashboardRoots?.has(device.parent_id)
   const isOnline = device.online
   const status = isOnline ? 'online' : (device.db_status === 'offline' ? 'offline' : 'unknown')
   
   // Device name - prefer hostname, then product+IP combo, then just IP
-  const deviceName = escapeHTML(device.hostname || (device.product ? `${device.product} (${device.ip_address})` : device.ip_address) || device.mac || 'Unknown')
+  const deviceName = escapeHTML(dashboardName(device) || 'Unknown')
 
   // APs are already visually top-level, so only directly managed stations
   // need role badges. Alertability is shown in the host pane rather than as a
@@ -909,12 +822,13 @@ function renderDeviceRowContent(device, cols) {
   const directBadge = (device.managed && inferredRole !== 'ap')
     ? `<span class="direct-badge" title="Directly managed (Add IP/Bulk)">DIRECT</span>`
     : ''
-  const managedStaBadge = (device.managed && inferredRole === 'sta') ? `<span class="role-badge sta">STA</span>` : ''
+  const standaloneSTA = !nested && inferredRole === 'sta' && (device.managed || store.structuredSort)
+  const staBadge = standaloneSTA ? '<span class="role-badge sta">STA</span>' : ''
   const alertSilenced = device.alert_silenced_until && new Date(device.alert_silenced_until).getTime() > Date.now()
   const alertSilencedBadge = alertSilenced ? `<span class="role-badge muted" title="Alerts temporarily silenced">SILENCED</span>` : ''
 
   // 60GHz signal - prefer server-computed quality (Go > JS)
-  const signal60 = device.signal_60ghz || 0
+  const signal60 = getSignal60GHz(device)
   const signal60Display = signal60 ? `${signal60} dBm` : '-'
   const signal60Quality = device.radio_60ghz?.signal_quality
   const signal60Class = signal60 ? getSignalClassFromQuality(signal60Quality, signal60, '60ghz') : ''
@@ -960,7 +874,7 @@ function renderDeviceRowContent(device, cols) {
   // Other columns
   const siteName = escapeHTML(device.site_name || '-')
   const distanceStr = device.distance ? `${(device.distance / 1000).toFixed(2)} km` : '-'
-  const capacity = device.capacity_60ghz || device.capacity_ltu || device.capacity_5ghz || 0
+  const capacity = getCapacity(device)
   const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)} Mbps` : '-'
   const firmware = escapeHTML(getDisplayFirmware(device))
   const escapedMAC = escapeHTML(device.mac || '-')
@@ -971,8 +885,8 @@ function renderDeviceRowContent(device, cols) {
     ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.getStatusReason(device) || '')}"></span></td>` : ''}
     ${cols.name !== false ? `
       <td class="cell-name" title="${deviceName}">
-        ${isSTA ? '<span class="sta-indent" aria-hidden="true">+-</span>' : ''}
-        <span class="device-name">${deviceName}</span>${directBadge}${managedStaBadge}${alertSilencedBadge}
+        ${nested ? '<span class="sta-indent" aria-hidden="true">└</span>' : ''}
+        <span class="device-name">${deviceName}</span>${directBadge}${staBadge}${alertSilencedBadge}
       </td>
     ` : ''}
     ${cols.ip !== false ? `<td class="cell-ip">${escapeHTML(device.ip_address || '-')}</td>` : ''}
@@ -1040,6 +954,7 @@ function sortDevices(col, container) {
     store.set({ sortColumn: col, sortDirection: 'asc' })
   }
   
+  if (store.structuredSort) renderTree()
   renderDevices(container)
 }
 
@@ -1124,6 +1039,10 @@ async function handleDeleteClick(deviceId, renderContainer = null) {
 export function cleanupVirtualTable() {
   deviceResizeObserver.disconnect()
   deviceHeader = null
+  dashboardRoots = null
+  dashboardRows = []
+  clearTimeout(dashboardOrderTimer)
+  dashboardOrderTimer = null
   deviceRowHeight = 0
   cleanupVirtualTableInstance()
 }

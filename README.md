@@ -34,6 +34,12 @@ The device tree, table, and host details share one page scrollbar. Columns wrap 
 
 Above 500 devices, the table renders the visible rows and a buffer on each side. Search, sorting, and filtering use the full inventory in memory. The browser batches WebSocket updates to keep scrolling responsive.
 
+### Sort the dashboard
+
+Click a column heading to sort all visible radios together. Click again to reverse the order and a third time to return to the AP tree. Missing readings stay at the bottom in either direction.
+
+Turn on **By AP** beside Focus and Columns for structured sorting. APs stay in alphabetical order while the selected column sorts stations within each AP. For example, sort **AP RX** ascending to see the weakest station first under each AP. Turn off **By AP** to compare the same readings across the whole dashboard.
+
 ### Hide radios while sorting
 
 Right-click a radio and choose **Hide from dashboard**, or check several rows and use the same action on the bulk toolbar. The dashboard remembers the hidden radios for your account in this browser. Hiding an AP leaves its stations visible unless you also hide them. Polling, alerts, reports, and fleet totals stay unchanged.
@@ -312,7 +318,7 @@ make check
 
 `make check` verifies Go formatting, confirms that the three distributed environment templates are identical, runs `go test ./...`, and runs `go vet ./...`.
 
-With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard radio filters and virtual scrolling.
+With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard sorting, radio filters, and virtual scrolling.
 
 Install from the same source tree after a successful build:
 

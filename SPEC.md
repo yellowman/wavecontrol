@@ -5367,6 +5367,13 @@ When a device successfully responds to a different protocol than expected, the p
 - `Add IP` is treated as a long-running device-discovery operation and should use the same long-operation timeout class as bulk add.
 
 
+## Dashboard sorting
+- Column clicks sort the full filtered dashboard by default, including rows outside the viewport. Repeated clicks cycle through ascending, descending, and the original tree.
+- The **By AP** toggle in the table header enables structured sorting. It keeps APs and directly managed roots alphabetical and applies the selected sort to each AP’s station list. Switching mode preserves the selected column and direction.
+- Group by inventory ID. Visible stations with a missing or excluded parent appear after the groups without indentation. A directly managed station appears once at the top level.
+- Use the same values for sorting and display. Compare readings numerically, put missing readings last in either direction, and use natural order for names, addresses, and firmware versions. Break ties by name and inventory ID.
+- Live updates refresh the sort order in batches. Review of hidden radios preserves the original dashboard sort mode on return.
+
 ## Dashboard exclusion controls
 - The left-hand device tree must not show redundant AP/DIR badges; hostname, status dot, and child count provide the primary hierarchy cues.
 - Dashboard/Devices pages provide a compact **Focus** control in the dashboard toolbar.

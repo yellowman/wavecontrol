@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, store } from '../web/js/store.js'
 import { VirtualTable } from '../web/js/virtual-table.js'
+import { sortDashboardDevices } from '../web/js/dashboard-sort.js'
 
 test('dashboard labels follow the channel across legacy slots', () => {
   for (const [frequency, label] of [
@@ -72,7 +73,7 @@ test('review shows every hidden radio and restores the working sort and filters 
   const other = { id: 9, online: true }
   const filters = { online: true, offline: false, unknown: true }
   store.set({ devices: [radio, other], currentPage: 'devices', treeFilter: 'tower', filters,
-    sortColumn: 'signal_5ghz', sortDirection: 'desc' })
+    sortColumn: 'signal_5ghz', sortDirection: 'desc', structuredSort: true })
   store.setRadiosHidden([7], true)
   store.setDashboardExclusion('types', 'airmax', true)
   store.setDashboardExclusion('bands', 'band2', true)
@@ -81,8 +82,9 @@ test('review shows every hidden radio and restores the working sort and filters 
   store.toggleHiddenRadios()
   assert.deepEqual(store.filteredDevices, [radio])
   assert.equal(store.treeFilter, '')
-  store.set({ sortColumn: 'ip', sortDirection: 'asc' })
+  store.set({ sortColumn: 'ip', sortDirection: 'asc', structuredSort: false })
   store.toggleHiddenRadios()
+  assert.equal(store.structuredSort, true)
   assert.equal(store.sortColumn, 'signal_5ghz')
   assert.equal(store.sortDirection, 'desc')
   assert.equal(store.treeFilter, 'tower')
@@ -158,4 +160,66 @@ test('virtual rows use the page viewport below both sticky headers', t => {
   table._calculateBufferRange()
   assert.equal(table.bufferStart, 5995)
   assert.equal(table.bufferEnd, 6000)
+})
+
+function sortedIds(devices, sortColumn, sortDirection = 'asc', structuredSort = false) {
+  return sortDashboardDevices(devices, { sortColumn, sortDirection, structuredSort }).map(d => d.id)
+}
+
+test('whole-dashboard sorting uses the displayed values and puts blanks last in either direction', () => {
+  // IDs, model prefixes and fallback fields deliberately disagree with the visible values.
+  const a = {
+    id: 2, hostname: 'AP 2', ip_address: '10.0.2.200', mac: '00:11:22:33:44:10',
+    model: 'Wave 2', site_name: 'Site 2', firmware: 'ZZ.cpu.v8.9.0.abcdef', firmware_version: '10',
+    radio_5ghz: {
+      signal_combined: -78, signal_per_chain: [-80, -85],
+      remote_signal_combined: -82, remote_signal_per_chain: [-84, -89]
+    },
+    signal_5ghz: -40, remote_signal: -43, radio_60ghz: { signal: -73, remote_signal: -70 },
+    distance: 830, capacity_5ghz: 91000000
+  }
+  const b = {
+    id: 1, parent_id: 2, hostname: 'ap 10', ip_address: '10.0.10.1', mac: '00:11:22:33:44:1a',
+    product: 'Wave 10', site_name: 'site 10', firmware: 'AA.cpu.v8.10.0.abcdef', firmware_version: '1',
+    radio_ltu: {
+      signal_combined: -52, signal_per_chain: [-55, -57],
+      remote_signal_combined: -57, remote_signal_per_chain: [-61, -62]
+    },
+    signal_60ghz: -49, radio_60ghz: { remote_signal: -50 }, distance: 2048, capacity_ltu: 104000000
+  }
+  const blank = { id: 3, parent_id: 2, signal_5ghz: 0, signal_60ghz: 0, distance: 0, capacity_60ghz: 0 }
+  const devices = Object.freeze([blank, b, a])
+  for (const column of [
+    'hostname', 'ip', 'mac', 'product', 'site', 'firmware', 'signal_60ghz', 'sta_60ghz',
+    'signal_5ghz', 'signal_5ghz_c0', 'signal_5ghz_c1', 'sta_5ghz', 'sta_5ghz_c0',
+    'sta_5ghz_c1', 'distance', 'capacity'
+  ]) {
+    assert.deepEqual(sortedIds(devices, column), [2, 1, 3], column)
+    assert.deepEqual(sortedIds(devices, column, 'desc'), [1, 2, 3], column)
+  }
+})
+
+test('structured sorting keeps APs alphabetical, separates groups by ID and retains every visible radio', () => {
+  const devices = [
+    { id: 1, hostname: 'Tower 10' },
+    { id: 2, hostname: 'Tower 2' },
+    { id: 3, hostname: 'Tower 2' },
+    { id: 4, hostname: 'North', parent_id: 1, signal_5ghz: -56 },
+    { id: 5, hostname: 'South', parent_id: 1, signal_5ghz: -80 },
+    { id: 6, hostname: 'East', parent_id: 2, signal_5ghz: -67 },
+    { id: 7, hostname: 'West', parent_id: 2, signal_5ghz: -70 },
+    { id: 8, hostname: 'West', parent_id: 2 },
+    { id: 9, hostname: 'Direct', parent_id: 2, managed: true, signal_5ghz: -66 }
+  ]
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz'), [5, 7, 6, 9, 4, 2, 3, 1, 8])
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz', 'asc', true), [9, 2, 7, 6, 8, 3, 1, 5, 4])
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz', 'desc', true), [9, 2, 6, 7, 8, 3, 1, 4, 5])
+  assert.deepEqual(sortedIds(devices, 'hostname', 'desc', true), [9, 2, 7, 8, 6, 3, 1, 5, 4])
+  assert.deepEqual(sortedIds(devices, null), [1, 4, 5, 2, 6, 7, 8, 3, 9])
+  const withoutAP = devices.filter(d => d.id !== 2)
+  assert.deepEqual(sortedIds(withoutAP, 'signal_5ghz', 'asc', true), [9, 3, 1, 5, 4, 7, 6, 8])
+
+  devices[3].parent_id = 2
+  devices[3].signal_5ghz = -92
+  assert.deepEqual(sortedIds(devices, 'signal_5ghz', 'asc', true), [9, 2, 4, 7, 6, 8, 3, 1, 5])
 })

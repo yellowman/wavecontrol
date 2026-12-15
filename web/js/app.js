@@ -1,11 +1,11 @@
 import { api, auth, ws, sync } from './api.js?v=28'
-import { store } from './store.js?v=19'
-import { renderDevices, renderTree, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
+import { store } from './store.js?v=20'
+import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=73'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=74'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=19'
+} from './virtual-integration.js?v=20'
 
 // Debounced renderTree - prevents excessive re-renders with many devices
 let renderTreeTimeout = null
@@ -621,6 +621,7 @@ async function init() {
     lastFullReconcileAt = Date.now()
     setUpdateCountsCallback(updateCounts)
     setVirtualBatchFlushCallback(() => {
+      scheduleDashboardOrderUpdate()
       try {
         updateWarningsPanel(computeActiveWarnings())
       } catch (e) {
@@ -988,6 +989,8 @@ ws.on(msg => {
 
               const staUpdate = {
                 online: true,
+                status: 'online',
+                db_status: 'online',
                 status_reason: null,
               }
 
@@ -1073,6 +1076,7 @@ ws.on(msg => {
               missingUpdate.status_reason = `parent_${apStatus}`
             }
 
+            missingUpdate.status = missingUpdate.db_status
             Object.assign(sta, missingUpdate)
             if (useVT) {
               wsBatcher.add(sta.id, missingUpdate)
@@ -1191,6 +1195,7 @@ ws.on(msg => {
 
       const oldIp = dev.ip_address
       const oldParent = dev.parent_id
+      const oldManaged = dev.managed
       const oldHostname = dev.hostname
       const oldSite = dev.site_name
 
@@ -1198,12 +1203,13 @@ ws.on(msg => {
       markDeviceRealtime(dev.id)
 
       // Keep STA child index accurate for the Quality page and other hierarchy views
-      if (patch.parent_id !== undefined && patch.parent_id !== oldParent) {
+      const moved = dev.parent_id !== oldParent || dev.managed !== oldManaged
+      if (moved) {
         store.invalidateChildIndex()
+        scheduleDeviceMembershipRender()
       }
 
-      const hierarchyChanged =
-        (patch.parent_id !== undefined && patch.parent_id !== oldParent) ||
+      const hierarchyChanged = moved ||
         (patch.hostname !== undefined && patch.hostname !== oldHostname) ||
         (patch.site_name !== undefined && patch.site_name !== oldSite)
 
@@ -1323,6 +1329,7 @@ function updateDeviceRow(id, ip, data) {
 
   if (!fullDevice) return
   refreshDeviceTableRow(fullDevice.id)
+  scheduleDashboardOrderUpdate()
 
   // Directional diagnosis on an AP depends on its STA state, so refresh the
   // parent row as well when a child changes.
@@ -12318,21 +12325,21 @@ async function pollDevices() {
       }
       seen.add(d.id)
 
-      // Detect hierarchy changes (tree).
-      if ((c.parent_id || null) !== (d.parent_id || null) ||
-          (c.hostname || '') !== (d.hostname || '') ||
-          (c.site_name || '') !== (d.site_name || '')) {
-        hierarchyChanged = true
+      // A full snapshot can also clear a parent or site. Apply these changes
+      // to the same objects used by the tree and the sorted table.
+      const patch = {}
+      for (const field of ['parent_id', 'managed', 'hostname', 'site_name']) {
+        if ((d[field] ?? null) !== (c[field] ?? null)) {
+          patch[field] = d[field] ?? null
+          hierarchyChanged = true
+        }
       }
 
-      // Build a minimal patch.
-      // IMPORTANT: do NOT treat uptime-only drift as a reason to rebuild the whole list.
-      const patch = {}
       const fields = [
         'online','status','status_reason','db_status','db_status_reason','last_error',
         'peer_count','temperature','cpu','ram',
         'signal_60ghz','capacity_60ghz','signal_5ghz','capacity_5ghz','signal_per_chain',
-        'signal_ltu','capacity_ltu',
+        'signal_ltu','capacity_ltu','signal_airmax','remote_signal','remote_signal_combined','remote_signal_per_chain',
         'firmware','firmware_version',
         'ip_address','mac','product','model','ssid',
         'distance','tx_rate','rx_rate','link_score'
@@ -12408,14 +12415,16 @@ async function pollDevices() {
       return
     }
 
-    if (needsReindex) store.reindexDevices()
+    if (needsReindex || hierarchyChanged) store.reindexDevices()
 
     if (!shouldUseVirtualTable() && rowPatches.length > 0) {
       rowPatches.forEach(rp => updateDeviceRow(rp.id, rp.ip, rp.patch))
     }
 
-    // Tree only needs updating when hierarchy changes (rare).
-    if (hierarchyChanged) renderTree()
+    if (hierarchyChanged) {
+      renderTree()
+      if (['dashboard', 'devices'].includes(store.currentPage)) renderCurrentPage()
+    }
 
     updateCounts()
     lastFullReconcileAt = Date.now()

@@ -1,3 +1,15 @@
+// Keep keyboard navigation in the same order as the visible rows. Only move
+// nodes that changed position, preserving the focused action when it moves.
+export function placeRows(container, rows) {
+  const active = document.activeElement
+  let next = container.firstElementChild
+  for (const row of rows) {
+    if (row === next) next = next.nextElementSibling
+    else container.insertBefore(row, next)
+  }
+  if (active !== document.activeElement && container.contains(active)) active.focus({ preventScroll: true })
+}
+
 // The document scrolls the whole dashboard. The tbody reserves space for the
 // full fleet, while only the viewport and its buffer contain actual rows.
 export class VirtualTable {
@@ -108,11 +120,21 @@ export class VirtualTable {
   setData(data) {
     this._log('setData() called with', data.length, 'items')
 
+    // A full render can change columns, row content, or object identity.
+    this.pendingUpdates.clear()
+    this.rowCache.clear()
+    this.tbody.replaceChildren()
     this.data = data || []
     this._rebuildIndexes()
     this._updateSpacerHeight()
     this._syncEmptyState()
 
+    this._renderViewport(true)
+  }
+
+  // Live sort changes only the order of the same device objects.
+  reorder(data) {
+    this.data = data
     this._renderViewport(true)
   }
 
@@ -179,59 +201,32 @@ export class VirtualTable {
     this._updateViewport()
     this._calculateBufferRange()
     
-    // Skip render if buffer range hasn't changed significantly
-    // Small scroll within current buffer doesn't need DOM changes
-    // BUT always re-render when force=true (data changed, e.g. sort)
-    if (!force && oldStart === this.bufferStart && oldEnd === this.bufferEnd) {
-      return
+    if (!force && oldStart === this.bufferStart && oldEnd === this.bufferEnd) return
+
+    const visible = new Set()
+    const rows = []
+    for (let i = this.bufferStart; i < this.bufferEnd; i++) {
+      const item = this.data[i]
+      const id = this.getRowId(item)
+      visible.add(id)
+      let cached = this.rowCache.get(id)
+      if (!cached) {
+        cached = { element: this._createRow(item, i), index: i }
+        this.rowCache.set(id, cached)
+      } else if (cached.index !== i) {
+        cached.element.style.transform = `translateY(${i * this.rowHeight}px)`
+        cached.index = i
+      }
+      rows.push(cached.element)
     }
-    
-    // When data order changed (sort), clear cache and re-render all
-    if (force) {
-      for (const [id, cached] of this.rowCache) {
-        cached.element.remove()
-      }
-      this.rowCache.clear()
-    } else {
-      // Remove rows outside new buffer - iterate cache directly
-      const toRemove = []
-      for (const [id, cached] of this.rowCache) {
-        const idx = cached.index
-        if (idx < this.bufferStart || idx >= this.bufferEnd) {
-          toRemove.push(id)
-        }
-      }
-      for (const id of toRemove) {
-        const cached = this.rowCache.get(id)
+    for (const [id, cached] of this.rowCache) {
+      if (!visible.has(id)) {
         cached.element.remove()
         this.rowCache.delete(id)
       }
     }
-    
-    // Add/update rows in buffer
-    for (let i = this.bufferStart; i < this.bufferEnd; i++) {
-      const item = this.data[i]
-      if (!item) continue
-      
-      const id = this.getRowId(item)
-      const yPos = i * this.rowHeight
-      
-      const cached = this.rowCache.get(id)
-      
-      if (cached) {
-        // Update position if index changed
-        if (cached.index !== i) {
-          cached.element.style.transform = 'translateY(' + yPos + 'px)'
-          cached.index = i
-        }
-      } else {
-        // Create new row
-        const tr = this._createRow(item, i)
-        this.tbody.appendChild(tr)
-        this.rowCache.set(id, { element: tr, index: i })
-      }
-    }
-    
+    placeRows(this.tbody, rows)
+
     this._log('Rendered', this.rowCache.size, 'rows')
   }
   
