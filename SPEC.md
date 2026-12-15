@@ -826,7 +826,7 @@ used as a fallback.
 |-------|-----------------|
 | Device/IP/MAC identity changes | Update the changed inventory field |
 | Parent AP / SSID / role changes | Update durable hierarchy/configuration |
-| Hostname/model/platform/flavor/firmware changes | Update only when `IS DISTINCT FROM` the stored value |
+| Hostname/model/platform/flavor/firmware changes | Update only when a nonempty observation differs from the stored value |
 | Site / operator configuration changes | Persist the operator-owned value |
 | Device first discovered | Insert its inventory row |
 | Coarse availability checkpoint | Batch-update `last_seen` at most about once per hour |
@@ -845,6 +845,11 @@ used as a fallback.
 
 The legacy `devices.status` and `devices.status_reason` columns remain only for schema
 compatibility. Polling code must not read or write them.
+
+A change in the in-memory IP lookup does not imply a change to inventory.
+Several radios may report the same IP address. Compare the observed fields
+against the saved MAC-keyed row before updating it. Empty SSIDs and missing
+model or firmware fields preserve the last known values.
 
 #### Coarse Last-Available Persistence
 
@@ -992,7 +997,7 @@ if wasStandalone {
     // Clear site - was AP, now STA
     shouldClearSite = true
 }
-if existingSSID.String != newSSID {
+if existingSSID.String != "" && newSSID != "" && existingSSID.String != newSSID {
     // Clear site - moved to different network
     shouldClearSite = true
 }

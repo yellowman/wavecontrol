@@ -3,7 +3,6 @@ package poller
 import (
 	"database/sql"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
@@ -74,13 +73,38 @@ func peerPlatform(flavor, model, parentPlatform string) string {
 	}
 }
 
+// Only durable identity and configuration belong here. An AP can omit any
+// descriptive field for a poll, and two stations can report the same IP.
+type stationFields struct {
+	ip, hostname, model, platform, flavor, firmware, ssid string
+}
+
+func (old stationFields) changed(next stationFields) bool {
+	return next.ip != "" && old.ip != next.ip ||
+		next.hostname != "" && old.hostname != next.hostname ||
+		next.model != "" && old.model != next.model ||
+		next.platform != "" && old.platform != next.platform ||
+		next.flavor != "" && old.flavor != next.flavor ||
+		next.firmware != "" && old.firmware != next.firmware ||
+		next.ssid != "" && old.ssid != next.ssid
+}
+
+func (old stationFields) changedNetwork(next stationFields) bool {
+	return old.ssid != "" && next.ssid != "" && old.ssid != next.ssid
+}
+
 func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges map[string]string) {
 	// Get AP's MAC, site_id, SSID and platform for inheritance
 	var apMAC sql.NullString
 	var apSiteID sql.NullInt64
 	var apSSID sql.NullString
 	var apPlatform sql.NullString
-	p.db.QueryRow(`SELECT lower(mac), site_id, ssid, platform FROM devices WHERE id = $1`, apID).Scan(&apMAC, &apSiteID, &apSSID, &apPlatform)
+	if err := p.db.QueryRow(`
+		SELECT lower(mac), site_id, ssid, platform FROM devices WHERE id = $1
+	`, apID).Scan(&apMAC, &apSiteID, &apSSID, &apPlatform); err != nil {
+		p.logDebug("Cannot load inventory for AP %d: %v", apID, err)
+		return
+	}
 	if apMAC.Valid && apMAC.String != "" {
 		apMAC.String = stats.NormalizeMAC(apMAC.String)
 	}
@@ -90,22 +114,20 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 
 	for _, peer := range peers {
 		// MAC is authoritative - skip peers without MAC
-		hasMAC := peer.MAC != ""
-		if !hasMAC {
+		if peer == nil {
 			continue
 		}
 
 		// Normalize MAC for consistent lookup
 		peerMAC := stats.NormalizeMAC(peer.MAC)
+		if peerMAC == "" {
+			continue
+		}
 		peerMACs = append(peerMACs, peerMAC)
 
-		// Check if store updated the IP for this MAC
-		// If so, we should update DB. If not, don't touch IP in DB.
-		newIP, ipChanged := ipChanges[peerMAC]
-
-		if ipChanged {
-			p.logDebug("STA %s: syncing IP %s to database (store updated)", peerMAC, newIP)
-		}
+		// The live reverse index can change ownership without a database IP
+		// change. Compare the candidate with inventory before writing.
+		newIP := ipChanges[peerMAC]
 
 		// Extract flavor/platform from raw firmware when available.
 		// Wave peers often report a clean firmwareVersion ("vX.Y.Z....") which
@@ -122,16 +144,18 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 		var existingID sql.NullInt64
 		var existingParentID sql.NullInt64
 		var existingParentMAC sql.NullString
-		var existingSSID sql.NullString
 		var existingSiteID sql.NullInt64
-		var existingIP sql.NullString
 		var existingRole sql.NullString
-		var existingManaged sql.NullBool
+		var saved stationFields
 
-		err := p.db.QueryRow(`
-			SELECT id, parent_id, lower(parent_mac), ssid, site_id, host(ip_address), role, managed
+		const lookupStation = `
+			SELECT id, parent_id, lower(parent_mac), site_id, role,
+				COALESCE(host(ip_address), ''), COALESCE(hostname, ''), COALESCE(model, ''),
+				COALESCE(platform, ''), COALESCE(flavor, ''), COALESCE(firmware, ''), COALESCE(ssid, '')
 			FROM devices WHERE lower(mac) = $1
-		`, peerMAC).Scan(&existingID, &existingParentID, &existingParentMAC, &existingSSID, &existingSiteID, &existingIP, &existingRole, &existingManaged)
+		`
+		err := p.db.QueryRow(lookupStation, peerMAC).Scan(&existingID, &existingParentID, &existingParentMAC, &existingSiteID, &existingRole,
+			&saved.ip, &saved.hostname, &saved.model, &saved.platform, &saved.flavor, &saved.firmware, &saved.ssid)
 		if existingParentMAC.Valid && existingParentMAC.String != "" {
 			existingParentMAC.String = stats.NormalizeMAC(existingParentMAC.String)
 		}
@@ -142,11 +166,11 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			// Seed memory store from DB if needed (important after restart)
 			// If DB has a valid management IP that the store doesn't have, use it
 			storeIP := p.store.GetIPByMAC(peerMAC)
-			if existingIP.Valid && existingIP.String != "" && storeIP == "" {
+			if saved.ip != "" && storeIP == "" {
 				// DB has IP, store doesn't - seed from DB if it passes filter
-				if p.isAllowedIP(existingIP.String) {
-					if p.store.SetIPForMAC(peerMAC, existingIP.String) {
-						p.logDebug("STA %s: seeded memory store with DB IP %s", peerMAC, existingIP.String)
+				if p.isAllowedIP(saved.ip) {
+					if p.store.SetIPForMAC(peerMAC, saved.ip) {
+						p.logDebug("STA %s: seeded memory store with DB IP %s", peerMAC, saved.ip)
 					}
 				}
 			}
@@ -164,7 +188,7 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 				if existingSiteID.Valid {
 					siteID = int(existingSiteID.Int64)
 				}
-				p.store.BindIdentityByMAC(peerMAC, existingIP.String, int(existingID.Int64), siteID)
+				p.store.BindIdentityByMAC(peerMAC, saved.ip, int(existingID.Int64), siteID)
 				// Defensive cleanup: APs should never have a parent relationship.
 				if existingParentID.Valid || (existingParentMAC.Valid && existingParentMAC.String != "") {
 					dbExecIgnoreCtx(p.db, dbCtxForMAC(peerMAC, peer.IP, "ap_peer_clear_parent", existingID.Int64), `
@@ -175,140 +199,50 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 				continue
 			}
 
-			wasStandalone := !existingParentID.Valid // parent_id NULL means it was standalone (AP or manually added)
-
-			// Determine if we should clear site_id
-			shouldClearSite := false
-			apChanged := false
-
-			// Role change: was standalone, now STA (has parent_id)
-			if wasStandalone {
-				shouldClearSite = true
-				log.Printf("Device %s (%s) is now a STA of AP %d - will stop direct polling", peerMAC, peer.IP, apID)
-			}
-
-			// AP change: STA moved to different AP (roaming or reconnect)
-			if existingParentID.Valid && existingParentID.Int64 != apID {
-				apChanged = true
-				log.Printf("STA %s (%s) moved from AP %d (%s) to AP %d (%s)",
-					peerMAC, peer.Hostname, existingParentID.Int64, existingParentMAC.String, apID, apMAC.String)
-			}
-
-			// SSID change: moved to different network
-			if existingSSID.Valid && apSSID.Valid && existingSSID.String != apSSID.String {
-				shouldClearSite = true
-				p.logDebug("Device %s changed SSID from %s to %s, clearing site",
-					peerMAC, existingSSID.String, apSSID.String)
-			}
-
-			staHost := peer.IP
-			if ipChanged {
+			apChanged := existingParentID.Valid && existingParentID.Int64 != apID
+			staHost := saved.ip
+			if newIP != "" {
 				staHost = newIP
-			} else if existingIP.Valid && existingIP.String != "" {
-				staHost = existingIP.String
+			}
+			next := stationFields{
+				ip:       newIP,
+				hostname: truncateForDB("hostname", staHost, existingID.Int64, peer.Hostname, 128),
+				model:    truncateForDB("model", staHost, existingID.Int64, peer.Model, 32),
+				platform: truncateForDB("platform", staHost, existingID.Int64, platform, 16),
+				flavor:   truncateForDB("flavor", staHost, existingID.Int64, flavor, 16),
+				firmware: truncateForDB("firmware", staHost, existingID.Int64, peer.Firmware, 128),
+				ssid:     truncateForDB("ssid", staHost, existingID.Int64, apSSID.String, 64),
 			}
 
-			// Truncate DB-bound fields to schema limits (avoid varchar errors)
-			hostname := truncateForDB("hostname", staHost, existingID.Int64, peer.Hostname, 128)
-			model := truncateForDB("model", staHost, existingID.Int64, peer.Model, 32)
-			fw := truncateForDB("firmware", staHost, existingID.Int64, peer.Firmware, 128)
-			plat := truncateForDB("platform", staHost, existingID.Int64, platform, 16)
-			flv := truncateForDB("flavor", staHost, existingID.Int64, flavor, 16)
-			ssid := ""
-			if apSSID.Valid {
-				ssid = apSSID.String
+			// A missing SSID provides no evidence that a station moved. Keep
+			// the explicit site unless a real role or network change occurs.
+			clearSite := !existingParentID.Valid || saved.changedNetwork(next)
+			site := existingSiteID
+			if clearSite {
+				site = sql.NullInt64{}
+			} else if !site.Valid {
+				site = apSiteID
 			}
-			ssid = truncateForDB("ssid", staHost, existingID.Int64, ssid, 64)
-
+			effectiveSiteID := int(site.Int64)
 			var updateErr error
-			effectiveSiteID := 0
-			if shouldClearSite {
-				// Clear site on role/SSID change - device was repurposed
-				if ipChanged {
-					_, updateErr = dbExecCtx(p.db, dbCtxForMAC(peerMAC, staHost, "sta_update_clear_site", existingID.Int64), `
-						UPDATE devices SET
-							ip_address = $1,
-							hostname = COALESCE(NULLIF($2, ''), hostname),
-							model = COALESCE(NULLIF($3, ''), model),
-							platform = COALESCE(NULLIF($4, ''), platform),
-							flavor = COALESCE(NULLIF($5, ''), flavor),
-							firmware = COALESCE(NULLIF($6, ''), firmware),
-							parent_id = $7,
-							parent_mac = $8,
-							ssid = COALESCE(NULLIF($9, ''), ssid),
-							role = 'sta',
-							site_id = NULL
-						WHERE lower(mac) = $10
-					`, newIP, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, peerMAC)
-				} else {
-					_, updateErr = dbExecCtx(p.db, dbCtxForMAC(peerMAC, staHost, "sta_update_clear_site", existingID.Int64), `
-						UPDATE devices SET
-							hostname = COALESCE(NULLIF($1, ''), hostname),
-							model = COALESCE(NULLIF($2, ''), model),
-							platform = COALESCE(NULLIF($3, ''), platform),
-							flavor = COALESCE(NULLIF($4, ''), flavor),
-							firmware = COALESCE(NULLIF($5, ''), firmware),
-							parent_id = $6,
-							parent_mac = $7,
-							ssid = COALESCE(NULLIF($8, ''), ssid),
-							role = 'sta',
-							site_id = NULL
-						WHERE lower(mac) = $9
-					`, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, peerMAC)
-				}
-			} else {
-				// Normal update - inherit site from AP if STA has no site
-				newSiteID := existingSiteID
-				if !existingSiteID.Valid && apSiteID.Valid {
-					newSiteID = apSiteID // Inherit from AP
-				}
-				if newSiteID.Valid {
-					effectiveSiteID = int(newSiteID.Int64)
-				}
-				if ipChanged {
-					_, updateErr = dbExecCtx(p.db, dbCtxForMAC(peerMAC, staHost, "sta_update_normal", existingID.Int64), `
-						UPDATE devices SET
-							ip_address = $1,
-							hostname = COALESCE(NULLIF($2, ''), hostname),
-							model = COALESCE(NULLIF($3, ''), model),
-							platform = COALESCE(NULLIF($4, ''), platform),
-							flavor = COALESCE(NULLIF($5, ''), flavor),
-							firmware = COALESCE(NULLIF($6, ''), firmware),
-							parent_id = $7,
-							parent_mac = $8,
-							ssid = COALESCE(NULLIF($9, ''), ssid),
-							site_id = COALESCE(site_id, $10),
-							role = 'sta'
-						WHERE lower(mac) = $11
-					`, newIP, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, newSiteID, peerMAC)
-				} else {
-					_, updateErr = dbExecCtx(p.db, dbCtxForMAC(peerMAC, staHost, "sta_update_normal", existingID.Int64), `
-						UPDATE devices SET
-							hostname = COALESCE(NULLIF($1, ''), hostname),
-							model = COALESCE(NULLIF($2, ''), model),
-							platform = COALESCE(NULLIF($3, ''), platform),
-							flavor = COALESCE(NULLIF($4, ''), flavor),
-							firmware = COALESCE(NULLIF($5, ''), firmware),
-							parent_id = $6,
-							parent_mac = $7,
-							ssid = COALESCE(NULLIF($8, ''), ssid),
-							site_id = COALESCE(site_id, $9),
-							role = 'sta'
-						WHERE lower(mac) = $10
-						  AND (
-							hostname IS DISTINCT FROM COALESCE(NULLIF($1, ''), hostname)
-							OR model IS DISTINCT FROM COALESCE(NULLIF($2, ''), model)
-							OR platform IS DISTINCT FROM COALESCE(NULLIF($3, ''), platform)
-							OR flavor IS DISTINCT FROM COALESCE(NULLIF($4, ''), flavor)
-							OR firmware IS DISTINCT FROM COALESCE(NULLIF($5, ''), firmware)
-							OR parent_id IS DISTINCT FROM $6
-							OR parent_mac IS DISTINCT FROM $7
-							OR ssid IS DISTINCT FROM COALESCE(NULLIF($8, ''), ssid)
-							OR site_id IS DISTINCT FROM COALESCE(site_id, $9)
-							OR role IS DISTINCT FROM 'sta'
-						  )
-					`, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, newSiteID, peerMAC)
-				}
+			if saved.changed(next) || !existingParentID.Valid || apChanged || existingParentMAC.String != apMAC.String ||
+				existingRole.String != "sta" || site != existingSiteID {
+				_, updateErr = dbExecCtx(p.db, dbCtxForMAC(peerMAC, staHost, "sta_update", existingID.Int64), `
+					UPDATE devices SET
+						ip_address = COALESCE(NULLIF($1, '')::inet, ip_address),
+						hostname = COALESCE(NULLIF($2, ''), hostname),
+						model = COALESCE(NULLIF($3, ''), model),
+						platform = COALESCE(NULLIF($4, ''), platform),
+						flavor = COALESCE(NULLIF($5, ''), flavor),
+						firmware = COALESCE(NULLIF($6, ''), firmware),
+						parent_id = $7,
+						parent_mac = $8,
+						ssid = COALESCE(NULLIF($9, ''), ssid),
+						site_id = CASE WHEN $10 THEN NULL ELSE COALESCE(site_id, $11) END,
+						role = 'sta'
+					WHERE id = $12 AND lower(mac) = $13 AND role IS DISTINCT FROM 'ap'
+				`, next.ip, next.hostname, next.model, next.platform, next.flavor, next.firmware,
+					apID, apMAC.String, next.ssid, clearSite, apSiteID, existingID.Int64, peerMAC)
 			}
 
 			if updateErr == nil {
@@ -319,7 +253,7 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			}
 
 			// Broadcast AP change via WebSocket so UI updates hierarchy
-			if apChanged && p.wsHub != nil && existingID.Valid {
+			if updateErr == nil && apChanged && p.wsHub != nil && existingID.Valid {
 				p.wsHub.Broadcast(websocket.Message{
 					Type: websocket.MsgDeviceUpdate,
 					// Use the effective STA host IP (management IP if filtered) so the
@@ -370,54 +304,23 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			}
 			ssid = truncateForDBMAC("ssid", staHost, peerMAC, ssid, 64)
 
-			// Upsert STA by MAC to avoid repeated unique-violation spam.
-			// Only update ip_address on conflict when the store reported an IP change.
-			inserted := false
+			// Another worker can discover the same station after our lookup.
+			// Let the winning insert stand and reconcile on the next poll.
 			var newID int64
-			ctx := dbCtxForMAC(peerMAC, staHost, "sta_upsert", 0)
-			if ipChanged {
-				err = dbQueryRowCtx(p.db, ctx, `
-					INSERT INTO devices (mac, ip_address, hostname, model, platform, flavor, firmware, parent_id, parent_mac, ssid, site_id, role, alertable, last_seen)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'sta', FALSE, NOW())
-					ON CONFLICT (mac) DO UPDATE SET
-							ip_address = CASE WHEN devices.role = 'ap' THEN devices.ip_address ELSE EXCLUDED.ip_address END,
-							hostname = CASE WHEN devices.role = 'ap' THEN devices.hostname ELSE COALESCE(NULLIF(EXCLUDED.hostname, ''), devices.hostname) END,
-							model = CASE WHEN devices.role = 'ap' THEN devices.model ELSE COALESCE(NULLIF(EXCLUDED.model, ''), devices.model) END,
-							platform = CASE WHEN devices.role = 'ap' THEN devices.platform ELSE COALESCE(NULLIF(EXCLUDED.platform, ''), devices.platform) END,
-							flavor = CASE WHEN devices.role = 'ap' THEN devices.flavor ELSE COALESCE(NULLIF(EXCLUDED.flavor, ''), devices.flavor) END,
-							firmware = CASE WHEN devices.role = 'ap' THEN devices.firmware ELSE COALESCE(NULLIF(EXCLUDED.firmware, ''), devices.firmware) END,
-							parent_id = CASE WHEN devices.role = 'ap' THEN NULL ELSE EXCLUDED.parent_id END,
-							parent_mac = CASE WHEN devices.role = 'ap' THEN NULL ELSE EXCLUDED.parent_mac END,
-							ssid = CASE WHEN devices.role = 'ap' THEN devices.ssid ELSE COALESCE(NULLIF(EXCLUDED.ssid, ''), devices.ssid) END,
-							site_id = CASE WHEN devices.role = 'ap' THEN devices.site_id ELSE COALESCE(devices.site_id, EXCLUDED.site_id) END,
-							role = CASE WHEN devices.role = 'ap' THEN devices.role ELSE 'sta' END
-					RETURNING id, (xmax = 0) AS inserted
-				`, []any{&newID, &inserted}, peerMAC, newIP, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, apSiteID)
-			} else {
-				err = dbQueryRowCtx(p.db, ctx, `
-					INSERT INTO devices (mac, ip_address, hostname, model, platform, flavor, firmware, parent_id, parent_mac, ssid, site_id, role, alertable, last_seen)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'sta', FALSE, NOW())
-					ON CONFLICT (mac) DO UPDATE SET
-							hostname = CASE WHEN devices.role = 'ap' THEN devices.hostname ELSE COALESCE(NULLIF(EXCLUDED.hostname, ''), devices.hostname) END,
-							model = CASE WHEN devices.role = 'ap' THEN devices.model ELSE COALESCE(NULLIF(EXCLUDED.model, ''), devices.model) END,
-							platform = CASE WHEN devices.role = 'ap' THEN devices.platform ELSE COALESCE(NULLIF(EXCLUDED.platform, ''), devices.platform) END,
-							flavor = CASE WHEN devices.role = 'ap' THEN devices.flavor ELSE COALESCE(NULLIF(EXCLUDED.flavor, ''), devices.flavor) END,
-							firmware = CASE WHEN devices.role = 'ap' THEN devices.firmware ELSE COALESCE(NULLIF(EXCLUDED.firmware, ''), devices.firmware) END,
-							parent_id = CASE WHEN devices.role = 'ap' THEN NULL ELSE EXCLUDED.parent_id END,
-							parent_mac = CASE WHEN devices.role = 'ap' THEN NULL ELSE EXCLUDED.parent_mac END,
-							ssid = CASE WHEN devices.role = 'ap' THEN devices.ssid ELSE COALESCE(NULLIF(EXCLUDED.ssid, ''), devices.ssid) END,
-							site_id = CASE WHEN devices.role = 'ap' THEN devices.site_id ELSE COALESCE(devices.site_id, EXCLUDED.site_id) END,
-							role = CASE WHEN devices.role = 'ap' THEN devices.role ELSE 'sta' END
-					RETURNING id, (xmax = 0) AS inserted
-				`, []any{&newID, &inserted}, peerMAC, ipToStore, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, apSiteID)
-			}
-
+			ctx := dbCtxForMAC(peerMAC, staHost, "sta_insert", 0)
+			err = dbQueryRowCtx(p.db, ctx, `
+				INSERT INTO devices (mac, ip_address, hostname, model, platform, flavor, firmware, parent_id, parent_mac, ssid, site_id, role, alertable, last_seen)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'sta', FALSE, NOW())
+				ON CONFLICT (mac) DO NOTHING
+				RETURNING id
+			`, []any{&newID}, peerMAC, ipToStore, hostname, model, plat, flv, fw, apID, apMAC.String, ssid, apSiteID)
 			if err != nil {
-				p.logDebug("Failed to upsert STA %s: %v", peerMAC, err)
+				if !errors.Is(err, sql.ErrNoRows) {
+					p.logDebug("Failed to insert STA %s: %v", peerMAC, err)
+				}
 				continue
 			}
 
-			p.logDebug("STA %s upserted with ID %d (inserted=%v)", peerMAC, newID, inserted)
 			effectiveSiteID := 0
 			if apSiteID.Valid {
 				effectiveSiteID = int(apSiteID.Int64)
@@ -425,9 +328,8 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			p.store.BindIdentityByMAC(peerMAC, staHost, int(newID), effectiveSiteID)
 			p.store.SetStatusByMAC(peerMAC, staHost, stats.StatusOnline, "", "", true)
 
-			// Only broadcast new-device events. Existing STA rows are updated frequently and
-			// should not trigger expensive full client refreshes.
-			if p.wsHub != nil && inserted {
+			// Only a new device needs a full inventory refresh.
+			if p.wsHub != nil {
 				p.wsHub.Broadcast(websocket.Message{
 					Type:      websocket.MsgDeviceAdd,
 					DeviceIP:  staHost,
@@ -448,10 +350,7 @@ func (p *Poller) updateSTAsInDB(apID int64, peers []*stats.PeerStats, ipChanges 
 			}
 		} else {
 			// Lookup failed for reasons other than "no rows". Log with context and skip insert.
-			logDBExecError(dbCtxForMAC(peerMAC, peer.IP, "sta_lookup", 0), err, `
-				SELECT id, parent_id, lower(parent_mac), ssid, site_id, host(ip_address)
-				FROM devices WHERE lower(mac) = $1
-			`, []any{peerMAC}, nil)
+			logDBExecError(dbCtxForMAC(peerMAC, peer.IP, "sta_lookup", 0), err, lookupStation, []any{peerMAC}, nil)
 			continue
 		}
 	}

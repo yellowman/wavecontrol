@@ -291,11 +291,11 @@ func (p *Poller) checkStaticInfo(client *http.Client, baseURL, token string, dev
 			END,
 			flavor = COALESCE(NULLIF($7, ''), flavor)
 		WHERE id = $8 AND (
-			firmware IS DISTINCT FROM $1 OR
-			firmware_version IS DISTINCT FROM $2 OR
-			hostname IS DISTINCT FROM $3 OR
-			product IS DISTINCT FROM $4 OR
-			model IS DISTINCT FROM $5 OR
+			(NULLIF($1, '') IS NOT NULL AND firmware IS DISTINCT FROM $1) OR
+			(NULLIF($2, '') IS NOT NULL AND firmware_version IS DISTINCT FROM $2) OR
+			(NULLIF($3, '') IS NOT NULL AND hostname IS DISTINCT FROM $3) OR
+			(NULLIF($4, '') IS NOT NULL AND product IS DISTINCT FROM $4) OR
+			(NULLIF($5, '') IS NOT NULL AND model IS DISTINCT FROM $5) OR
 			(NULLIF($7, '') IS NOT NULL AND flavor IS DISTINCT FROM $7) OR
 			(
 				NULLIF($6, '') IS NOT NULL

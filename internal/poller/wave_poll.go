@@ -347,9 +347,8 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 		}
 	}
 
-	// Persist/update STA rows in DB (AP only). Run after broadcast to keep UI responsive.
-	// NOTE: When peers is empty/nil for an AP, this call will mark all child STAs as offline
-	// in the DB ("not_associated").
+	// Reconcile station inventory after broadcast. An accepted empty peer
+	// list updates associations in memory only.
 	if detectedRole == "ap" && peerSnapshotAccepted {
 		p.updateSTAsInDB(job.DeviceID, peers, ipChanges)
 	}
