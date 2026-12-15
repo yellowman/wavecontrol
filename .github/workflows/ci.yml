@@ -39,3 +39,6 @@ jobs:
             esac
             node --input-type=module --check < "$file"
           done
+
+      - name: Dashboard and report tests
+        run: node --test tests/*.test.mjs
