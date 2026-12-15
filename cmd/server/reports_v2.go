@@ -63,6 +63,16 @@ func (d reportInventoryDevice) DisplayName() string {
 	return d.MAC
 }
 
+func (d reportInventoryDevice) setLastSeen(row map[string]any, live *stats.DeviceStats) {
+	last := d.LastSeen
+	if live != nil && live.LastSeen.After(last) {
+		last = live.LastSeen
+	}
+	if !last.IsZero() {
+		row["last_seen"] = last
+	}
+}
+
 func normalizeReportStatus(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "online":
@@ -321,6 +331,28 @@ type reportSiteAggregate struct {
 	RxRate        int64
 }
 
+// All report types count every inventory row, including devices for which
+// there is no current snapshot. Coverage is tracked separately from status.
+func (s *reportSiteAggregate) addDevice(d reportInventoryDevice, status string, covered bool) {
+	s.Total++
+	if d.IsSTA() {
+		s.STAs++
+	} else {
+		s.APs++
+	}
+	switch status {
+	case "online":
+		s.Online++
+	case "offline":
+		s.Offline++
+	default:
+		s.Unknown++
+	}
+	if covered {
+		s.Metrics++
+	}
+}
+
 func reportSiteKey(site string) string {
 	if strings.TrimSpace(site) == "" {
 		return "Unassigned"
@@ -421,7 +453,7 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 
 	for _, device := range inventory {
 		inventoryByIP[device.IP] = device
-		live := liveByMAC[strings.ToLower(device.MAC)]
+		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
 		status := reportLiveStatus(live)
 		statusCounts[status]++
 		if device.IsSTA() {
@@ -448,31 +480,12 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 			site = &reportSiteAggregate{Name: siteKey, Region: device.Region}
 			siteAggregates[siteKey] = site
 		}
-		site.Total++
-		switch status {
-		case "online":
-			site.Online++
-		case "offline":
-			site.Offline++
-		default:
-			site.Unknown++
-		}
-		if device.IsSTA() {
-			site.STAs++
-		} else {
-			site.APs++
-		}
-
+		site.addDevice(device, status, live != nil)
 		if live != nil {
 			metricDevices++
-			site.Metrics++
 		}
 
 		if status != "online" {
-			lastSeen := device.LastSeen
-			if live != nil && !live.LastSeen.IsZero() && (lastSeen.IsZero() || live.LastSeen.After(lastSeen)) {
-				lastSeen = live.LastSeen
-			}
 			row := map[string]any{
 				"hostname": device.DisplayName(),
 				"ip":       device.IP,
@@ -481,13 +494,13 @@ func (a *API) buildHealthReport(ctx context.Context) (map[string]any, error) {
 				"status":   status,
 				"is_sta":   device.IsSTA(),
 			}
-			if !lastSeen.IsZero() {
-				row["last_seen"] = lastSeen
-			}
+			device.setLastSeen(row, live)
 			offlineDevices = append(offlineDevices, row)
-		}
 
-		if live == nil {
+			// A failed poll can leave stale metrics in the store.
+			if device.IsSTA() && live != nil {
+				noSignal++
+			}
 			continue
 		}
 
@@ -673,7 +686,7 @@ func (a *API) buildInventoryReport(ctx context.Context) (map[string]any, error) 
 	siteAggregates := make(map[string]*reportSiteAggregate)
 
 	for _, device := range inventory {
-		live := liveByMAC[strings.ToLower(device.MAC)]
+		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
 		status := reportLiveStatus(live)
 		statusCounts[status]++
 		if device.IsSTA() {
@@ -703,20 +716,8 @@ func (a *API) buildInventoryReport(ctx context.Context) (map[string]any, error) 
 			site = &reportSiteAggregate{Name: siteKey, Region: device.Region}
 			siteAggregates[siteKey] = site
 		}
-		site.Total++
-		switch status {
-		case "online":
-			site.Online++
-		case "offline":
-			site.Offline++
-		default:
-			site.Unknown++
-		}
-		if device.IsSTA() {
-			site.STAs++
-		} else {
-			site.APs++
-		}
+		// Inventory coverage measures captured inventory rows, not live polls.
+		site.addDevice(device, status, true)
 
 		row := map[string]any{
 			"id": device.ID, "hostname": device.Hostname, "ip": device.IP, "mac": device.MAC,
@@ -729,13 +730,7 @@ func (a *API) buildInventoryReport(ctx context.Context) (map[string]any, error) 
 			row["parent_hostname"] = device.ParentHostname
 			row["parent_ip"] = device.ParentIP
 		}
-		lastSeen := device.LastSeen
-		if live != nil && !live.LastSeen.IsZero() && (lastSeen.IsZero() || live.LastSeen.After(lastSeen)) {
-			lastSeen = live.LastSeen
-		}
-		if !lastSeen.IsZero() {
-			row["last_seen"] = lastSeen
-		}
+		device.setLastSeen(row, live)
 		devices = append(devices, row)
 	}
 
@@ -777,7 +772,10 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	liveByMAC := reportStatsByMAC(a.Stats)
+	return performanceReportData(generatedAt, inventory, reportStatsByMAC(a.Stats), a.Stats.GetThroughputHistory()), nil
+}
+
+func performanceReportData(generatedAt time.Time, inventory []reportInventoryDevice, liveByMAC map[string]*stats.DeviceStats, history []stats.ThroughputSample) map[string]any {
 	parentNames := make(map[int]string, len(inventory))
 	clientCounts := make(map[int]int)
 	inventoryAPs, inventorySTAs := 0, 0
@@ -800,6 +798,7 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 	metricDevices, signalSamples := 0, 0
 	goodSignal, fairSignal, poorSignal, noSignal := 0, 0, 0, 0
 	var totalTx, totalRx, apTx, apRx, staTx, staRx int64
+	var noReadings stats.DeviceStats
 	signalSum := 0
 
 	for _, device := range inventory {
@@ -809,23 +808,19 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 			site = &reportSiteAggregate{Name: siteKey, Region: device.Region}
 			siteAggregates[siteKey] = site
 		}
-		site.Total++
-		if device.IsSTA() {
-			site.STAs++
-		} else {
-			site.APs++
-		}
-
-		live := liveByMAC[strings.ToLower(device.MAC)]
+		live := liveByMAC[strings.ToLower(strings.TrimSpace(device.MAC))]
+		status := reportLiveStatus(live)
+		site.addDevice(device, status, live != nil)
 		if live == nil {
-			missingDevices = append(missingDevices, map[string]any{
+			row := map[string]any{
 				"id": device.ID, "hostname": device.DisplayName(), "ip": device.IP,
-				"site": siteKey, "status": "unknown", "is_sta": device.IsSTA(),
-			})
+				"site": siteKey, "status": status, "is_sta": device.IsSTA(),
+			}
+			device.setLastSeen(row, nil)
+			missingDevices = append(missingDevices, row)
 			continue
 		}
 		metricDevices++
-		site.Metrics++
 
 		platformKey := classifyReportPlatform(device.Flavor, device.Platform)
 		platform := platformAggregates[platformKey]
@@ -844,11 +839,21 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 		if hostname == "" {
 			hostname = device.DisplayName()
 		}
-		radio := reportPrimaryRadio(live.Wireless)
+		// Status and last seen remain useful after a failed poll. Cached
+		// signal, rates and hardware values are no longer current samples.
+		current := live
+		if status != "online" {
+			current = &noReadings
+		}
+		radio := reportPrimaryRadio(current.Wireless)
+		if !radio.HasSignal {
+			radio.Signal = 0
+		}
 		quality := "no_signal"
 		if device.IsSTA() {
 			quality = reportSignalQuality(radio.Signal, radio.Band)
 			if radio.HasSignal {
+				measuredClients[device.ParentID]++
 				signalSamples++
 				signalSum += radio.Signal
 				site.SignalSamples++
@@ -871,48 +876,50 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 				noSignal++
 				platform.NoSignal++
 			}
-			measuredClients[device.ParentID]++
 		}
 
 		cpuUsage := 0
-		if len(live.CPU) > 0 {
-			cpuUsage = live.CPU[0].Usage
-		} else if live.CPUUsage > 0 {
-			cpuUsage = int(live.CPUUsage)
+		if len(current.CPU) > 0 {
+			cpuUsage = current.CPU[0].Usage
+		} else if current.CPUUsage > 0 {
+			cpuUsage = int(current.CPUUsage)
 		}
-		memUsage := live.RAM.Usage
-		if memUsage == 0 && live.MemUsage > 0 {
-			memUsage = int(live.MemUsage)
+		memUsage := current.RAM.Usage
+		if memUsage == 0 && current.MemUsage > 0 {
+			memUsage = int(current.MemUsage)
 		}
 
-		status := reportLiveStatus(live)
+		if cpuUsage > 80 {
+			site.HighCPU++
+		}
 		row := map[string]any{
 			"id": device.ID, "ip": ip, "hostname": hostname, "product": device.Product,
 			"flavor": device.Flavor, "platform": platformKey, "site": siteKey, "region": device.Region,
 			"is_sta": device.IsSTA(), "status": status, "online": status == "online",
-			"tx_rate": live.Wireless.TxRate, "rx_rate": live.Wireless.RxRate,
+			"tx_rate": current.Wireless.TxRate, "rx_rate": current.Wireless.RxRate,
 			"signal": radio.Signal, "signal_quality": quality, "capacity": radio.Capacity,
-			"cpu": cpuUsage, "ram": memUsage, "band": radio.Band, "last_seen": live.LastSeen,
+			"cpu": cpuUsage, "ram": memUsage, "band": radio.Band,
 		}
+		device.setLastSeen(row, live)
 		if device.IsSTA() {
 			row["parent_id"] = device.ParentID
 			row["parent_hostname"] = parentNames[device.ParentID]
 		}
 
-		totalTx += live.Wireless.TxRate
-		totalRx += live.Wireless.RxRate
-		site.TxRate += live.Wireless.TxRate
-		site.RxRate += live.Wireless.RxRate
-		platform.TxRate += live.Wireless.TxRate
-		platform.RxRate += live.Wireless.RxRate
+		totalTx += current.Wireless.TxRate
+		totalRx += current.Wireless.RxRate
+		site.TxRate += current.Wireless.TxRate
+		site.RxRate += current.Wireless.RxRate
+		platform.TxRate += current.Wireless.TxRate
+		platform.RxRate += current.Wireless.RxRate
 		if device.IsSTA() {
-			staTx += live.Wireless.TxRate
-			staRx += live.Wireless.RxRate
+			staTx += current.Wireless.TxRate
+			staRx += current.Wireless.RxRate
 			platform.STACount++
 			staDevices = append(staDevices, row)
 		} else {
-			apTx += live.Wireless.TxRate
-			apRx += live.Wireless.RxRate
+			apTx += current.Wireless.TxRate
+			apRx += current.Wireless.RxRate
 			platform.APCount++
 			apDevices = append(apDevices, row)
 		}
@@ -1013,12 +1020,12 @@ func (a *API) buildPerformanceReport(ctx context.Context) (map[string]any, error
 	data["platform_breakdown"] = platformBreakdown
 	data["platforms"] = platformRows
 	data["site_summary"] = reportSiteRows(siteAggregates)
-	data["throughput_history"] = a.Stats.GetThroughputHistory()
+	data["throughput_history"] = history
 	data["ap_devices"] = apDevices
 	data["sta_devices"] = staDevices
 	data["missing_devices"] = missingDevices
 	data["capacity_risk"] = capacityRisk
-	return data, nil
+	return data
 }
 
 func getBool(m map[string]any, key string) bool {
@@ -1058,6 +1065,15 @@ func mapFromAny(value any) map[string]any {
 		return map[string]any{}
 	}
 	return result
+}
+
+// Older performance snapshots serialized the Go zero time for unseen radios.
+func reportLastSeenCSV(value any) string {
+	stamp := anyToString(value)
+	if stamp == "0001-01-01T00:00:00Z" {
+		return ""
+	}
+	return stamp
 }
 
 func writeReportCSV(output io.Writer, reportType string, reportData map[string]any) error {
@@ -1130,7 +1146,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 				getString(device, "product"), getString(device, "flavor"), getString(device, "firmware"),
 				getString(device, "platform"), getString(device, "platform_family"), getString(device, "status"),
 				getString(device, "region"), getString(device, "site"), deviceType, parent,
-				anyToString(device["last_seen"]),
+				reportLastSeenCSV(device["last_seen"]),
 			); err != nil {
 				return err
 			}
@@ -1154,7 +1170,7 @@ func writeReportCSV(output io.Writer, reportType string, reportData map[string]a
 				getString(device, "platform"), getString(device, "band"), getString(device, "status"),
 				anyToString(device["online"]), anyToString(device["tx_rate"]), anyToString(device["rx_rate"]),
 				anyToString(device["signal"]), getString(device, "signal_quality"), anyToString(device["capacity"]),
-				anyToString(device["cpu"]), anyToString(device["ram"]), anyToString(device["last_seen"]),
+				anyToString(device["cpu"]), anyToString(device["ram"]), reportLastSeenCSV(device["last_seen"]),
 			); err != nil {
 				return err
 			}

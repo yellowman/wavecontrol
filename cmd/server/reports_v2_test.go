@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yellowman/wavecontrol/internal/stats"
 )
@@ -236,5 +237,80 @@ func TestReportsUseAssociatedRadioBand(t *testing.T) {
 				t.Errorf("peer report got %+v, want one %s entry", entries, tc.want)
 			}
 		})
+	}
+}
+
+func TestPerformanceCountsCurrentReadingsAndAllInventoryStatuses(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	inventory := []reportInventoryDevice{
+		{ID: 1, MAC: "A", Hostname: "AP"},
+		{ID: 2, MAC: "b", ParentID: 1, LastSeen: now.Add(-time.Hour)},
+		{ID: 3, MAC: "c", ParentID: 1, LastSeen: now.Add(-time.Hour)},
+		{ID: 4, MAC: "d", ParentID: 1},
+		{ID: 5, MAC: "e", ParentID: 1},
+		{ID: 6, MAC: "f", ParentID: 1},
+		{ID: 7, MAC: "g", ParentID: 1},
+		{ID: 8, MAC: "h", ParentID: 1},
+	}
+	sample := func(signal int) *stats.DeviceStats {
+		return &stats.DeviceStats{Status: stats.StatusOnline, LastSeen: now,
+			Wireless: stats.WirelessStats{Radio5GHz: &stats.RadioStats{Signal: signal}}}
+	}
+	live := map[string]*stats.DeviceStats{
+		"a": {Status: stats.StatusOnline, CPUUsage: 82},
+		"b": sample(-81), "c": sample(-93), "d": sample(-61), "e": sample(-57),
+		"f": sample(-59), "g": sample(-60),
+	}
+	// The offline station retains stale metrics. A seventh station has no snapshot.
+	live["c"].Status = stats.StatusOffline
+	live["c"].LastSeen = time.Time{}
+	live["c"].Wireless.TxRate = 12345
+	live["c"].CPUUsage = 100
+
+	data := performanceReportData(now, inventory, live, nil)
+	coverage := getMap(data, "coverage")
+	if coverage["signal_samples"] != 5 || coverage["metrics_devices"] != 7 || coverage["missing_metrics"] != 1 {
+		t.Fatalf("coverage = %#v", coverage)
+	}
+	site := data["site_summary"].([]map[string]any)[0]
+	if site["total"] != 8 || site["online"] != 6 || site["offline"] != 1 || site["unknown"] != 1 ||
+		site["metrics"] != 7 || site["signal_samples"] != 5 || site["high_cpu"] != 1 {
+		t.Fatalf("site = %#v", site)
+	}
+	risk := data["capacity_risk"].([]map[string]any)
+	if len(risk) != 1 || risk[0]["client_count"] != 7 || risk[0]["measured_clients"] != 5 ||
+		risk[0]["poor_clients"] != 1 || risk[0]["poor_pct"] != float64(20) {
+		t.Fatalf("expected exactly one of five measured clients at threshold, got %#v", risk)
+	}
+	stations := data["sta_devices"].([]map[string]any)
+	if stations[0]["last_seen"] != now || stations[0]["id"] != 2 {
+		t.Fatalf("weakest current sample = %#v", stations[0])
+	}
+	offline := stations[len(stations)-1]
+	if offline["id"] != 3 || offline["signal"] != 0 || offline["tx_rate"] != int64(0) ||
+		offline["last_seen"] != inventory[2].LastSeen || offline["signal_quality"] != "no_signal" {
+		t.Fatalf("stale metrics or incorrect last seen = %#v", offline)
+	}
+	if _, ok := data["ap_devices"].([]map[string]any)[0]["last_seen"]; ok {
+		t.Error("unseen device has a timestamp")
+	}
+	if reportLastSeenCSV("0001-01-01T00:00:00Z") != "" || reportLastSeenCSV(now) != now.Format(time.RFC3339) {
+		t.Error("last seen CSV failed for a legacy or valid timestamp")
+	}
+}
+
+func TestPerformanceNoSignalIsNotAClientMeasurement(t *testing.T) {
+	t.Parallel()
+	inventory := []reportInventoryDevice{{ID: 1, MAC: "ap"}, {ID: 2, MAC: "sta", ParentID: 1}}
+	live := map[string]*stats.DeviceStats{
+		"ap": {Status: stats.StatusOnline}, "sta": {Status: stats.StatusOnline},
+	}
+	data := performanceReportData(time.Now(), inventory, live, nil)
+	ap := data["ap_devices"].([]map[string]any)[0]
+	if ap["measured_clients"] != 0 || ap["poor_pct"] != float64(0) ||
+		len(data["capacity_risk"].([]map[string]any)) != 0 || getMap(data, "signal_quality")["no_signal"] != 1 {
+		t.Fatalf("expected one station with no measurement, got %#v", ap)
 	}
 }

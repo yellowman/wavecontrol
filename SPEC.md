@@ -4016,7 +4016,9 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 5. `rx_mismatch` — AP/STA receive-level deltas above the configured threshold.
 
 **Data authority and coverage:**
-- Database inventory is authoritative for device count, AP/STA role, site/region, parent relationship, firmware, and persisted status.
+- Database inventory is authoritative for device count, AP/STA role, site/region, parent relationship and firmware. Status comes from the current snapshot. Count an inventory row with no snapshot as unknown, including in site totals.
+- Use the latest known last-seen timestamp from inventory and live data. Omit an unknown timestamp.
+- A recorded status does not imply a current radio reading. Exclude cached readings from offline and unknown devices. Capacity risk is the fraction of valid, online station signal samples graded poor at each AP. Include APs at or above 20% with at least one sample.
 - In-memory metrics are joined to inventory by normalized lowercase MAC.
 - Each report includes `coverage.inventory_devices`, `coverage.metrics_devices`, `coverage.missing_metrics`, `coverage.signal_samples`, and `coverage.coverage_pct` where applicable.
 - Health, performance, chain imbalance, and RX mismatch reports honor explicit band labels such as `5 GHz #2`, then classify the operating frequency in MHz. The `radio_5ghz` field can also carry other airMAX and airFiber bands.
