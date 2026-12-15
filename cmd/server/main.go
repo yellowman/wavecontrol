@@ -1182,7 +1182,7 @@ func loadCSPSources(db *sql.DB, key string, allowedSchemes map[string]struct{}) 
 }
 
 func buildCSP(db *sql.DB) string {
-	imgSrc := []string{"'self'", "data:", "https://tile.openstreetmap.org", "https://unpkg.com"}
+	imgSrc := []string{"'self'", "data:", "https://tile.openstreetmap.org"}
 	connectSrc := []string{"'self'", "ws:", "wss:"}
 	imgSrc = append(imgSrc, loadCSPSources(db, "csp_img_sources", map[string]struct{}{"http": {}, "https": {}})...)
 	connectSrc = append(connectSrc, loadCSPSources(db, "csp_connect_sources", map[string]struct{}{"http": {}, "https": {}, "ws": {}, "wss": {}})...)
@@ -1193,9 +1193,9 @@ func buildCSP(db *sql.DB) string {
 			"object-src 'none'; "+
 			"frame-ancestors 'none'; "+
 			"form-action 'self'; "+
-			"script-src 'self' https://unpkg.com; "+
+			"script-src 'self'; "+
 			"script-src-attr 'none'; "+
-			"style-src 'self' 'unsafe-inline' https://unpkg.com; "+
+			"style-src 'self' 'unsafe-inline'; "+
 			"font-src 'self' data:; "+
 			"img-src %s; "+
 			"connect-src %s",

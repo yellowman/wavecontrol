@@ -357,6 +357,11 @@ r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 
 ### Content Security Policy (CSP)
 
+WaveControl serves Leaflet from the versioned directory under `web/vendor`.
+It includes the npm release's unmodified browser script, stylesheet, images and
+license. Keep the integrity hashes in `web/index.html` in sync with these files
+when updating the library. Map tiles still come from the configured provider.
+
 CSP is configurable via settings to allow different map tile providers:
 
 | Setting | Default | Description |
@@ -366,9 +371,9 @@ CSP is configurable via settings to allow different map tile providers:
 
 **Base CSP (always applied):**
 - `default-src 'self'`
-- `script-src 'self' https://unpkg.com`
+- `script-src 'self'`
 - `script-src-attr 'none'`
-- `style-src 'self' 'unsafe-inline' https://unpkg.com`
+- `style-src 'self' 'unsafe-inline'`
 - `font-src 'self' data:`
 - `img-src 'self' data: https://tile.openstreetmap.org` + extra
 - `connect-src 'self' wss:` + extra
