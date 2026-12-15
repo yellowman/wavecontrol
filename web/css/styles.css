@@ -102,13 +102,15 @@ html, body {
   margin-top: var(--header-height);
 }
 
-/* Header */
+/* One responsive header on every page. The observer sets --header-height
+   on .app-body so fixed panes start below every line of the header. */
 .app-header {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  padding: 0 1rem;
-  height: var(--header-height);
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  padding: 0.4rem 1rem;
+  min-height: var(--header-height);
   background: linear-gradient(180deg, #0a2c47 0%, #0c293f 100%);
   border-bottom: 1px solid #1a3a50;
   position: fixed;
@@ -132,8 +134,7 @@ html, body {
 /* Header tabs */
 .header-tabs {
   display: flex;
-  gap: 0;
-  margin-left: 1.5rem;
+  flex-wrap: wrap;
 }
 
 .header-tabs a {
@@ -145,7 +146,7 @@ html, body {
   white-space: nowrap;
   color: var(--text-2);
   text-decoration: none;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.65rem;
   font-size: 0.85rem;
   font-weight: 600;
   line-height: 1;
@@ -167,8 +168,8 @@ html, body {
 /* Status badges */
 .header-status {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
-  margin-left: 1.5rem;
 }
 
 .status-badge {
@@ -233,6 +234,7 @@ button.status-badge.ultra-btn:hover {
 /* Header search */
 .header-search {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.5rem;
   margin-left: auto;
@@ -240,6 +242,7 @@ button.status-badge.ultra-btn:hover {
 
 .header-search .search-input {
   width: 200px;
+  min-width: 0;
   padding: 0.4rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -361,11 +364,16 @@ button.status-badge.ultra-btn:hover {
 /* Header right section */
 .header-right {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 0.75rem;
 }
 
 .user-badge {
+  max-width: 20vw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 0.8rem;
   color: var(--text-2);
 }
@@ -609,7 +617,7 @@ button.status-badge.ultra-btn:hover {
   margin-left: var(--sidebar-width);
   padding: 0;
   overflow: auto;
-  height: calc(100vh - var(--header-height));
+  height: calc(100dvh - var(--header-height));
 }
 
 /* Dashboard and Devices use the document scrollbar. Keep other pages' fixed
@@ -621,32 +629,10 @@ button.status-badge.ultra-btn:hover {
 
 body:is(.page-dashboard, .page-devices) .app-header {
   position: sticky;
-  height: auto;
-  min-height: var(--header-height);
-  padding-block: 0.4rem;
-  flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-}
-
-body:is(.page-dashboard, .page-devices) :is(.header-tabs, .header-status) {
-  flex-wrap: wrap;
-  margin-left: 0;
-}
-
-body:is(.page-dashboard, .page-devices) .header-tabs a {
-  padding-inline: 0.65rem;
-}
-
-body:is(.page-dashboard, .page-devices) .header-search {
-  min-width: 0;
-}
-
-body:is(.page-dashboard, .page-devices) .search-input {
-  min-width: 0;
 }
 
 body:is(.page-dashboard, .page-devices) .app-body {
-  --dashboard-top: var(--dashboard-header-height, var(--header-height));
+  --dashboard-top: var(--header-height);
   --dashboard-bottom: calc(100dvh - var(--bulk-height, 0px));
   margin-top: 0;
   padding-bottom: var(--bulk-height, 0px);
@@ -742,12 +728,12 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 }
 
 @media (max-width: 1600px) {
-  body:is(.page-dashboard, .page-devices) .header-tabs {
+  .header-tabs {
     flex: 1 0 75%;
     justify-content: flex-end;
   }
 
-  body:is(.page-dashboard, .page-devices) .header-tabs a {
+  .header-tabs a {
     padding-inline: 0.5rem;
   }
 }
@@ -759,15 +745,15 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 }
 
 @media (max-width: 1000px) {
-  body:is(.page-dashboard, .page-devices) .header-search {
+  .header-search {
     flex: 1 1 10rem;
   }
 
-  body:is(.page-dashboard, .page-devices) .search-info:empty {
+  .search-info:empty {
     display: none;
   }
 
-  body:is(.page-dashboard, .page-devices) .header-tabs {
+  .header-tabs {
     order: 1;
     flex-basis: 100%;
     justify-content: center;
@@ -777,6 +763,9 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 @media (max-width: 680px), (max-height: 500px) {
   body:is(.page-dashboard, .page-devices) .app-header {
     position: static;
+  }
+
+  .app-header {
     justify-content: space-between;
     padding-inline: 0.5rem;
   }
@@ -785,33 +774,25 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
     --dashboard-top: 0px;
   }
 
-  body:is(.page-dashboard, .page-devices) .header-search {
+  .header-search {
     order: 2;
     flex: 1 0 100%;
   }
 
-  body:is(.page-dashboard, .page-devices) .search-input {
+  .search-input {
     flex: 1;
   }
 }
 
 @media (max-width: 680px) {
-  body:is(.page-dashboard, .page-devices) .header-tabs a {
+  .header-tabs a {
     padding-inline: 0.35rem;
     font-size: clamp(0.7rem, 2.4vw, 0.85rem);
     letter-spacing: 0.2px;
   }
 
-  body:is(.page-dashboard, .page-devices) .header-right {
-    min-width: 0;
+  .header-right {
     gap: 0.4rem;
-  }
-
-  body:is(.page-dashboard, .page-devices) .user-badge {
-    max-width: 20vw;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   body:is(.page-dashboard, .page-devices) .app-body {
@@ -3901,7 +3882,7 @@ tr.selected {
   .detail-panel {
     position: fixed;
     right: 0;
-    top: 60px;
+    top: var(--header-height);
     bottom: 0;
     z-index: 50;
     box-shadow: -4px 0 12px rgba(0,0,0,0.3);
@@ -3913,10 +3894,14 @@ tr.selected {
 }
 
 @media (max-width: 900px) {
+  .main-content {
+    margin-left: 0;
+  }
+
   .sidebar {
     position: fixed;
     left: -260px;
-    top: 60px;
+    top: var(--header-height);
     bottom: 0;
     z-index: 50;
     transition: left 0.2s;
@@ -4118,7 +4103,7 @@ tr.selected {
 }
 
 /* ===== Map Page ===== */
-.page-map {
+.page.page-map {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -4214,7 +4199,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 }
 
 /* ===== Quality Page (Signal/Modulation) ===== */
-.page-associations {
+.page.page-associations {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -4777,7 +4762,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 .legend-dot.offline { background: var(--text-3); }
 
 /* ===== Config Page ===== */
-.page-config {
+.page.page-config {
   padding: 1.5rem;
 }
 
@@ -4894,7 +4879,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   border: 0 !important;
 }
 
-.page-reports {
+.page.page-reports {
   --report-card-radius: 14px;
   --report-soft-border: color-mix(in srgb, var(--border-light) 72%, transparent);
   display: flex;
@@ -6640,7 +6625,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 }
 
 @media (max-width: 580px) {
-  .page-reports {
+  .page.page-reports {
     padding: 0.75rem;
   }
 
@@ -8135,7 +8120,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 }
 
 /* Drilldown page */
-.page-drilldown {
+.page.page-drilldown {
   display: flex;
   flex-direction: column;
   height: 100%;

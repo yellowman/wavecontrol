@@ -433,13 +433,13 @@ export function scrollToDevice(id) {
   alignDashboardDetail()
 }
 
-// Sticky dashboard columns share the document viewport. The header may wrap,
-// and the tree and host details can change height during live updates.
+// The wrapping app header determines the space available on every page.
+// The tree and host details can change height during live updates.
 const appBody = document.querySelector('.app-body')
 const dashboardHeader = document.querySelector('.app-header')
 const bulkToolbar = document.getElementById('bulkToolbar')
 const dashboardSizes = new Map([
-  [dashboardHeader, '--dashboard-header-height'],
+  [dashboardHeader, '--header-height'],
   [document.getElementById('sidebar'), '--tree-height'],
   [document.getElementById('detailPanel'), '--detail-height'],
   [bulkToolbar, '--bulk-height']

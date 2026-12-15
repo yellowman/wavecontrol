@@ -20,6 +20,10 @@ waveControl is a device management and monitoring system for Ubiquiti Wave (60GH
 
 The web UI is optimized for deployments with 5000+ devices using several techniques:
 
+### Shared navigation
+
+Every page uses the same compact header. Tabs, search and account controls wrap within the viewport. The content area and side panels use the measured header height so the first row stays accessible when the header wraps.
+
 ### Dashboard scrolling
 
 The dashboard and devices pages use the document as their only scroll container. The tree, table, and host details grow with their content. The table header stays visible, and its columns wrap at the same points as the cells below. A host selected anywhere in the list opens alongside the visible rows. Search targets the table row and highlights the matching tree node.
