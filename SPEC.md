@@ -4044,7 +4044,7 @@ Reports are durable, immutable JSONB snapshots. A saved report must render its c
 - The missing metrics and risk tabs use full counts and explain when only part of the list was stored. Missing numbers and unknown dates sort last in either direction.
 - Saved reports open in a full-screen responsive modal with metadata strip, metric cards, sortable tables, report-specific tabs, print output, and JSON/CSV actions.
 - Large inventory and performance tables keep all captured rows available for filtering and sorting while rendering only the visible rows and a buffer. Printing expands the full filtered result, including inactive report tabs.
-- Comparison deltas are calculated as report 2 minus report 1 and use metric-aware positive/negative coloring.
+- Comparison deltas are calculated as report 2 minus report 1. Report signal levels in dBm, signal changes in dB and percentage changes in percentage points. Omit missing metrics. Show both values without a delta if their measurement rules or issue thresholds differ.
 - Viewers can list, open, compare, print, and download. Generation and deletion require editor or administrator privileges.
 
 **CSV:**

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { reportRowRange, sortReportRows } from '../web/js/report-table.js'
-import { matchingChainCopies, measuredSpread, performanceView, reportTimestamp } from '../web/js/report-data.js'
+import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from '../web/js/report-data.js'
 
 function snapshot() {
   const stations = [-80, -62, -61, -59, -58, -53, 0].map((signal, i) => ({
@@ -84,4 +84,18 @@ test('report windows include deep rows and the bottom of a filtered table', () =
   assert.equal(reportRowRange(5000, 56 * 5000, 500)[1], 5000)
   assert.deepEqual(reportRowRange(1, 56 * 5000, 500), [0, 1])
   assert.deepEqual(reportRowRange(0, 0, 0), [0, 0])
+})
+
+test('comparison units follow the measured quantity and distinguish deltas from levels', () => {
+  assert.equal(formatCompareValue(12, 'signal_samples'), '12')
+  assert.equal(formatCompareValue(3, 'no_signal', true), '3')
+  assert.equal(formatCompareValue(-66, 'avg_signal'), '-66.0 dBm')
+  assert.equal(formatCompareValue(2, 'avg_signal', true), '2.0 dB')
+  assert.equal(formatCompareValue(5, 'threshold_db'), '5 dB')
+  assert.equal(formatCompareValue(90, 'uptime'), '90.0%')
+  assert.equal(formatCompareValue(-2, 'coverage_pct', true), '-2.0 percentage points')
+  assert.equal(formatCompareValue(-2500000, 'total_tx_rate', true), '-2.5 Mbps')
+  assert.equal(formatCompareValue(null, 'total_rx_rate', true), '—')
+  assert.equal(reportRate(0), '0 bps')
+  assert.equal(reportRate(null), '—')
 })

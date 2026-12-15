@@ -4699,13 +4699,13 @@ func (a *API) CompareReports(w http.ResponseWriter, r *http.Request) {
 
 	case "chain":
 		deltas["summary"] = compareSummary(getMap(report1, "summary"), getMap(report2, "summary"),
-			[]string{"total_issues", "device_issues", "peer_issues", "both_issues", "ap_only_issues", "sta_only_issues"})
+			[]string{"threshold_db", "total_issues", "device_issues", "peer_issues", "both_issues", "ap_only_issues", "sta_only_issues"})
 		deltas["coverage"] = compareSummary(getMap(report1, "coverage"), getMap(report2, "coverage"),
 			[]string{"inventory_devices", "metrics_devices", "missing_metrics", "coverage_pct"})
 
 	case "rx_mismatch":
 		deltas["summary"] = compareSummary(getMap(report1, "summary"), getMap(report2, "summary"),
-			[]string{"total_issues", "ap_stronger_issues", "sta_stronger_issues"})
+			[]string{"threshold_db", "total_issues", "ap_stronger_issues", "sta_stronger_issues"})
 		deltas["coverage"] = compareSummary(getMap(report1, "coverage"), getMap(report2, "coverage"),
 			[]string{"inventory_devices", "metrics_devices", "missing_metrics", "coverage_pct"})
 
@@ -4714,6 +4714,7 @@ func (a *API) CompareReports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	annotateReportComparison(deltas, report1, report2)
 	writeJSON(w, deltas)
 }
 
@@ -4729,20 +4730,6 @@ func getSlice(m map[string]any, key string) []any {
 		return v
 	}
 	return []any{}
-}
-
-func compareSummary(old, new map[string]any, keys []string) map[string]any {
-	result := make(map[string]any)
-	for _, key := range keys {
-		oldVal := getFloat64(old, key)
-		newVal := getFloat64(new, key)
-		result[key] = map[string]any{
-			"report_1": oldVal,
-			"report_2": newVal,
-			"delta":    newVal - oldVal,
-		}
-	}
-	return result
 }
 
 func csvEscape(s string) string {

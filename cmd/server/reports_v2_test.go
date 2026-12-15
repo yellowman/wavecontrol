@@ -426,3 +426,45 @@ func TestPerformanceCountsTrafficOnceAndLabelsCapacity(t *testing.T) {
 		t.Errorf("missing = %v", got)
 	}
 }
+
+func TestComparisonExcludesUnavailableMeasurements(t *testing.T) {
+	t.Parallel()
+	first := map[string]any{"rate_samples": 0, "total_tx_rate": 0, "avg_signal": 0, "online": 0}
+	second := map[string]any{"rate_samples": 1, "total_tx_rate": 100, "avg_signal": -72, "online": 3, "offline": 1}
+	result := compareSummary(first, second, []string{"total_tx_rate", "avg_signal", "online", "offline"})
+	if len(result) != 1 || getMap(result, "online")["delta"] != 3.0 {
+		t.Fatalf("missing measurements were counted as zero: %v", result)
+	}
+	first["rate_samples"] = 1
+	if value, ok := comparisonMetric(first, "total_tx_rate"); !ok || value != 0 {
+		t.Fatalf("idle counter = %v, %v", value, ok)
+	}
+}
+
+func TestReportComparisonKeepsOnlyComparableChanges(t *testing.T) {
+	t.Parallel()
+	first := map[string]any{"report_version": 2, "summary": map[string]any{"threshold_db": 5, "total_issues": 16, "total_tx_rate": 8000, "device_count": 5}}
+	second := map[string]any{"report_version": 3, "summary": map[string]any{"threshold_db": 8, "total_issues": 12, "total_tx_rate": 2000, "device_count": 6}}
+	compare := func(kind string) map[string]any {
+		values := compareSummary(getMap(first, "summary"), getMap(second, "summary"), []string{"threshold_db", "total_issues", "total_tx_rate", "device_count"})
+		result := map[string]any{"report_type": kind, "summary": values}
+		annotateReportComparison(result, first, second)
+		return result
+	}
+	data := compare("performance")
+	summary := getMap(data, "summary")
+	if getString(data, "comparison_note") == "" || getMap(summary, "total_tx_rate")["delta"] != nil ||
+		getMap(summary, "total_tx_rate")["report_2"] != 2000.0 || getMap(summary, "device_count")["delta"] != 1.0 {
+		t.Fatalf("mixed versions = %v", data)
+	}
+	first["report_version"] = 3
+	data = compare("chain")
+	if getMap(getMap(data, "summary"), "total_issues")["delta"] != nil || getMap(getMap(data, "summary"), "threshold_db")["delta"] != 3.0 {
+		t.Fatalf("different thresholds = %v", data)
+	}
+	getMap(first, "summary")["threshold_db"] = 8
+	data = compare("rx_mismatch")
+	if getMap(getMap(data, "summary"), "total_issues")["delta"] != -4.0 || getString(data, "comparison_note") != "" {
+		t.Fatalf("identical rules = %v", data)
+	}
+}

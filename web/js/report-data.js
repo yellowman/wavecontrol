@@ -103,3 +103,25 @@ export function performanceView(data) {
   }
   return { aps, stations, sites, risk, riskCount, missing, missingCount, legacy, notes }
 }
+
+export function reportRate(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—'
+  const rate = Number(value)
+  const magnitude = Math.abs(rate)
+  if (magnitude >= 1e9) return `${(rate / 1e9).toFixed(1)} Gbps`
+  if (magnitude >= 1e6) return `${(rate / 1e6).toFixed(1)} Mbps`
+  if (magnitude >= 1e3) return `${(rate / 1e3).toFixed(1)} Kbps`
+  return `${rate} bps`
+}
+
+export function formatCompareValue(value, key, delta = false) {
+  if (!Number.isFinite(value)) return '—'
+  if (key.endsWith('_rate')) return reportRate(value)
+  if (key.endsWith('_pct') || key === 'uptime') {
+    if (!delta) return `${value.toFixed(1)}%`
+    return `${value.toFixed(1)} percentage ${Math.abs(value) === 1 ? 'point' : 'points'}`
+  }
+  if (key === 'avg_signal') return `${value.toFixed(1)} ${delta ? 'dB' : 'dBm'}`
+  if (key === 'threshold_db') return `${value} dB`
+  return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2)
+}

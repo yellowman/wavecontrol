@@ -2,7 +2,7 @@ import { api, auth, ws, sync } from './api.js?v=28'
 import { store } from './store.js?v=21'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
-import { matchingChainCopies, measuredSpread, performanceView, reportTimestamp } from './report-data.js?v=1'
+import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from './report-data.js?v=2'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
          addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=75'
@@ -9963,11 +9963,6 @@ function reportSignalDistribution(values) {
   `
 }
 
-function reportRate(value) {
-  if (value == null || !Number.isFinite(Number(value))) return '—'
-  return Number(value) === 0 ? '0 bps' : formatRate(Number(value))
-}
-
 function reportRateCell(row, key) {
   const missing = row[key] == null || row.rate_samples === 0 || row.rate_type === ''
   return missing ? '<td data-sort-value="">—</td>'
@@ -10520,6 +10515,7 @@ function displayReportComparison(comparison, type) {
       <div class="report-comparison-arrow">${reportIcon('compare')}</div>
       <div class="report-comparison-point"><span>Later</span><strong>Snapshot ${escapeHTML(report2)}</strong><small>${escapeHTML(reportDate(comparison.report_2_time))}</small></div>
     </div>
+    ${comparison.comparison_note ? `<div class="report-legacy-note">${escapeHTML(comparison.comparison_note)}</div>` : ''}
     ${sections || reportEmptyState('Nothing comparable', 'These snapshots do not contain overlapping comparison metrics.', 'compare')}
   `
   openModalElement('reportViewerModal')
@@ -10535,14 +10531,14 @@ function formatComparisonSection(section, values, firstId, secondId) {
       <tbody>${entries.map(([key, value]) => {
         const before = reportSafeNumber(value?.report_1)
         const after = reportSafeNumber(value?.report_2)
-        const delta = reportSafeNumber(value?.delta)
-        const tone = reportDeltaTone(key, delta)
+        const delta = value?.delta == null ? null : reportSafeNumber(value.delta)
+        const tone = delta == null ? 'neutral' : reportDeltaTone(key, delta)
         return `
           <tr>
             <td><strong>${escapeHTML(formatMetricName(key))}</strong></td>
             <td data-sort-value="${before}">${escapeHTML(formatCompareValue(before, key))}</td>
             <td data-sort-value="${after}">${escapeHTML(formatCompareValue(after, key))}</td>
-            <td data-sort-value="${delta}"><span class="report-delta report-delta-${tone}">${delta > 0 ? '+' : ''}${escapeHTML(formatCompareValue(delta, key))}</span></td>
+            <td data-sort-value="${delta ?? ''}"><span class="report-delta report-delta-${tone}">${delta > 0 ? '+' : ''}${escapeHTML(formatCompareValue(delta, key, true))}</span></td>
           </tr>
         `
       }).join('')}</tbody>
@@ -10563,21 +10559,12 @@ function formatMetricName(key) {
     total_tx_rate: 'Aggregate TX', total_rx_rate: 'Aggregate RX', ap_tx_rate: 'AP TX', ap_rx_rate: 'AP RX', sta_tx_rate: 'STA TX', sta_rx_rate: 'STA RX',
     avg_signal: 'Average signal', device_count: 'Inventory devices', inventory_ap_count: 'Inventory APs', inventory_sta_count: 'Inventory STAs',
     site_count: 'Sites', region_count: 'Regions', unassigned_site: 'Unassigned site', firmware_versions: 'Firmware versions', platform_families: 'Platform families',
-    total_issues: 'Total findings', device_issues: 'Device-radio findings', peer_issues: 'Peer findings', both_issues: 'Both sides', ap_only_issues: 'AP side only', sta_only_issues: 'STA side only',
+    threshold_db: 'Threshold', total_issues: 'Total findings', device_issues: 'Device-radio findings', peer_issues: 'Peer findings', both_issues: 'Both sides', ap_only_issues: 'AP side only', sta_only_issues: 'STA side only',
     ap_stronger_issues: 'AP RX stronger', sta_stronger_issues: 'STA RX stronger',
     summary: 'Summary', coverage: 'Data coverage', link_quality: 'Link quality', signal_quality: 'Signal quality', system_health: 'System health', stability: 'Stability'
   }
   if (names[key]) return names[key]
   return String(key || '').replace(/_/g, ' ').replace(/\b\w/g, character => character.toUpperCase())
-}
-
-function formatCompareValue(value, key) {
-  const number = reportSafeNumber(value)
-  if (key.includes('rate')) return formatRate(number)
-  if (key.includes('pct') || key === 'uptime') return `${number.toFixed(1)}%`
-  if (key.includes('signal')) return `${number.toFixed(1)} dBm`
-  if (Number.isInteger(number)) return number.toLocaleString()
-  return number.toFixed(2)
 }
 
 function reportDeltaTone(key, delta) {
@@ -11212,14 +11199,6 @@ function formatRxMismatchReport(data) {
     </table>
   `, 'report-table-wrap-tall') : reportEmptyState('No RX mismatch found', `No AP/STA receive-level delta exceeded ${threshold} dB.`, 'rx_mismatch')
   return `${reportMetaStrip(data, [['Threshold', `${threshold} dB`]])}${metrics}${reportSection('Ranked receive-level mismatches', 'Largest difference first. Affected IP uses the station address when available, then the AP address.', table, 'report-section-diagnostic')}`
-}
-
-function formatRate(bps) {
-  if (!bps) return '-'
-  if (bps >= 1e9) return (bps / 1e9).toFixed(1) + ' Gbps'
-  if (bps >= 1e6) return (bps / 1e6).toFixed(1) + ' Mbps'
-  if (bps >= 1e3) return (bps / 1e3).toFixed(1) + ' Kbps'
-  return bps + ' bps'
 }
 
 // Store listener for re-renders
