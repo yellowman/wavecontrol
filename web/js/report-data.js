@@ -1,6 +1,11 @@
 // Report views can use only the rows captured in the saved snapshot.
 const rows = value => Array.isArray(value) ? value : []
 
+// The live endpoint wraps its samples with a count. Saved reports use arrays.
+export function reportHistorySamples(history) {
+  return Array.isArray(history) ? history : rows(history?.samples)
+}
+
 export function reportTimestamp(value) {
   return value && !String(value).startsWith('0001-01-01') ? value : ''
 }

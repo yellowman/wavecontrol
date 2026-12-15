@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { reportRowRange, sortReportRows } from '../web/js/report-table.js'
-import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from '../web/js/report-data.js'
+import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from '../web/js/report-data.js'
 
 function snapshot() {
   const stations = [-80, -62, -61, -59, -58, -53, 0].map((signal, i) => ({
@@ -98,4 +98,13 @@ test('comparison units follow the measured quantity and distinguish deltas from 
   assert.equal(formatCompareValue(null, 'total_rx_rate', true), '—')
   assert.equal(reportRate(0), '0 bps')
   assert.equal(reportRate(null), '—')
+})
+
+test('legacy history can use the live samples envelope while saved arrays stay unchanged', () => {
+  const samples = [{ tx_rate: 4 }, { tx_rate: 3 }]
+  assert.equal(reportHistorySamples({ count: 2, samples }), samples)
+  assert.equal(reportHistorySamples(samples), samples)
+  for (const missing of [null, undefined, {}, { samples: null }, { samples: 'none' }]) {
+    assert.deepEqual(reportHistorySamples(missing), [])
+  }
 })

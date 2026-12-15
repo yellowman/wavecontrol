@@ -2,7 +2,7 @@ import { api, auth, ws, sync } from './api.js?v=28'
 import { store, liveStatusPatch } from './store.js?v=24'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
-import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportRate, reportTimestamp } from './report-data.js?v=2'
+import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
          addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=79'
@@ -9766,9 +9766,7 @@ const reportPageState = {
   compareMode: false,
   selectedIds: new Set(),
   loading: false,
-  activeReport: null,
-  chartSamples: null,
-  chartLegacy: false
+  activeReport: null
 }
 
 function reportMeta(type) {
@@ -10437,7 +10435,6 @@ function displayReport(report, reportType) {
   if (!content || !title) return
 
   reportPageState.activeReport = report
-  reportPageState.chartSamples = null
   title.textContent = meta.title
   if (eyebrow) eyebrow.textContent = `${meta.caption} · Snapshot #${report.id}`
   if (subtitle) {
@@ -10471,9 +10468,10 @@ function displayReport(report, reportType) {
 
   if (type === 'performance') {
     const hasSnapshot = Object.prototype.hasOwnProperty.call(data, 'throughput_history')
-    reportPageState.chartSamples = Array.isArray(data.throughput_history) ? data.throughput_history : null
-    reportPageState.chartLegacy = !hasSnapshot
-    requestAnimationFrame(() => loadThroughputChart(reportPageState.chartSamples, !hasSnapshot))
+    const chart = content.querySelector('#reportThroughputChart')
+    requestAnimationFrame(() => {
+      if (chart?.isConnected) loadThroughputChart(data.throughput_history, !hasSnapshot)
+    })
   }
 }
 
@@ -10676,7 +10674,7 @@ async function loadThroughputChart(samples = null, allowLegacyFallback = false) 
   const note = document.getElementById('reportThroughputNote')
   if (!container) return
 
-  let data = Array.isArray(samples) ? samples : null
+  let data = samples == null ? null : reportHistorySamples(samples)
   if (data === null && allowLegacyFallback) {
     container.innerHTML = '<div class="chart-loading"><span class="report-loading-ring"></span><span>Loading current history for this legacy snapshot…</span></div>'
     if (note) {
@@ -10684,7 +10682,7 @@ async function loadThroughputChart(samples = null, allowLegacyFallback = false) 
       note.textContent = 'Legacy report: throughput history was not stored when this snapshot was created. The chart below is current data and is not part of the saved report.'
     }
     try {
-      data = await api.getThroughputHistory()
+      data = reportHistorySamples(await api.getThroughputHistory())
     } catch (error) {
       container.innerHTML = `<div class="chart-error">Could not load current throughput history: ${escapeHTML(error.message)}</div>`
       return
@@ -10692,7 +10690,9 @@ async function loadThroughputChart(samples = null, allowLegacyFallback = false) 
   }
 
   if (!Array.isArray(data) || data.length === 0) {
-    container.innerHTML = '<div class="chart-empty">No throughput history had accumulated when this snapshot was captured.</div>'
+    container.innerHTML = allowLegacyFallback
+      ? '<div class="chart-empty">No current throughput history is available.</div>'
+      : '<div class="chart-empty">No throughput history had accumulated when this snapshot was captured.</div>'
     return
   }
   const measured = data.filter(sample => sample.rate_samples !== 0)
@@ -11103,7 +11103,7 @@ function formatPerformanceReport(data, pending) {
     ${reportMetaStrip(data, [['Inventory split', `${reportInteger(summary.inventory_ap_count || summary.ap_count)} APs · ${reportInteger(summary.inventory_sta_count || summary.sta_count)} STAs`]])}
     ${notes.length ? `<div class="report-legacy-note">${escapeHTML(notes.join(' '))}</div>` : ''}
     ${metrics}
-    ${reportSection(legacy ? 'Saved rate history' : 'Captured throughput history', legacy ? 'Reported rates at the time of capture.' : 'Traffic counters only. Station counters fill gaps in AP totals.', '<div id="reportThroughputNote" class="report-chart-note"></div><div id="reportThroughputChart" class="throughput-chart-container"><div class="chart-loading"><span class="report-loading-ring"></span><span>Rendering captured history…</span></div></div>', 'report-section-chart')}
+    ${reportSection(Object.hasOwn(data, 'throughput_history') ? 'Captured throughput history' : 'Current throughput history', legacy ? '' : 'Traffic counters only. Station counters fill gaps in AP totals.', '<div id="reportThroughputNote" class="report-chart-note"></div><div id="reportThroughputChart" class="throughput-chart-container"><div class="chart-loading"><span class="report-loading-ring"></span><span>Rendering captured history…</span></div></div>', 'report-section-chart')}
     <div class="report-two-column report-platform-grid">
       ${reportSection('Subscriber signal distribution', 'Signal quality and stations without a reading at capture.', reportSignalDistribution(signal))}
       ${reportSection('Platform performance', legacy ? 'Original rate totals and labels at capture.' : 'Traffic where measured, otherwise reported AP capacity.', platformTable)}
