@@ -3592,7 +3592,32 @@ window.deleteFirmware = async function(reference, displayName = reference) {
   }
 }
 
-// Settings page
+// Keep navigation and the shared save action in view on long forms.
+// Sections with independent save buttons keep their own handlers.
+function setupSettingsToolbar(content) {
+  const toolbar = content.querySelector('.settings-toolbar')
+  const jump = toolbar.querySelector('#settingsJump')
+  const sections = Array.from(content.querySelectorAll('.settings-section'))
+  sections.forEach((section, index) => {
+    const heading = section.querySelector('h4')
+    jump.add(new Option(heading.textContent, String(index)))
+    heading.tabIndex = -1
+    if (section.hasAttribute('data-save-separately')) {
+      const note = document.createElement('small')
+      note.textContent = 'Save separately'
+      heading.append(note)
+    }
+  })
+  jump.addEventListener('change', () => {
+    const section = sections[jump.value]
+    if (!section) return
+    const pane = content.closest('.main-content')
+    pane.scrollTop += section.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom - 12
+    section.querySelector('h4').focus({ preventScroll: true })
+    jump.value = ''
+  })
+}
+
 async function renderSettingsPage(container) {
   const isAdmin = store.user?.roles?.includes('administrator')
   
@@ -3603,8 +3628,7 @@ async function renderSettingsPage(container) {
   
   container.innerHTML = `
     <div class="page settings-page">
-      <h3>Settings</h3>
-      <div id="settingsContent">Loading...</div>
+      <div id="settingsContent">Loading settings…</div>
     </div>
   `
   
@@ -3615,36 +3639,47 @@ async function renderSettingsPage(container) {
     ])
     alertChannelStatusesCache = Array.isArray(channelStatuses) ? channelStatuses : []
     const content = document.getElementById('settingsContent')
-    
+    if (!content) return
+
     content.innerHTML = `
+      <div class="settings-toolbar">
+        <h3>Settings</h3>
+        <select id="settingsJump" aria-label="Jump to a settings section">
+          <option value="">Jump to section…</option>
+        </select>
+        <div class="settings-actions">
+          <span id="settingsSaved" class="save-indicator hidden" role="status">Saved</span>
+          <button class="btn btn-primary" type="button" id="saveSettings">Save settings</button>
+        </div>
+      </div>
       <div class="settings-layout">
         <div class="settings-main">
           <div class="settings-section">
             <h4>AP Credentials</h4>
-            <p class="settings-note">Used for adding APs and polling. Tried in order when connecting.</p>
+            <p class="settings-note">WaveControl tries these in order when adding or polling an AP.</p>
             <div class="credentials-grid">
               <div class="form-group">
-                <label>Username 1</label>
+                <label for="settAPUser1">Username 1</label>
                 <input type="text" id="settAPUser1" value="${settings.ap_cred1_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 1</label>
+                <label for="settAPPass1">Password 1</label>
                 <input type="password" id="settAPPass1" value="${settings.ap_cred1_pass || ''}" autocomplete="new-password" />
               </div>
               <div class="form-group">
-                <label>Username 2</label>
+                <label for="settAPUser2">Username 2</label>
                 <input type="text" id="settAPUser2" value="${settings.ap_cred2_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 2</label>
+                <label for="settAPPass2">Password 2</label>
                 <input type="password" id="settAPPass2" value="${settings.ap_cred2_pass || ''}" autocomplete="new-password" />
               </div>
               <div class="form-group">
-                <label>Username 3</label>
+                <label for="settAPUser3">Username 3</label>
                 <input type="text" id="settAPUser3" value="${settings.ap_cred3_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 3</label>
+                <label for="settAPPass3">Password 3</label>
                 <input type="password" id="settAPPass3" value="${settings.ap_cred3_pass || ''}" autocomplete="new-password" />
               </div>
             </div>
@@ -3652,30 +3687,30 @@ async function renderSettingsPage(container) {
           
           <div class="settings-section">
             <h4>STA Credentials</h4>
-            <p class="settings-note">Used when connecting to STAs. Tried first when polling STAs from AP peer list.</p>
+            <p class="settings-note">WaveControl tries these first when polling stations discovered by an AP.</p>
             <div class="credentials-grid">
               <div class="form-group">
-                <label>Username 1</label>
+                <label for="settSTAUser1">Username 1</label>
                 <input type="text" id="settSTAUser1" value="${settings.sta_cred1_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 1</label>
+                <label for="settSTAPass1">Password 1</label>
                 <input type="password" id="settSTAPass1" value="${settings.sta_cred1_pass || ''}" autocomplete="new-password" />
               </div>
               <div class="form-group">
-                <label>Username 2</label>
+                <label for="settSTAUser2">Username 2</label>
                 <input type="text" id="settSTAUser2" value="${settings.sta_cred2_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 2</label>
+                <label for="settSTAPass2">Password 2</label>
                 <input type="password" id="settSTAPass2" value="${settings.sta_cred2_pass || ''}" autocomplete="new-password" />
               </div>
               <div class="form-group">
-                <label>Username 3</label>
+                <label for="settSTAUser3">Username 3</label>
                 <input type="text" id="settSTAUser3" value="${settings.sta_cred3_user || ''}" />
               </div>
               <div class="form-group">
-                <label>Password 3</label>
+                <label for="settSTAPass3">Password 3</label>
                 <input type="password" id="settSTAPass3" value="${settings.sta_cred3_pass || ''}" autocomplete="new-password" />
               </div>
             </div>
@@ -3686,11 +3721,11 @@ async function renderSettingsPage(container) {
             <p class="settings-note">Relative to the WaveControl working directory (explicit package directory on Windows; service/chroot root on Unix)</p>
             <div class="form-row">
               <div class="form-group">
-                <label>Firmware Directory</label>
+                <label for="settFirmwarePath">Firmware Directory</label>
                 <input type="text" id="settFirmwarePath" value="${settings.firmware_path || 'firmware'}" />
               </div>
               <div class="form-group">
-                <label>Backup Directory</label>
+                <label for="settBackupDir">Backup Directory</label>
                 <input type="text" id="settBackupDir" value="${settings.backup_dir || 'backups'}" />
               </div>
             </div>
@@ -3699,40 +3734,36 @@ async function renderSettingsPage(container) {
           <div class="settings-section">
             <h4>Server</h4>
             <div class="form-group">
-              <label>Listen Address <small>(requires restart)</small></label>
+              <label for="settListenAddr">Listen Address <small>(requires restart)</small></label>
               <input type="text" id="settListenAddr" value="${settings.listen_addr || '127.0.0.1:8080'}" />
             </div>
           </div>
 
           <div class="settings-section alert-delivery-settings">
-            <div class="alert-section-header">
-              <div>
-                <h4>Alert Delivery</h4>
-                <p class="settings-note">Global delivery endpoints used by alert rules. Rule-specific recipients and webhook URLs remain on the Alerts page.</p>
-              </div>
-            </div>
+            <h4>Alert Delivery</h4>
+            <p class="settings-note">Set delivery endpoints here. Choose recipients and webhooks for each rule on the Alerts page.</p>
 
             <div class="settings-subsection">
               <h5>Email (SMTP)</h5>
               <div class="form-grid">
                 <div class="form-group">
-                  <label>SMTP host</label>
+                  <label for="settSMTPHost">SMTP host</label>
                   <input type="text" id="settSMTPHost" value="${escapeAttr(settings.smtp_host || '')}" placeholder="mail.example.net" />
                 </div>
                 <div class="form-group small-field">
-                  <label>SMTP port</label>
+                  <label for="settSMTPPort">SMTP port</label>
                   <input type="number" id="settSMTPPort" min="1" max="65535" value="${escapeAttr(settings.smtp_port || '25')}" />
                 </div>
                 <div class="form-group">
-                  <label>SMTP username</label>
+                  <label for="settSMTPUsername">SMTP username</label>
                   <input type="text" id="settSMTPUsername" value="${escapeAttr(settings.smtp_username || '')}" autocomplete="off" />
                 </div>
                 <div class="form-group">
-                  <label>SMTP password</label>
+                  <label for="settSMTPPassword">SMTP password</label>
                   <input type="password" id="settSMTPPassword" value="${escapeAttr(settings.smtp_password || '')}" autocomplete="new-password" />
                 </div>
                 <div class="form-group flex-2">
-                  <label>From address</label>
+                  <label for="settSMTPFrom">From address</label>
                   <input type="email" id="settSMTPFrom" value="${escapeAttr(settings.smtp_from || '')}" placeholder="wavecontrol@example.net" />
                 </div>
               </div>
@@ -3743,11 +3774,11 @@ async function renderSettingsPage(container) {
               <p class="settings-note">Separate from the inbound Zabbix Agent Bridge below. Alert rules send <code>wavecontrol.alert</code> to this trapper endpoint.</p>
               <div class="form-grid">
                 <div class="form-group">
-                  <label>Zabbix server <small>host or host:port</small></label>
+                  <label for="settZabbixServer">Zabbix server <small>host or host:port</small></label>
                   <input type="text" id="settZabbixServer" value="${escapeAttr(settings.zabbix_server || '')}" placeholder="zabbix.example.net:10051" />
                 </div>
                 <div class="form-group">
-                  <label>Sender host</label>
+                  <label for="settZabbixSenderHost">Sender host</label>
                   <input type="text" id="settZabbixSenderHost" value="${escapeAttr(settings.zabbix_sender_host || 'wavecontrol')}" />
                 </div>
               </div>
@@ -3770,29 +3801,29 @@ async function renderSettingsPage(container) {
               </div>
               <div class="form-grid">
                 <div class="form-group">
-                  <label>sysmon-web server</label>
+                  <label for="settSysmonHost">sysmon-web server</label>
                   <input type="text" id="settSysmonHost" value="${escapeAttr(settings.sysmon_alerter_host || '')}" placeholder="sysmon-web.example.net" />
                 </div>
                 <div class="form-group small-field">
-                  <label>Agent port</label>
+                  <label for="settSysmonPort">Agent port</label>
                   <input type="number" id="settSysmonPort" min="1" max="65535" value="${escapeAttr(settings.sysmon_alerter_port || '1347')}" />
                 </div>
                 <div class="form-group">
-                  <label>Alerter name</label>
+                  <label for="settSysmonName">Alerter name</label>
                   <input type="text" id="settSysmonName" value="${escapeAttr(settings.sysmon_alerter_name || 'wavecontrol')}" maxlength="64" />
                 </div>
                 <div class="form-group">
-                  <label>Minted token</label>
+                  <label for="settSysmonToken">Minted token</label>
                   <input type="password" id="settSysmonToken" value="${escapeAttr(settings.sysmon_alerter_token || '')}" autocomplete="new-password" />
                   <small class="field-help">Mint this identity in sysmon-web under Admin → Monitoring boxes. Save before testing.</small>
                 </div>
                 <div class="form-group flex-2">
-                  <label>Application name</label>
+                  <label for="settSysmonApplication">Application name</label>
                   <input type="text" id="settSysmonApplication" value="${escapeAttr(settings.sysmon_alerter_application || 'WaveControl network alerts')}" maxlength="128" />
                 </div>
               </div>
               <div class="form-group">
-                <label>Pinned CA/certificate PEM <small>contents of aggregator-ca.pem</small></label>
+                <label for="settSysmonCAPEM">Pinned CA/certificate PEM <small>contents of aggregator-ca.pem</small></label>
                 <textarea id="settSysmonCAPEM" rows="7" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----">${escapeHTML(settings.sysmon_alerter_ca_pem || '')}</textarea>
                 <small class="field-help">Certificate verification is mandatory; WaveControl will not offer an insecure-skip option.</small>
               </div>
@@ -3807,11 +3838,11 @@ async function renderSettingsPage(container) {
               <label for="settZabbixEnabled">Enable Zabbix Agent Bridge</label>
             </div>
             <div class="form-group">
-              <label>Zabbix Listen Address</label>
+              <label for="settZabbixListen">Zabbix Listen Address</label>
               <input type="text" id="settZabbixListen" value="${settings.zabbix_listen || '127.0.0.1:10050'}" />
             </div>
             <div class="form-group">
-              <label>Allowed Hosts <small>(comma-separated IPs/CIDRs, empty = allow all)</small></label>
+              <label for="settZabbixAllowedHosts">Allowed Hosts <small>(comma-separated IPs/CIDRs, empty = allow all)</small></label>
               <input type="text" id="settZabbixAllowedHosts" value="${settings.zabbix_allowed_hosts || ''}" placeholder="10.0.0.5,192.168.1.0/24" />
             </div>
           </div>
@@ -3830,11 +3861,6 @@ async function renderSettingsPage(container) {
             </div>
             <p class="settings-note">If /api/v1.0/statistics has empty peers, query /api/v1.0/wireless/peers as a fallback.</p>
           </div>
-          
-          <div class="settings-actions">
-            <button class="btn btn-primary" id="saveSettings">Save Settings</button>
-            <span id="settingsSaved" class="save-indicator hidden">[ok] Saved</span>
-          </div>
         </div>
         
         <div class="settings-sidebar">
@@ -3843,19 +3869,19 @@ async function renderSettingsPage(container) {
             <div id="userManagement">Loading...</div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-save-separately>
             <h4>Poller Configuration</h4>
-            <p class="settings-note">Device polling interval and worker thread settings</p>
+            <p class="settings-note">Set how often the poller checks devices and how many APs each worker handles.</p>
             <div id="pollerSettings">Loading...</div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-save-separately>
             <h4>Bulk Operations</h4>
             <p class="settings-note">Concurrency and retry settings for bulk upgrades, backups, and reboots</p>
             <div id="bulkOpsSettings">Loading...</div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-save-separately>
             <h4>TLS Certificates</h4>
             <p class="settings-note">Certificate pinning for secure device communication</p>
             <div id="tlsSettings">Loading...</div>
@@ -3865,7 +3891,7 @@ async function renderSettingsPage(container) {
             <h4>Management IP Prefixes</h4>
             <p class="settings-note">Only learn device IPs that match these CIDR prefixes. Filters out unreliable airMAX IPs. Leave empty to learn all IPs.</p>
             <div class="form-group">
-              <label>Allowed Prefixes <small>(one CIDR per line)</small></label>
+              <label for="settMgmtPrefixes">Allowed Prefixes <small>(one CIDR per line)</small></label>
               <textarea id="settMgmtPrefixes" rows="3" class="prefix-list" placeholder="172.24.0.0/16&#10;10.0.0.0/8">${parsePrefixesForDisplay(settings.management_prefixes)}</textarea>
             </div>
           </div>
@@ -3875,11 +3901,11 @@ async function renderSettingsPage(container) {
             <p class="settings-note">Controls when WaveControl flags <b>High channel interference</b> in Quality → Issues Queue. Values are percentages (0-100) based on Wave airtime utilization.</p>
             <div class="form-grid">
               <div class="form-group">
-                <label>Interference warning (%)</label>
+                <label for="settInterferenceWarnPct">Interference warning (%)</label>
                 <input id="settInterferenceWarnPct" type="number" min="0" max="100" step="0.1" value="${settings.interference_warning_pct || DEFAULT_INTERFERENCE_THRESHOLDS.warning}" />
               </div>
               <div class="form-group">
-                <label>Interference critical (%)</label>
+                <label for="settInterferenceCritPct">Interference critical (%)</label>
                 <input id="settInterferenceCritPct" type="number" min="0" max="100" step="0.1" value="${settings.interference_critical_pct || DEFAULT_INTERFERENCE_THRESHOLDS.critical}" />
               </div>
             </div>
@@ -3890,11 +3916,11 @@ async function renderSettingsPage(container) {
             <p class="settings-note">Thresholds used when generating engineering reports.</p>
             <div class="form-grid">
               <div class="form-group">
-                <label>Chain imbalance threshold (dB)</label>
+                <label for="settChainThresholdDb">Chain imbalance threshold (dB)</label>
                 <input id="settChainThresholdDb" type="number" min="1" max="40" step="1" value="${settings.chain_imbalance_threshold_db || 5}" />
               </div>
               <div class="form-group">
-                <label>RX level mismatch threshold (dB)</label>
+                <label for="settRxMismatchThresholdDb">RX level mismatch threshold (dB)</label>
                 <input id="settRxMismatchThresholdDb" type="number" min="1" max="40" step="1" value="${settings.rx_mismatch_threshold_db || 8}" />
               </div>
             </div>
@@ -3909,6 +3935,7 @@ async function renderSettingsPage(container) {
       </div>
     `
     
+    setupSettingsToolbar(content)
     // Load dynamic config sections
     loadPollerSettings()
     loadBulkOpsSettings()
@@ -4048,11 +4075,12 @@ async function renderSettingsPage(container) {
         showToast('Failed: ' + e.message, 'error')
       } finally {
         btn.disabled = false
-        btn.textContent = 'Save Settings'
+        btn.textContent = 'Save settings'
       }
     })
   } catch (e) {
-    document.getElementById('settingsContent').innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
+    const content = document.getElementById('settingsContent')
+    if (content) content.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
   }
 }
 
@@ -4067,20 +4095,20 @@ async function loadPollerSettings() {
     container.innerHTML = `
       <div class="form-row">
         <div class="form-group">
-          <label>Poll Interval <small>(10-300 sec)</small></label>
+          <label for="pollerInterval">Poll Interval <small>(10-300 sec)</small></label>
           <input type="number" id="pollerInterval" value="${config.poll_interval || 30}" min="10" max="300" />
         </div>
         <div class="form-group">
-          <label>APs per Worker <small>(5-100)</small></label>
+          <label for="pollerApsPerWorker">APs per Worker <small>(5-100)</small></label>
           <input type="number" id="pollerApsPerWorker" value="${config.aps_per_worker || 30}" min="5" max="100" />
         </div>
         <div class="form-group">
-          <label>Worker Threads <small>(read-only)</small></label>
+          <label for="pollerWorkerCount">Worker Threads <small>(read-only)</small></label>
           <input type="number" id="pollerWorkerCount" value="${config.worker_count || 50}" disabled />
         </div>
       </div>
       <div class="settings-actions">
-        <button class="btn btn-secondary" id="savePollerConfig">Save Poller Settings</button>
+        <button class="btn btn-secondary" id="savePollerConfig">Save poller settings</button>
         <span id="pollerSaved" class="save-indicator hidden">Saved</span>
       </div>
     `
@@ -4105,7 +4133,7 @@ async function loadPollerSettings() {
         showToast('Failed: ' + e.message, 'error')
       } finally {
         btn.disabled = false
-        btn.textContent = 'Save Poller Settings'
+        btn.textContent = 'Save poller settings'
       }
     })
   } catch (e) {
@@ -4124,34 +4152,34 @@ async function loadBulkOpsSettings() {
     container.innerHTML = `
       <div class="form-row">
         <div class="form-group">
-          <label>Global Concurrent <small>(1-100)</small></label>
+          <label for="bulkMaxGlobal">Global Concurrent <small>(1-100)</small></label>
           <input type="number" id="bulkMaxGlobal" value="${config.max_global_concurrent || 10}" min="1" max="100" />
         </div>
         <div class="form-group">
-          <label>Per Job <small>(1-50)</small></label>
+          <label for="bulkMaxPerJob">Per Job <small>(1-50)</small></label>
           <input type="number" id="bulkMaxPerJob" value="${config.max_per_job || 5}" min="1" max="50" />
         </div>
         <div class="form-group">
-          <label>Per AP Fanout <small>(1-20)</small></label>
+          <label for="bulkMaxPerAP">Per AP Fanout <small>(1-20)</small></label>
           <input type="number" id="bulkMaxPerAP" value="${config.max_per_ap || 3}" min="1" max="20" />
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label>Max Retries <small>(0-10)</small></label>
+          <label for="bulkMaxRetries">Max Retries <small>(0-10)</small></label>
           <input type="number" id="bulkMaxRetries" value="${config.max_retries || 3}" min="0" max="10" />
         </div>
         <div class="form-group">
-          <label>Initial Backoff <small>(seconds)</small></label>
+          <label for="bulkInitBackoff">Initial Backoff <small>(seconds)</small></label>
           <input type="number" id="bulkInitBackoff" value="${(config.initial_backoff || 2000000000) / 1000000000}" min="1" max="30" />
         </div>
         <div class="form-group">
-          <label>Max Backoff <small>(seconds)</small></label>
+          <label for="bulkMaxBackoff">Max Backoff <small>(seconds)</small></label>
           <input type="number" id="bulkMaxBackoff" value="${(config.max_backoff || 60000000000) / 1000000000}" min="10" max="300" />
         </div>
       </div>
       <div class="settings-actions">
-        <button class="btn btn-secondary" id="saveBulkOps">Save Bulk Ops Settings</button>
+        <button class="btn btn-secondary" id="saveBulkOps">Save bulk settings</button>
         <span id="bulkOpsSaved" class="save-indicator hidden">Saved</span>
       </div>
     `
@@ -4181,7 +4209,7 @@ async function loadBulkOpsSettings() {
         showToast('Failed: ' + e.message, 'error')
       } finally {
         btn.disabled = false
-        btn.textContent = 'Save Bulk Ops Settings'
+        btn.textContent = 'Save bulk settings'
       }
     })
   } catch (e) {
@@ -4214,7 +4242,7 @@ async function loadTLSSettings() {
     container.innerHTML = `
       <div class="form-row">
         <div class="form-group" style="flex: 2">
-          <label>TLS Verification Mode</label>
+          <label for="tlsMode">TLS Verification Mode</label>
           <select id="tlsMode" class="select-full">
             <option value="insecure" ${mode === 'insecure' ? 'selected' : ''}>Insecure (Skip verification - legacy)</option>
             <option value="tofu" ${mode === 'tofu' ? 'selected' : ''}>TOFU (Trust-on-first-use, auto-pin)</option>
@@ -4248,7 +4276,7 @@ async function loadTLSSettings() {
       </div>
       
       <div class="settings-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-        <button class="btn btn-secondary" id="saveTLSMode">Save Mode</button>
+        <button class="btn btn-secondary" id="saveTLSMode">Save TLS mode</button>
         <button class="btn btn-secondary" id="bulkLearnCerts">
           Learn Missing Certs (${noCertCount})
         </button>
@@ -4276,7 +4304,7 @@ async function loadTLSSettings() {
         showToast('Failed: ' + e.message, 'error')
       } finally {
         btn.disabled = false
-        btn.textContent = 'Save Mode'
+        btn.textContent = 'Save TLS mode'
       }
     })
     
@@ -4569,9 +4597,9 @@ async function loadUserManagement() {
     
     container.innerHTML = `
       <div class="user-add-form">
-        <input type="text" id="newUsername" placeholder="Username" class="input-sm" />
-        <input type="password" id="newPassword" placeholder="Password" class="input-sm" />
-        <select id="newUserRole" class="select-sm">
+        <input type="text" id="newUsername" aria-label="New username" placeholder="Username" class="input-sm" />
+        <input type="password" id="newPassword" aria-label="New user password" placeholder="Password" autocomplete="new-password" class="input-sm" />
+        <select id="newUserRole" aria-label="New user role" class="select-sm">
           ${roles.map(r => `<option value="${escapeAttr(r.name)}" ${r.name === 'reader' ? 'selected' : ''}>${escapeHTML(r.name)}</option>`).join('')}
         </select>
         <button class="btn btn-primary btn-sm" id="addUserBtn">Add User</button>
@@ -4595,8 +4623,8 @@ async function loadUserManagement() {
                 <select class="select-sm user-role-select" data-id="${u.id}">
                   ${roles.map(r => `<option value="${escapeAttr(r.name)}" ${(u.roles || []).includes(r.name) ? 'selected' : ''}>${escapeHTML(r.name)}</option>`).join('')}
                 </select>
-                <button class="btn btn-sm btn-toggle-user" data-id="${u.id}" data-status="${u.status}">${u.status === 1 ? 'disable' : 'enable'}</button>
-                <button class="btn btn-sm btn-danger btn-delete-user" data-id="${u.id}">del</button>
+                <button class="btn btn-secondary btn-sm btn-toggle-user" data-id="${u.id}" data-status="${u.status}">${u.status === 1 ? 'Disable' : 'Enable'}</button>
+                <button class="btn btn-sm btn-danger btn-delete-user" data-id="${u.id}">Delete</button>
               </td>
             </tr>
           `).join('')}
@@ -4750,31 +4778,30 @@ async function loadSitesRegionsManager() {
             <input type="number" step="0.000001" id="newSiteLon" placeholder="Lon" class="input-sm" style="width: 120px;" />
             <button class="btn btn-sm btn-primary" id="addSiteBtn">Add Site</button>
           </div>
-          <table class="sr-table">
-            <thead><tr><th>Name</th><th>Region</th><th>Address</th><th>Lat</th><th>Lon</th><th>Tower H (m)</th><th>Devices</th><th></th></tr></thead>
-            <tbody>
-              ${(sites || []).length === 0 ? '<tr><td colspan="8" class="text-muted">No sites defined</td></tr>' : 
-                (sites || []).map(s => `
-                  <tr data-id="${s.id}">
-                    <td><input type="text" class="inline-edit site-name" value="${escapeAttr(s.name)}" /></td>
-                    <td>
-                      <select class="inline-edit site-region">
-                        <option value="">None</option>
-                        ${(regions || []).map(r => 
-                          `<option value="${r.id}" ${s.region_id === r.id ? 'selected' : ''}>${escapeHTML(r.name)}</option>`
-                        ).join('')}
-                      </select>
-                    </td>
-                    <td><input type="text" class="inline-edit site-address" value="${escapeAttr(s.address || '')}" /></td>
-                    <td><input type="number" step="0.000001" class="inline-edit site-lat" value="${escapeAttr(s.gps_lat ?? '')}" style="width: 120px;" /></td>
-                    <td><input type="number" step="0.000001" class="inline-edit site-lon" value="${escapeAttr(s.gps_lon ?? '')}" style="width: 120px;" /></td>
-                    <td><input type="number" step="0.1" class="inline-edit site-tower" value="${escapeAttr(s.tower_h_m ?? '')}" style="width: 110px;" /></td>
-                    <td>${s.device_count || 0}</td>
-                    <td><button class="btn btn-xs btn-danger delete-site" data-id="${s.id}">×</button></td>
-                  </tr>
-                `).join('')}
-            </tbody>
-          </table>
+          ${(sites || []).length === 0 ? '<p class="text-muted">No sites defined</p>' : `
+            <p class="settings-note">Changes to existing sites save automatically.</p>
+            ${sites.map(s => `
+              <div class="site-row" data-id="${s.id}">
+                <label>Name<input type="text" class="inline-edit site-name" value="${escapeAttr(s.name)}" /></label>
+                <label>Region
+                  <select class="inline-edit site-region">
+                    <option value="">None</option>
+                    ${(regions || []).map(r =>
+                      `<option value="${r.id}" ${s.region_id === r.id ? 'selected' : ''}>${escapeHTML(r.name)}</option>`
+                    ).join('')}
+                  </select>
+                </label>
+                <label>Address<input type="text" class="inline-edit site-address" value="${escapeAttr(s.address || '')}" /></label>
+                <label>Latitude<input type="number" step="0.000001" class="inline-edit site-lat" value="${escapeAttr(s.gps_lat ?? '')}" /></label>
+                <label>Longitude<input type="number" step="0.000001" class="inline-edit site-lon" value="${escapeAttr(s.gps_lon ?? '')}" /></label>
+                <label>Tower height (m)<input type="number" step="0.1" class="inline-edit site-tower" value="${escapeAttr(s.tower_h_m ?? '')}" /></label>
+                <div class="site-actions">
+                  <span>Devices <strong>${s.device_count || 0}</strong></span>
+                  <button class="btn btn-xs btn-danger delete-site" data-id="${s.id}">Delete site</button>
+                </div>
+              </div>
+            `).join('')}
+          `}
         </div>
         
         <div class="sr-content hidden" id="sr-assign">
@@ -4869,7 +4896,7 @@ async function loadSitesRegionsManager() {
     // Inline edit sites
     container.querySelectorAll('.site-name, .site-region, .site-address, .site-lat, .site-lon, .site-tower').forEach(input => {
       input.addEventListener('change', async () => {
-        const row = input.closest('tr')
+        const row = input.closest('.site-row')
         const id = row.dataset.id
         const name = row.querySelector('.site-name').value.trim()
         const regionId = row.querySelector('.site-region').value || null
