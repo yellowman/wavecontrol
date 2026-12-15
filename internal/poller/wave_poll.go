@@ -48,12 +48,12 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 				reason := "auth_failed"
 				p.logDebug("pollDeviceWave %s: Wave login denied (%v); marking unknown", job.IP, hs)
 				p.recordFailure(job.IP, false)
-				leftOnline := p.store.SetUnknownByMAC(job.MAC, job.IP, reason, fmt.Sprintf("wave auth failed: %v", hs))
+				_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, reason, fmt.Sprintf("wave auth failed: %v", hs), true)
 				p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 				if p.wsHub != nil {
 					p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": reason, "last_error": hs.Error()})
 				}
-				if leftOnline {
+				if changed {
 					p.updateChildrenStatus(job.DeviceID, "unknown")
 				}
 				return pollFailed
@@ -70,14 +70,14 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 		p.logDebug("pollDeviceWave %s: stats fetch failed: %v", job.IP, err)
 		// Device authenticated so it's reachable - mark as unknown, not offline
 		p.recordFailure(job.IP, false) // false = device responded (authenticated)
-		leftOnline := p.store.SetUnknownByMAC(job.MAC, job.IP, "stats_failed", fmt.Sprintf("stats failed: %v", err))
+		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, "stats_failed", fmt.Sprintf("stats failed: %v", err), true)
 		p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 		// Broadcast unknown status via WebSocket (device reachable but not responding properly)
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": "stats_failed", "last_error": err.Error()})
 		}
 		// Always update to "unknown" when device authenticated - it's clearly reachable
-		if leftOnline {
+		if changed {
 			p.updateChildrenStatus(job.DeviceID, "unknown")
 		}
 		return pollFailed // We authenticated, so it's a Wave device, but stats failed

@@ -656,8 +656,10 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		parentStats := a.Stats.GetByMAC(parentMACs[parentID])
-		if parentStats == nil {
+		var parentStats *stats.DeviceStats
+		if mac := parentMACs[parentID]; mac != "" {
+			parentStats = a.Stats.GetByMAC(mac)
+		} else {
 			parentStats = a.Stats.Get(parentIPs[parentID])
 		}
 		if parentStats == nil {
@@ -668,7 +670,10 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		ip := d["ip_address"].(string)
 		platform, _ := d["platform"].(string)
 		found := false
-		for _, peer := range parentStats.Peers {
+		for _, peer := range parentStats.CurrentPeers() {
+			if peer == nil {
+				continue
+			}
 			// peer.MAC from AP is authoritative - match on MAC first
 			matched := false
 			peerMAC := stats.NormalizeMAC(peer.MAC)
@@ -684,7 +689,9 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 				found = true
 				devices[i]["online"] = true
 				devices[i]["status"] = "online"
+				devices[i]["db_status"] = "online"
 				devices[i]["status_reason"] = ""
+				devices[i]["db_status_reason"] = ""
 				devices[i]["signal_level"] = getPeerSignal(peer)
 				devices[i]["signal_per_chain"] = getPeerSignalPerChain(peer)
 				devices[i]["distance"] = peer.Distance
@@ -786,18 +793,13 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		// STA not in parent's peer list - mark as offline (disconnected from AP)
 		if !found {
+			status, reason := stats.MissingPeerStatus(parentStats.Status)
 			devices[i]["online"] = false
-			// If the parent AP is online, we can definitively say the STA is offline (not associated)
-			if parentStats.Status == stats.StatusOnline {
-				devices[i]["status"] = "offline"
-				devices[i]["status_reason"] = "not_associated"
-			} else {
-				// Parent AP not online -> unknown
-				devices[i]["status"] = "unknown"
-				devices[i]["status_reason"] = fmt.Sprintf("parent_%s", parentStats.Status)
-			}
+			devices[i]["status"] = string(status)
+			devices[i]["db_status"] = string(status)
+			devices[i]["status_reason"] = reason
+			devices[i]["db_status_reason"] = reason
 		}
 	}
 

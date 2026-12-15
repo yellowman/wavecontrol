@@ -68,25 +68,6 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	p.logDebug("AirMAX %s: LoginWithCredentials returned err=%v", job.IP, err)
 
 	if err != nil {
-		// Capture previous in-memory status before we mutate it. This lets us reliably persist the
-		// offline-threshold transition (unknown -> offline) to the DB exactly once.
-		prevStatus := stats.StatusUnknown
-		if old := func() *stats.DeviceStats {
-			if s := p.store.GetByMAC(job.MAC); s != nil {
-				return s
-			}
-			return p.store.Get(job.IP)
-		}(); old != nil {
-			prevStatus = old.Status
-			if prevStatus == "" {
-				if old.Online {
-					prevStatus = stats.StatusOnline
-				} else {
-					prevStatus = stats.StatusUnknown
-				}
-			}
-		}
-
 		errStr := err.Error()
 		unreachable := isNetworkUnreachable(err)
 		status := p.getDeviceStatus(job.IP, unreachable)
@@ -94,23 +75,14 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		p.logDebug("AirMAX %s: auth failed: %v (errStr=%q, unreachable=%v, targetStatus=%s)", job.IP, err, errStr, unreachable, status)
 		p.recordFailure(job.IP, unreachable)
 		errMsg := fmt.Sprintf("airmax auth failed: %v", err)
-		leftOnline := false
-		if status == "offline" {
-			leftOnline = p.store.SetOfflineWithReasonByMAC(job.MAC, job.IP, reason, errMsg)
-			p.store.TrackStabilityStatus(job.IP, "", stats.StatusOffline, 0)
-		} else {
-			// Unknown until offline threshold is reached. If unreachable, do not advance LastSeen.
-			leftOnline = p.store.SetStatusByMAC(job.MAC, job.IP, stats.StatusUnknown, reason, errMsg, !unreachable)
-			p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
-		}
+		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.DeviceStatus(status), reason, errMsg, !unreachable)
+		p.store.TrackStabilityStatus(job.IP, "", stats.DeviceStatus(status), 0)
 		// Broadcast status via WebSocket
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": status, "db_status": status, "status_reason": reason, "last_error": err.Error()})
 		}
 
-		becameOffline := prevStatus != stats.StatusOffline && status == "offline"
-		if leftOnline || becameOffline || (!unreachable && status == "unknown") {
-			// Parent/child runtime state is memory/WebSocket-only.
+		if changed {
 			p.updateChildrenStatus(job.DeviceID, status)
 		}
 		return pollNotThisType // Auth failed - might not be AirMAX
@@ -125,14 +97,14 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		// Device authenticated so it's reachable - mark as unknown, not offline
 		p.recordFailure(job.IP, false) // false = device responded (authenticated)
 		errMsg := fmt.Sprintf("status failed: %v", err)
-		leftOnline := p.store.SetUnknownByMAC(job.MAC, job.IP, "status_failed", errMsg)
+		_, changed := p.store.SetStatusByMACChanged(job.MAC, job.IP, stats.StatusUnknown, "status_failed", errMsg, true)
 		p.store.TrackStabilityStatus(job.IP, "", stats.StatusUnknown, 0)
 		// Broadcast unknown status via WebSocket
 		if p.wsHub != nil {
 			p.wsHub.BroadcastStatsUpdate(int(job.DeviceID), job.MAC, job.IP, map[string]any{"online": false, "status": "unknown", "db_status": "unknown", "status_reason": "status_failed", "last_error": err.Error()})
 		}
 		// Always update to "unknown" when device authenticated - it's clearly reachable
-		if leftOnline {
+		if changed {
 			p.updateChildrenStatus(job.DeviceID, "unknown")
 		}
 		return pollFailed // Auth succeeded but status failed

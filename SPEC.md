@@ -2553,14 +2553,16 @@ Devices have three status states stored in the database `status` column:
 | Status    | Meaning                                           | UI Color |
 |-----------|---------------------------------------------------|----------|
 | `online`  | Device responding and providing stats             | Green    |
-| `unknown` | Device responded but couldn't get stats           | Yellow   |
+| `unknown` | No current reading, including an unavailable parent AP | Yellow   |
 | `offline` | Device unreachable after 3 consecutive failures   | Red      |
 
 #### Status Determination Rules
 
 **"online"**: Device successfully authenticated and returned statistics.
 
-**"unknown"**: Device responded in some way but we couldn't get stats:
+A station absent from a responding AP’s confirmed peer list is offline. If the AP is unavailable, its dependent stations are unknown. Keep the parent status in the reason. A cached peer list cannot establish a current association.
+
+An unknown status can also mean a device responded without providing usable statistics.
 - TCP connection established but auth failed (wrong credentials)
 - TCP RST received (port closed but host reachable)
 - HTTP error returned (device busy, API error)

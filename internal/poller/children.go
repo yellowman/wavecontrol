@@ -12,14 +12,9 @@ import (
 	"github.com/yellowman/wavecontrol/internal/websocket"
 )
 
-// updateChildrenStatus updates live status of all STAs associated with an AP.
-// PostgreSQL supplies stable identity/hierarchy only; operational status stays
-// in the in-memory stats store and is broadcast over WebSocket.
-func (p *Poller) updateChildrenStatus(apID int64, status string) {
-	reason := ""
-	if status != string(stats.StatusOnline) {
-		reason = "parent_" + status
-	}
+// A failed AP poll cannot establish the status of its dependent stations.
+func (p *Poller) updateChildrenStatus(apID int64, parentStatus string) {
+	status, reason := stats.MissingPeerStatus(stats.DeviceStatus(parentStatus))
 	rows, err := p.db.Query(`
 		SELECT id, COALESCE(lower(mac), ''), COALESCE(host(ip_address), ''), COALESCE(site_id, 0)
 		FROM devices
@@ -42,10 +37,10 @@ func (p *Poller) updateChildrenStatus(apID int64, status string) {
 			continue
 		}
 		p.store.BindIdentityByMAC(mac, ip, int(id), siteID)
-		p.store.SetStatusByMAC(mac, ip, stats.DeviceStatus(status), reason, "", false)
-		if p.wsHub != nil {
+		_, changed := p.store.SetStatusByMACChanged(mac, ip, status, reason, "", false)
+		if changed && p.wsHub != nil {
 			p.wsHub.BroadcastDeviceUpdate(int(id), ip, map[string]any{
-				"id": id, "status": status, "db_status": status, "status_reason": reason,
+				"id": id, "online": false, "status": status, "db_status": status, "status_reason": reason,
 			})
 		}
 		count++
@@ -493,7 +488,7 @@ func (p *Poller) markMissingSTAsOffline(apID int64, associatedMACs []string) {
 		_, changed := p.store.SetStatusByMACChanged(mac, ip, stats.StatusOffline, "not_associated", "", false)
 		if changed && p.wsHub != nil {
 			p.wsHub.BroadcastDeviceUpdate(int(id), ip, map[string]any{
-				"id": id, "status": "offline", "db_status": "offline", "status_reason": "not_associated",
+				"id": id, "online": false, "status": "offline", "db_status": "offline", "status_reason": "not_associated",
 			})
 		}
 	}

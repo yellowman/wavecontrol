@@ -41,6 +41,23 @@ func normalizeStatus(s DeviceStatus) DeviceStatus {
 	}
 }
 
+// MissingPeerStatus describes a station absent from a current peer list.
+// Only an online AP can confirm that the station is no longer associated.
+func MissingPeerStatus(parent DeviceStatus) (DeviceStatus, string) {
+	if parent == StatusOnline {
+		return StatusOffline, "not_associated"
+	}
+	return StatusUnknown, "parent_" + string(normalizeStatus(parent))
+}
+
+// CurrentPeers excludes a previous successful poll retained for diagnostics.
+func (d *DeviceStats) CurrentPeers() []*PeerStats {
+	if d == nil || d.Status != StatusOnline {
+		return nil
+	}
+	return d.Peers
+}
+
 // Store holds real-time device statistics in memory
 type Store struct {
 	mu      sync.RWMutex
