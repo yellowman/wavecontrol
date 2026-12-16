@@ -1,11 +1,11 @@
-import { api, auth, ws, sync } from './api.js?v=28'
+import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=26'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=81'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=82'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
 } from './virtual-integration.js?v=26'
@@ -2751,6 +2751,7 @@ function renderActiveAlerts(alerts, canEdit) {
               <div class="alert-card-actions">
                 ${status === 'active' ? `<button class="btn btn-sm btn-secondary" data-alert-action="ack" data-alert-id="${a.id}">Ack</button>` : ''}
                 ${status !== 'resolved' ? `<button class="btn btn-sm btn-primary" data-alert-action="resolve" data-alert-id="${a.id}">Resolve</button>` : ''}
+                <button type="button" class="btn btn-sm btn-danger" data-alert-action="delete" data-alert-id="${a.id}" aria-label="Delete alert #${a.id}">Delete alert</button>
               </div>
             ` : ''}
           </div>
@@ -2802,7 +2803,7 @@ function renderAlertRuleTable(rules, canEdit) {
                   <td class="alert-rule-actions">
                     <button class="btn btn-sm btn-secondary" data-alert-rule-edit="${r.id}">Edit</button>
                     <button class="btn btn-sm btn-secondary" data-alert-rule-copy="${r.id}">Copy</button>
-                    <button class="btn btn-sm btn-danger" data-alert-rule-delete="${r.id}">Delete</button>
+                    <button class="btn btn-sm btn-danger" data-alert-rule-delete="${r.id}">Delete rule</button>
                   </td>
                 ` : ''}
               </tr>
@@ -3065,12 +3066,22 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
     btn.addEventListener('click', async () => {
       const id = parseInt(btn.dataset.alertId, 10)
       const action = btn.dataset.alertAction
-      if (!Number.isFinite(id)) return
+      if (!Number.isSafeInteger(id) || id <= 0) return
+      if (action === 'delete') {
+        const message = btn.closest('.alert-card')?.querySelector('.alert-message')?.textContent
+        const confirmed = await showConfirmDialog(
+          'This permanently removes the alert and its delivery history. No recovery message will be sent. The rule can trigger again.',
+          { title: 'Delete this alert?', eyebrow: `Alert #${id}`, tone: 'danger', confirmText: 'Delete alert', calloutTitle: message || 'Remove this one alert' }
+        )
+        if (!confirmed || !btn.isConnected) return
+      }
       btn.disabled = true
       try {
         if (action === 'ack') await api.acknowledgeAlert(id)
-        if (action === 'resolve') await api.resolveAlert(id)
-        showToast(action === 'ack' ? 'Alert acknowledged' : 'Alert resolved', 'success')
+        else if (action === 'resolve') await api.resolveAlert(id)
+        else if (action === 'delete') await api.deleteAlert(id)
+        else return
+        showToast({ack: 'Alert acknowledged', resolve: 'Alert resolved', delete: 'Alert deleted'}[action], 'success')
         await refreshAlertNavBadge()
         renderAlertsPage(container)
       } catch (e) {

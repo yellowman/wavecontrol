@@ -407,6 +407,10 @@ export const api = {
     return request('POST', `/alerts/${id}/acknowledge`)
   },
 
+  async deleteAlert(id) {
+    return request('DELETE', `/alerts/${id}`)
+  },
+
   async resolveAlert(id) {
     return request('POST', `/alerts/${id}/resolve`)
   },

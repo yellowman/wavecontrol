@@ -5416,6 +5416,8 @@ func decodeAlertRulePatch(raw map[string]json.RawMessage, base alerting.Rule) (a
 
 func writeAlertManagerError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, alerting.ErrDeliveryInProgress):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, alerting.ErrNotFound):
 		http.Error(w, "not found", http.StatusNotFound)
 	case strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "must") ||
@@ -5540,6 +5542,22 @@ func (a *API) AcknowledgeAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Alerts.AcknowledgeAlert(alertID, int(claims.UserID)); err != nil {
+		writeAlertManagerError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (a *API) DeleteAlert(w http.ResponseWriter, r *http.Request) {
+	if !a.requireEdit(w, r) {
+		return
+	}
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid alert id", http.StatusBadRequest)
+		return
+	}
+	if err := a.Alerts.DeleteAlert(r.Context(), id); err != nil {
 		writeAlertManagerError(w, err)
 		return
 	}

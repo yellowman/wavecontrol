@@ -1099,6 +1099,7 @@ func buildRouter(db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwServic
 
 			// Alerts
 			priv.Get("/alerts", api.ListAlerts)
+			priv.Delete("/alerts/{id}", api.DeleteAlert)
 			priv.Post("/alerts/{id}/acknowledge", api.AcknowledgeAlert)
 			priv.Post("/alerts/{id}/resolve", api.ResolveAlert)
 

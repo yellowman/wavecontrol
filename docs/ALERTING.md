@@ -28,6 +28,7 @@ An occurrence never repeats while it remains active or acknowledged. It resolves
 
 - **Acknowledge** means an operator has seen the occurrence. Evaluation continues and the occurrence still resolves automatically when the condition clears.
 - **Resolve** closes the current occurrence immediately. It does not disable the rule. If the condition is still bad, WaveControl starts a fresh persistence window and may open another occurrence after both persistence and cooldown permit it.
+- **Delete** permanently removes the selected alert and its delivery history after confirmation. It sends no recovery message. The rule stays configured and can trigger again. If a notification is being sent, wait for it to finish before deleting the alert.
 - **Disable/silence device alerting** resolves current occurrences for that device and clears their evaluation state.
 - **Edit, disable, or delete a rule** resolves occurrences created by the old rule definition so stale state cannot leak into the replacement definition.
 

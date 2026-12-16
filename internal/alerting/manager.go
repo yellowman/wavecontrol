@@ -48,6 +48,7 @@ const (
 )
 
 var ErrNotFound = errors.New("not found")
+var ErrDeliveryInProgress = errors.New("a notification is being sent, try again shortly")
 
 type Rule struct {
 	ID               int       `json:"id"`
@@ -1390,6 +1391,59 @@ func (m *Manager) AcknowledgeAlert(alertID, userID int) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteAlert removes a single occurrence, including its outbox rows via the
+// foreign key. Deletion is not a recovery and must not send a clear message.
+func (m *Manager) DeleteAlert(ctx context.Context, alertID int) error {
+	m.evaluationMu.Lock()
+	defer m.evaluationMu.Unlock()
+	tx, err := m.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Notification workers lock the alert when claiming a delivery. Check
+	// again after taking this lock so an in-flight send keeps its history.
+	var ruleID, deviceID sql.NullInt64
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT rule_id, device_id, status FROM alerts WHERE id=$1 FOR UPDATE`, alertID).Scan(&ruleID, &deviceID, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var sending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM alert_notification_outbox WHERE alert_id=$1 AND status='sending')`, alertID).Scan(&sending); err != nil {
+		return err
+	}
+	if sending {
+		return ErrDeliveryInProgress
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM alerts WHERE id=$1`, alertID); err != nil {
+		return err
+	}
+	clearState := ruleID.Valid && deviceID.Valid && (status == "active" || status == "acknowledged")
+	if clearState {
+		if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (
+			SELECT 1 FROM alerts WHERE rule_id=$1 AND device_id=$2 AND status IN ('active','acknowledged')
+		)`, ruleID.Int64, deviceID.Int64).Scan(&clearState); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if clearState {
+		// Preserve the live cooldown. An ongoing condition must satisfy
+		// the configured duration again before another occurrence opens.
+		m.mu.Lock()
+		delete(m.states, stateKey(int(ruleID.Int64), int(deviceID.Int64)))
+		m.mu.Unlock()
 	}
 	return nil
 }
