@@ -2468,7 +2468,7 @@ function alertMetricMeta(metric) {
   return ALERT_METRIC_OPTIONS.find(m => m.value === metric) || { value: metric, label: metric, unit: '' }
 }
 
-function alertOption(value, label, current) {
+function selectOption(value, label, current) {
   return `<option value="${escapeAttr(value)}" ${String(value) === String(current) ? 'selected' : ''}>${escapeHTML(label)}</option>`
 }
 
@@ -2712,23 +2712,23 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
         <div class="form-group">
           <label for="alertScope">Scope</label>
           <select id="alertScope" ${canEdit ? '' : 'disabled'}>
-            ${alertOption('all', 'All devices', r.scope || 'all')}
-            ${alertOption('site', 'Site', r.scope || 'all')}
-            ${alertOption('device', 'Single device', r.scope || 'all')}
+            ${selectOption('all', 'All devices', r.scope || 'all')}
+            ${selectOption('site', 'Site', r.scope || 'all')}
+            ${selectOption('device', 'Single device', r.scope || 'all')}
           </select>
         </div>
         <div class="form-group alert-scope-site ${r.scope === 'site' ? '' : 'hidden'}">
           <label for="alertScopeSite">Site</label>
           <select id="alertScopeSite" ${canEdit ? '' : 'disabled'}>
             <option value="">Select site...</option>
-            ${sortedSites.map(site => alertOption(site.id, site.name || `Site ${site.id}`, r.scope === 'site' ? r.scope_id : '')).join('')}
+            ${sortedSites.map(site => selectOption(site.id, site.name || `Site ${site.id}`, r.scope === 'site' ? r.scope_id : '')).join('')}
           </select>
         </div>
         <div class="form-group alert-scope-device ${r.scope === 'device' ? '' : 'hidden'}">
           <label for="alertScopeDevice">Device</label>
           <select id="alertScopeDevice" ${canEdit ? '' : 'disabled'}>
             <option value="">Select device...</option>
-            ${sortedDevices.map(dev => alertOption(dev.id, `${dev.hostname || dev.ip_address || dev.mac || `Device ${dev.id}`} · ${dev.ip_address || dev.mac || ''}`, r.scope === 'device' ? r.scope_id : '')).join('')}
+            ${sortedDevices.map(dev => selectOption(dev.id, `${dev.hostname || dev.ip_address || dev.mac || `Device ${dev.id}`} · ${dev.ip_address || dev.mac || ''}`, r.scope === 'device' ? r.scope_id : '')).join('')}
           </select>
         </div>
       </div>
@@ -2737,9 +2737,9 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
         <div class="form-group">
           <label for="alertTargetRole">Target devices</label>
           <select id="alertTargetRole" ${canEdit ? '' : 'disabled'}>
-            ${alertOption('all', 'All roles', r.target_role || 'all')}
-            ${alertOption('ap', 'APs only', r.target_role || 'all')}
-            ${alertOption('sta', 'STAs only', r.target_role || 'all')}
+            ${selectOption('all', 'All roles', r.target_role || 'all')}
+            ${selectOption('ap', 'APs only', r.target_role || 'all')}
+            ${selectOption('sta', 'STAs only', r.target_role || 'all')}
           </select>
         </div>
         <div class="form-group compact-check flex-2">
@@ -2755,14 +2755,14 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
         <div class="form-group flex-2">
           <label for="alertMetric">Metric</label>
           <select id="alertMetric" ${canEdit ? '' : 'disabled'}>
-            ${ALERT_METRIC_OPTIONS.map(opt => alertOption(opt.value, `${opt.label}${opt.unit ? ` (${opt.unit})` : ''}`, r.metric)).join('')}
+            ${ALERT_METRIC_OPTIONS.map(opt => selectOption(opt.value, `${opt.label}${opt.unit ? ` (${opt.unit})` : ''}`, r.metric)).join('')}
           </select>
           <small class="field-help" id="alertMetricHelp">${escapeHTML(metric.help || '')}</small>
         </div>
         <div class="form-group small-field">
           <label for="alertOperator">Operator</label>
           <select id="alertOperator" ${canEdit ? '' : 'disabled'}>
-            ${ALERT_OPERATOR_OPTIONS.map(opt => alertOption(opt.value, opt.label, r.operator)).join('')}
+            ${ALERT_OPERATOR_OPTIONS.map(opt => selectOption(opt.value, opt.label, r.operator)).join('')}
           </select>
         </div>
         <div class="form-group small-field">
@@ -2785,10 +2785,10 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
         <div class="form-group">
           <label for="alertSeverity">Severity</label>
           <select id="alertSeverity" ${canEdit ? '' : 'disabled'}>
-            ${alertOption('auto', 'Automatic from metric value', r.severity || 'auto')}
-            ${alertOption('info', 'Info', r.severity || 'auto')}
-            ${alertOption('warning', 'Warning', r.severity || 'auto')}
-            ${alertOption('critical', 'Critical', r.severity || 'auto')}
+            ${selectOption('auto', 'Automatic from metric value', r.severity || 'auto')}
+            ${selectOption('info', 'Info', r.severity || 'auto')}
+            ${selectOption('warning', 'Warning', r.severity || 'auto')}
+            ${selectOption('critical', 'Critical', r.severity || 'auto')}
           </select>
           <small class="field-help">In sysmon-web, only critical alerts sound an alarm.</small>
         </div>
@@ -3141,6 +3141,27 @@ function setupAdminTree(toolbar) {
   toolbar.appendChild(toggle)
 }
 
+// Keep forms and filters mounted when switching between sections of a page.
+function setupAdminViews(page, onSelect) {
+  setupAdminTree(page.querySelector('.admin-toolbar'))
+  const buttons = [...page.querySelectorAll('[data-admin-view]')]
+  const panels = page.querySelectorAll('[data-admin-panel]')
+  function select(view) {
+    if (!page.isConnected || !buttons.some(b => b.dataset.adminView === view)) return
+    const previous = page.dataset.view
+    page.dataset.view = view
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.adminView === view))
+    for (const panel of panels) {
+      panel.classList.toggle('hidden', !panel.dataset.adminPanel.split(' ').includes(view))
+    }
+    window.scrollTo(0, 0)
+    if (view !== previous) onSelect(view, previous)
+  }
+  for (const button of buttons) button.addEventListener('click', () => select(button.dataset.adminView))
+  select(buttons[0].dataset.adminView)
+  return select
+}
+
 function alertPanel(view, alerts, rules, summary, sites, channels) {
   const canEdit = canEditFleet()
   const canAdmin = store.user?.roles?.includes('administrator')
@@ -3178,7 +3199,7 @@ function alertPanel(view, alerts, rules, summary, sites, channels) {
   return `<div class="alert-section-header">
     <h4>${history ? 'Alert history' : 'Open alerts'} <small>${limited && alerts.length ? 'Latest ' : ''}${alerts.length}</small></h4>
     <label class="alert-inline-controls">Show
-      <select id="alertStatusFilter">${filters.map(([key, label]) => alertOption(key, label, alertStatusFilter)).join('')}</select>
+      <select id="alertStatusFilter">${filters.map(([key, label]) => selectOption(key, label, alertStatusFilter)).join('')}</select>
     </label>
   </div>
   ${renderActiveAlerts(alerts, canEdit)}`
@@ -9644,35 +9665,35 @@ const REPORT_TYPE_META = Object.freeze({
   health: {
     title: 'Network Health',
     shortTitle: 'Health',
-    description: 'Availability, link quality, system pressure, stability, firmware spread, and ranked operational exceptions.',
+    description: 'Availability, signal quality, CPU usage, reboots and unstable links.',
     caption: 'Operational snapshot',
     tone: 'health'
   },
   inventory: {
     title: 'Device Inventory',
     shortTitle: 'Inventory',
-    description: 'Authoritative AP and STA inventory with status, platform, firmware, site placement, and parent relationships.',
+    description: 'Devices, models, firmware versions, sites and parent APs.',
     caption: 'Asset snapshot',
     tone: 'inventory'
   },
   performance: {
     title: 'Performance Summary',
     shortTitle: 'Performance',
-    description: 'Aggregate throughput history, radio metrics, signal distribution, capacity risk, and metric-coverage gaps.',
+    description: 'Throughput, signal distribution and links with limited capacity.',
     caption: 'Performance snapshot',
     tone: 'performance'
   },
   chain: {
     title: 'Chain Imbalance',
     shortTitle: 'Chain imbalance',
-    description: 'Ranked device and peer-side chain spread above the configured imbalance threshold.',
+    description: 'Radios with a difference between chains above the configured threshold.',
     caption: 'RF diagnostic',
     tone: 'chain'
   },
   rx_mismatch: {
     title: 'RX Level Mismatch',
     shortTitle: 'RX mismatch',
-    description: 'Links where the AP-side and STA-side receive levels disagree beyond the configured threshold.',
+    description: 'Links with a large difference between the AP and station receive levels.',
     caption: 'Link diagnostic',
     tone: 'rx'
   }
@@ -9930,80 +9951,48 @@ function renderReportsPage(container) {
   reportPageState.compareMode = false
   reportPageState.selectedIds.clear()
   const canEdit = canEditFleet()
-  const typeCards = Object.entries(REPORT_TYPE_META).map(([type, meta]) => `
-    <button type="button" class="report-type-card ${type === reportPageState.selectedType ? 'selected' : ''}" data-report-type="${escapeAttr(type)}" aria-pressed="${type === reportPageState.selectedType}">
-      <span class="report-type-icon report-type-icon-${escapeAttr(meta.tone)}">${reportIcon(type)}</span>
-      <span class="report-type-copy">
-        <span class="report-type-caption">${escapeHTML(meta.caption)}</span>
-        <strong>${escapeHTML(meta.title)}</strong>
-        <span>${escapeHTML(meta.description)}</span>
-      </span>
-      <span class="report-type-check" aria-hidden="true">✓</span>
-    </button>
-  `).join('')
-
   container.innerHTML = `
-    <div class="page page-reports">
-      <section class="reports-hero">
-        <div class="reports-hero-copy">
-          <span class="page-eyebrow">Reports & diagnostics</span>
-          <h2>Network intelligence snapshots</h2>
-          <p>Generate durable, versioned snapshots for operations, troubleshooting, inventory control, and before/after comparison. Saved reports never silently substitute current data.</p>
-        </div>
-        <div class="reports-hero-status">
-          <span class="reports-live-dot"></span>
-          <div><strong>Snapshot engine v2</strong><span>Authoritative inventory + captured metrics</span></div>
-        </div>
-      </section>
-
-      <section class="report-generator-card">
-        <div class="report-generator-heading">
-          <div>
-            <span class="section-eyebrow">Create a report</span>
-            <h3>Choose the question you need answered</h3>
-          </div>
-          ${canEdit ? '' : '<span class="report-permission-note">Viewer access · generation requires Editor</span>'}
-        </div>
-        <div class="report-type-grid">${typeCards}</div>
-        <div class="report-generator-footer">
-          <div id="reportSelectionSummary" class="report-selection-summary"></div>
-          <button type="button" class="btn btn-primary report-generate-button" id="btnGenerateReport" ${canEdit ? '' : 'disabled'}>
-            <span class="report-button-icon">${reportIcon(reportPageState.selectedType)}</span>
-            <span class="report-generate-label">Generate ${escapeHTML(reportMeta(reportPageState.selectedType).shortTitle)} snapshot</span>
-          </button>
-        </div>
-      </section>
-
-      <section class="reports-history-card">
-        <div class="reports-history-heading">
-          <div>
-            <span class="section-eyebrow">Saved snapshots</span>
-            <h3>Report history</h3>
-            <p id="reportHistoryCount">Loading saved reports…</p>
-          </div>
-          <div class="reports-history-actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="btnToggleCompare">${reportIcon('compare')} Compare</button>
-            <button type="button" class="btn btn-secondary btn-sm btn-icon-label" id="btnRefreshReports" title="Refresh report history">${reportIcon('refresh')} Refresh</button>
-          </div>
-        </div>
-        <div class="reports-history-toolbar">
-          <label class="report-search-field">
-            ${reportIcon('search')}
-            <span class="sr-only">Search reports</span>
-            <input type="search" id="reportSearch" placeholder="Search type, creator, date, or ID" value="${escapeAttr(reportPageState.search)}" autocomplete="off">
-          </label>
-          <label class="report-filter-field">
-            <span>Type</span>
-            <select id="reportTypeFilter">
-              <option value="all">All reports</option>
-              ${Object.entries(REPORT_TYPE_META).map(([type, meta]) => `<option value="${escapeAttr(type)}" ${reportPageState.typeFilter === type ? 'selected' : ''}>${escapeHTML(meta.title)}</option>`).join('')}
+    <div class="page page-reports admin-page">
+      <div class="admin-toolbar">
+        <h3>Reports</h3>
+        <nav class="section-menu" aria-label="Report sections">
+          <button type="button" data-admin-view="history">Saved reports</button>
+          <button type="button" data-admin-view="compare" id="btnToggleCompare">Compare</button>
+          ${canEdit ? '<button type="button" data-admin-view="create">New report</button>' : ''}
+        </nav>
+        <button type="button" class="btn btn-primary hidden" data-admin-panel="compare" id="btnCompareSelected" disabled>Compare selected</button>
+      </div>
+      <section class="admin-content" data-admin-panel="history compare">
+        <div class="admin-subhead">
+          <h4>Report history <small id="reportHistoryCount" role="status">Loading…</small></h4>
+          <div class="admin-actions">
+            <input type="search" id="reportSearch" aria-label="Search reports" placeholder="Search type, creator, date or ID" value="${escapeAttr(reportPageState.search)}" autocomplete="off">
+            <select id="reportTypeFilter" aria-label="Report type">
+              <option value="all">All report types</option>
+              ${Object.entries(REPORT_TYPE_META).map(([type, meta]) => selectOption(type, meta.title, reportPageState.typeFilter)).join('')}
             </select>
-          </label>
+            <button type="button" class="btn btn-secondary" id="btnRefreshReports">Refresh</button>
+          </div>
         </div>
-        <div id="reportsList" class="reports-list" aria-live="polite">
-          <div class="report-list-loading"><span class="report-loading-ring"></span><span>Loading saved reports…</span></div>
-        </div>
+        <div id="reportsList" class="reports-list" aria-live="polite"></div>
       </section>
+      ${canEdit ? `
+        <section class="admin-content hidden" data-admin-panel="create">
+          <div class="admin-subhead">
+            <h4>New report</h4>
+            <button type="button" class="btn btn-primary report-generate-button" id="btnGenerateReport">
+              <span class="report-button-icon"></span><span class="report-generate-label">Generate report</span>
+            </button>
+          </div>
+          <div class="report-type-grid" role="group" aria-label="Choose a report type">
+            ${Object.entries(REPORT_TYPE_META).map(([type, meta]) => `
+              <button type="button" class="report-type-card" data-report-type="${type}">
+                <span class="report-type-icon report-type-icon-${meta.tone}">${reportIcon(type)}</span>
+                <span class="report-type-copy"><strong>${escapeHTML(meta.title)}</strong>${escapeHTML(meta.description)}</span>
+                <span class="report-type-check" aria-hidden="true">✓</span>
+              </button>`).join('')}
+          </div>
+        </section>` : ''}
 
       <div id="reportViewerModal" class="modal hidden report-viewer-modal" data-modal-backdrop="static">
         <div class="modal-content modal-xwide report-viewer-shell">
@@ -10027,13 +10016,20 @@ function renderReportsPage(container) {
     </div>
   `
 
+  const page = container.querySelector('.page-reports')
+  const selectView = setupAdminViews(page, (view, previous) => {
+    reportPageState.compareMode = view === 'compare'
+    reportPageState.selectedIds.clear()
+    if (previous && view !== 'create') renderReportsHistory()
+  })
   updateReportSelectionUI(reportPageState.selectedType)
+  setReportGenerationBusy(reportPageState.loading)
 
   container.querySelectorAll('[data-report-type]').forEach(card => {
     card.addEventListener('click', () => updateReportSelectionUI(card.dataset.reportType))
   })
 
-  container.querySelector('#btnGenerateReport')?.addEventListener('click', generateSelectedReport)
+  container.querySelector('#btnGenerateReport')?.addEventListener('click', () => generateSelectedReport(page, selectView))
   container.querySelector('#reportSearch')?.addEventListener('input', event => {
     reportPageState.search = event.target.value || ''
     renderReportsHistory()
@@ -10042,7 +10038,7 @@ function renderReportsPage(container) {
     reportPageState.typeFilter = event.target.value || 'all'
     renderReportsHistory()
   })
-  container.querySelector('#btnToggleCompare')?.addEventListener('click', toggleReportCompareMode)
+  container.querySelector('#btnCompareSelected').addEventListener('click', compareSelectedReports)
   container.querySelector('#btnRefreshReports')?.addEventListener('click', () => loadReportsList({ announce: true }))
   container.querySelector('#reportPrintButton')?.addEventListener('click', () => window.print())
 
@@ -10058,14 +10054,12 @@ function updateReportSelectionUI(type) {
     card.setAttribute('aria-pressed', String(selected))
   })
   const meta = reportMeta(type)
-  const summary = document.getElementById('reportSelectionSummary')
-  if (summary) summary.innerHTML = `${reportIcon(type)}<span><strong>${escapeHTML(meta.title)}</strong><small>${escapeHTML(meta.description)}</small></span>`
   const button = document.getElementById('btnGenerateReport')
   if (button && !reportPageState.loading) {
     const icon = button.querySelector('.report-button-icon')
     const label = button.querySelector('.report-generate-label')
     if (icon) icon.innerHTML = reportIcon(type)
-    if (label) label.textContent = `Generate ${meta.shortTitle} snapshot`
+    if (label) label.textContent = `Generate ${meta.shortTitle} report`
   }
 }
 
@@ -10079,21 +10073,24 @@ function setReportGenerationBusy(busy) {
   const label = button.querySelector('.report-generate-label')
   if (busy) {
     if (icon) icon.innerHTML = '<span class="report-loading-ring report-loading-ring-sm"></span>'
-    if (label) label.textContent = 'Capturing snapshot…'
+    if (label) label.textContent = 'Generating…'
   } else {
     updateReportSelectionUI(reportPageState.selectedType)
   }
 }
 
-async function generateSelectedReport() {
+async function generateSelectedReport(page, selectView) {
   if (!canEditFleet() || reportPageState.loading) return
   const type = reportPageState.selectedType
   const meta = reportMeta(type)
   setReportGenerationBusy(true)
   try {
     const result = await api.generateReport(type)
-    showToast(`${meta.title} snapshot generated`, 'success')
+    showToast(`${meta.title} report saved`, 'success')
+    if (!page.isConnected) return
     await loadReportsList()
+    if (!page.isConnected || page.dataset.view !== 'create') return
+    selectView('history')
     if (result?.report_id) await openReportById(result.report_id)
   } catch (error) {
     showToast(`Report generation failed: ${error.message}`, 'error')
@@ -10102,18 +10099,22 @@ async function generateSelectedReport() {
   }
 }
 
+let reportRequest = 0
 async function loadReportsList(options = {}) {
   const list = document.getElementById('reportsList')
   if (!list) return
+  const request = ++reportRequest
   list.innerHTML = '<div class="report-list-loading"><span class="report-loading-ring"></span><span>Loading saved reports…</span></div>'
   try {
     const reports = await api.listReports({ limit: 200 })
+    if (!list.isConnected || request !== reportRequest) return
     reportPageState.reports = Array.isArray(reports) ? reports : []
     const validIds = new Set(reportPageState.reports.map(report => Number(report.id)))
     reportPageState.selectedIds = new Set([...reportPageState.selectedIds].filter(id => validIds.has(id)))
     renderReportsHistory()
     if (options.announce) showToast('Report history refreshed', 'success')
   } catch (error) {
+    if (!list.isConnected || request !== reportRequest) return
     reportPageState.reports = []
     list.innerHTML = `
       <div class="report-list-error">
@@ -10153,38 +10154,30 @@ function renderReportsHistory() {
   const count = document.getElementById('reportHistoryCount')
   if (count) {
     const filterSuffix = reports.length !== total ? ` · ${reports.length} shown` : ''
-    count.textContent = `${total.toLocaleString()} saved snapshot${total === 1 ? '' : 's'}${filterSuffix}`
-  }
-
-  const compareToggle = document.getElementById('btnToggleCompare')
-  if (compareToggle) {
-    compareToggle.classList.toggle('active', reportPageState.compareMode)
-    compareToggle.innerHTML = `${reportIcon('compare')} ${reportPageState.compareMode ? 'Exit compare' : 'Compare'}`
-  }
-
-  if (total === 0) {
-    list.innerHTML = reportEmptyState('No saved reports yet', 'Choose a report type above and generate the first network snapshot.', 'health')
-    return
-  }
-  if (reports.length === 0) {
-    list.innerHTML = reportEmptyState('No matching reports', 'Clear the search or type filter to see other saved snapshots.', 'search')
-    return
+    count.textContent = `${total === 200 ? 'Latest ' : ''}${total.toLocaleString()} saved${filterSuffix}`
   }
 
   const selectedReports = reportPageState.reports.filter(report => reportPageState.selectedIds.has(Number(report.id)))
   const compareReady = selectedReports.length === 2 && selectedReports[0].type === selectedReports[1].type
+  const compare = document.getElementById('btnCompareSelected')
+  const comparing = compare.getAttribute('aria-busy') === 'true'
+  compare.disabled = !compareReady || comparing
+  compare.textContent = comparing ? 'Comparing…' : `Compare selected (${selectedReports.length}/2)`
+  if (total === 0) {
+    list.innerHTML = `<div class="empty-state">No saved reports.${canEditFleet() ? ' Choose New report to create one.' : ''}</div>`
+    return
+  }
+  const sameType = selectedReports[0]?.type
   const comparisonBar = reportPageState.compareMode ? `
     <div class="reports-compare-bar">
-      <div>
-        ${reportIcon('compare')}
-        <span><strong>${selectedReports.length}/2 selected</strong><small>${compareReady ? `${escapeHTML(reportMeta(selectedReports[0].type).title)} snapshots are ready to compare` : 'Select two snapshots of the same report type'}</small></span>
-      </div>
-      <button type="button" class="btn btn-primary btn-sm" id="btnCompareSelected" ${compareReady ? '' : 'disabled'}>Compare selected</button>
-    </div>
-  ` : ''
+      <strong>${compareReady ? 'Ready to compare' : selectedReports.length
+        ? `Select one more ${escapeHTML(reportMeta(sameType).title)} report`
+        : 'Select two reports of the same type'}</strong>
+      ${selectedReports.map(report => `<button type="button" class="btn btn-secondary" data-remove-selection="${Number(report.id)}" aria-label="Remove report #${Number(report.id)} from comparison">${escapeHTML(reportMeta(report.type).title)} #${Number(report.id)} ×</button>`).join('')}
+    </div>` : ''
 
   const table = `
-    <table class="reports-table">
+    <table class="admin-table reports-table">
       <thead><tr>
         ${reportPageState.compareMode ? '<th class="report-select-column"><span class="sr-only">Select</span></th>' : ''}
         <th>Report</th>
@@ -10197,25 +10190,26 @@ function renderReportsHistory() {
         ${reports.map(report => {
           const id = Number(report.id)
           const selected = reportPageState.selectedIds.has(id)
+          const disabled = !selected && (compareReady || (selectedReports.length && report.type !== sameType))
           const meta = reportMeta(report.type)
           return `
             <tr class="${selected ? 'report-row-selected' : ''}" data-report-row="${id}">
-              ${reportPageState.compareMode ? `<td class="report-select-column"><label class="report-select-box"><input type="checkbox" class="report-compare-checkbox" data-report-id="${id}" ${selected ? 'checked' : ''}><span></span></label></td>` : ''}
-              <td>
+              ${reportPageState.compareMode ? `<td class="report-select-column"><input type="checkbox" class="report-compare-checkbox" aria-label="Select report #${id}" data-report-id="${id}" ${selected ? 'checked' : ''} ${disabled ? 'disabled' : ''}></td>` : ''}
+              <td class="report-name">
                 <button type="button" class="report-name-button" data-report-action="view" data-report-id="${id}">
                   <span class="report-row-icon report-type-icon-${escapeAttr(meta.tone)}">${reportIcon(report.type)}</span>
                   <span><strong>${escapeHTML(report.type_label || meta.title)}</strong><small>Snapshot #${id}</small></span>
                 </button>
               </td>
-              <td><span class="report-date-primary">${escapeHTML(reportDate(report.created_at))}</span><span class="report-date-secondary">${escapeHTML(reportRelativeTime(report.created_at))}</span></td>
-              <td><span class="report-creator">${escapeHTML(report.created_by_username || 'System')}</span></td>
-              <td><span class="report-device-count">${reportInteger(report.device_count)}</span></td>
-              <td class="report-actions">
-                <button type="button" class="btn btn-secondary btn-sm report-action-view" data-report-action="view" data-report-id="${id}">${reportIcon('view')} View</button>
-                <a class="report-icon-action" href="/api/wavecontrol/reports/${id}/download" download title="Download JSON" aria-label="Download report ${id} as JSON">JSON</a>
-                <a class="report-icon-action" href="/api/wavecontrol/reports/${id}/download?format=csv" download title="Download CSV" aria-label="Download report ${id} as CSV">CSV</a>
-                ${canEditFleet() ? `<button type="button" class="report-icon-action report-delete-action" data-report-action="delete" data-report-id="${id}" title="Delete report" aria-label="Delete report ${id}">${reportIcon('trash')}</button>` : ''}
-              </td>
+              <td class="report-created"><span class="report-date-primary">${escapeHTML(reportDate(report.created_at))}</span><span class="report-date-secondary">${escapeHTML(reportRelativeTime(report.created_at))}</span></td>
+              <td class="report-author"><span class="report-creator">${escapeHTML(report.created_by_username || 'System')}</span></td>
+              <td class="report-devices"><span class="report-device-count">${reportInteger(report.device_count)}</span></td>
+              <td><div class="admin-actions">
+                <button type="button" class="btn btn-secondary" data-report-action="view" data-report-id="${id}">View</button>
+                <a class="btn btn-secondary" href="/api/wavecontrol/reports/${id}/download" download aria-label="Download report ${id} as JSON">JSON</a>
+                <a class="btn btn-secondary" href="/api/wavecontrol/reports/${id}/download?format=csv" download aria-label="Download report ${id} as CSV">CSV</a>
+                ${canEditFleet() ? `<button type="button" class="btn btn-danger" data-report-action="delete" data-report-id="${id}" aria-label="Delete report ${id}">Delete</button>` : ''}
+              </div></td>
             </tr>
           `
         }).join('')}
@@ -10223,7 +10217,15 @@ function renderReportsHistory() {
     </table>
   `
 
-  list.innerHTML = `${comparisonBar}${reportTableWrap(table, 'reports-history-table-wrap')}`
+  list.innerHTML = comparisonBar + (reports.length ? table
+    : '<div class="empty-state">No matching reports. Clear the search or change the report type.</div>')
+  list.querySelectorAll('[data-remove-selection]').forEach(button => {
+    button.addEventListener('click', () => {
+      reportPageState.selectedIds.delete(Number(button.dataset.removeSelection))
+      renderReportsHistory()
+      document.getElementById('reportSearch')?.focus({ preventScroll: true })
+    })
+  })
   list.querySelectorAll('[data-report-action="view"]').forEach(button => {
     button.addEventListener('click', () => openReportById(button.dataset.reportId))
   })
@@ -10233,38 +10235,15 @@ function renderReportsHistory() {
   list.querySelectorAll('.report-compare-checkbox').forEach(checkbox => {
     checkbox.addEventListener('change', () => updateReportComparisonSelection(checkbox))
   })
-  list.querySelector('#btnCompareSelected')?.addEventListener('click', compareSelectedReports)
-}
-
-function toggleReportCompareMode() {
-  reportPageState.compareMode = !reportPageState.compareMode
-  reportPageState.selectedIds.clear()
-  renderReportsHistory()
 }
 
 function updateReportComparisonSelection(checkbox) {
   const id = Number(checkbox.dataset.reportId)
-  const report = reportPageState.reports.find(item => Number(item.id) === id)
-  if (!report) return
-  if (!checkbox.checked) {
-    reportPageState.selectedIds.delete(id)
-    renderReportsHistory()
-    return
-  }
-
-  const selectedReports = reportPageState.reports.filter(item => reportPageState.selectedIds.has(Number(item.id)))
-  if (selectedReports.length > 0 && selectedReports[0].type !== report.type) {
-    checkbox.checked = false
-    showToast('Select two reports of the same type', 'warning')
-    return
-  }
-  if (reportPageState.selectedIds.size >= 2) {
-    checkbox.checked = false
-    showToast('Only two reports can be compared at once', 'warning')
-    return
-  }
-  reportPageState.selectedIds.add(id)
+  if (checkbox.disabled) return
+  if (checkbox.checked) reportPageState.selectedIds.add(id)
+  else reportPageState.selectedIds.delete(id)
   renderReportsHistory()
+  document.querySelector(`.report-compare-checkbox[data-report-id="${id}"]`)?.focus({ preventScroll: true })
 }
 
 async function compareSelectedReports() {
@@ -10273,17 +10252,20 @@ async function compareSelectedReports() {
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
   if (selected.length !== 2 || selected[0].type !== selected[1].type) return
   const button = document.getElementById('btnCompareSelected')
-  if (button) {
-    button.disabled = true
-    button.textContent = 'Comparing…'
-  }
+  if (!button || button.disabled) return
+  button.setAttribute('aria-busy', 'true')
+  button.disabled = true
+  button.textContent = 'Comparing…'
+  const stillSelected = () => button.isConnected && reportPageState.compareMode &&
+    selected.every(report => reportPageState.selectedIds.has(Number(report.id)))
   try {
     const comparison = await api.compareReports(Number(selected[0].id), Number(selected[1].id))
-    displayReportComparison(comparison, selected[0].type)
+    if (stillSelected()) displayReportComparison(comparison, selected[0].type)
   } catch (error) {
-    showToast(`Comparison failed: ${error.message}`, 'error')
+    if (stillSelected()) showToast(`Comparison failed: ${error.message}`, 'error')
   } finally {
-    renderReportsHistory()
+    button.removeAttribute('aria-busy')
+    if (button.isConnected) renderReportsHistory()
   }
 }
 
@@ -10291,8 +10273,9 @@ async function openReportById(reportId) {
   const id = Number(reportId)
   if (!Number.isSafeInteger(id) || id <= 0) return
   try {
+    const viewer = document.getElementById('reportViewerModal')
     const report = await api.getReport(id)
-    displayReport(report, report.type)
+    if (viewer?.isConnected) displayReport(report, report.type)
   } catch (error) {
     showToast(`Failed to load report: ${error.message}`, 'error')
   }
@@ -10351,7 +10334,7 @@ function displayReport(report, reportType) {
 
   reportPageState.activeReport = report
   title.textContent = meta.title
-  if (eyebrow) eyebrow.textContent = `${meta.caption} · Snapshot #${report.id}`
+  if (eyebrow) eyebrow.textContent = `${meta.caption} · #${report.id}`
   if (subtitle) {
     const parts = [reportDate(report.created_at), `${reportInteger(report.device_count)} inventory devices`]
     if (report.created_by_username) parts.push(`Created by ${report.created_by_username}`)
