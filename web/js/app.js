@@ -3016,7 +3016,7 @@ function bindAlertPageHandlers(container, rules, view, canEdit) {
   })
 
   container.querySelector('#alertConfigureDelivery')?.addEventListener('click', () => {
-    document.querySelector('a[data-page="settings"]')?.click()
+    navigateToPage('settings', 'monitoring')
   })
 
   container.querySelector('#alertTestSysmon')?.addEventListener('click', async e => {
@@ -3365,7 +3365,7 @@ function updateBodyPageClass(page) {
   if (page) document.body.classList.add(prefix + page)
 }
 
-function renderCurrentPage() {
+function renderCurrentPage(section) {
   updateBodyPageClass(store.currentPage)
   const main = document.getElementById('app')
   const page = store.currentPage
@@ -3421,7 +3421,7 @@ function renderCurrentPage() {
       renderReportsPage(main)
       break
     case 'alerts':
-      renderAlertsPage(main)
+      renderAlertsPage(main, section)
       break
     case 'drilldown':
       renderDrilldownPage(main)
@@ -3433,7 +3433,7 @@ function renderCurrentPage() {
       renderLogsPage(main)
       break
     case 'settings':
-      renderSettingsPage(main)
+      renderSettingsPage(main, section)
       break
     default:
       renderDevices(main)
@@ -3576,11 +3576,31 @@ window.deleteFirmware = async function(reference, displayName = reference) {
 
 // Keep navigation and the shared save action in view on long forms.
 // Sections with independent save buttons keep their own handlers.
-function setupSettingsToolbar(content) {
+const SETTINGS_GROUPS = [
+  ['all', 'All'], ['devices', 'Devices'], ['access', 'Users & TLS'],
+  ['network', 'Sites & IPs'], ['monitoring', 'Alerts & reports'], ['server', 'Server']
+]
+
+function setupSettingsToolbar(content, initialGroup) {
   const toolbar = content.querySelector('.settings-toolbar')
   setupAdminTree(toolbar)
   const jump = toolbar.querySelector('#settingsJump')
-  const sections = Array.from(content.querySelectorAll('.settings-section'))
+  const layout = content.querySelector('.settings-layout')
+  const sections = Array.from(layout.querySelectorAll('[data-settings-group]'))
+  const buttons = toolbar.querySelectorAll('[data-settings-view]')
+  // Keep all inputs mounted. Users often edit several groups before saving.
+  function selectGroup(group) {
+    layout.dataset.view = group
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.settingsView === group))
+    for (const section of sections) {
+      section.classList.toggle('hidden', group !== 'all' && section.dataset.settingsGroup !== group)
+    }
+    window.scrollTo(0, 0)
+  }
+  for (const button of buttons) {
+    button.addEventListener('click', () => selectGroup(button.dataset.settingsView))
+  }
+  selectGroup(initialGroup)
   sections.forEach((section, index) => {
     const heading = section.querySelector('h4')
     jump.add(new Option(heading.textContent, String(index)))
@@ -3591,16 +3611,21 @@ function setupSettingsToolbar(content) {
       heading.append(note)
     }
   })
-  jump.addEventListener('change', () => {
-    const section = sections[jump.value]
-    if (!section) return
-    window.scrollBy(0, section.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom - 12)
+  function reveal(section) {
+    if (section.classList.contains('hidden')) selectGroup(section.dataset.settingsGroup)
+    const style = getComputedStyle(toolbar)
+    const top = style.position === 'sticky' ? parseFloat(style.top) + toolbar.offsetHeight : 0
+    window.scrollBy(0, section.getBoundingClientRect().top - top - 12)
     section.querySelector('h4').focus({ preventScroll: true })
+  }
+  jump.addEventListener('change', () => {
+    if (sections[jump.value]) reveal(sections[jump.value])
     jump.value = ''
   })
+  return reveal
 }
 
-async function renderSettingsPage(container) {
+async function renderSettingsPage(container, group = 'all') {
   const isAdmin = store.user?.roles?.includes('administrator')
   
   if (!isAdmin) {
@@ -3614,14 +3639,14 @@ async function renderSettingsPage(container) {
     </div>
   `
   
+  const content = container.querySelector('#settingsContent')
   try {
     const [settings, channelStatuses] = await Promise.all([
       api.settings(),
       api.alertChannelStatuses().catch(() => []),
     ])
+    if (!content.isConnected) return
     alertChannelStatusesCache = Array.isArray(channelStatuses) ? channelStatuses : []
-    const content = document.getElementById('settingsContent')
-    if (!content) return
 
     content.innerHTML = `
       <div class="settings-toolbar">
@@ -3633,10 +3658,15 @@ async function renderSettingsPage(container) {
           <span id="settingsSaved" class="save-indicator hidden" role="status">Saved</span>
           <button class="btn btn-primary" type="button" id="saveSettings">Save settings</button>
         </div>
+        <nav class="section-menu settings-menu" aria-label="Settings categories">
+          ${SETTINGS_GROUPS.map(([key, label]) =>
+            `<button type="button" data-settings-view="${key}">${escapeHTML(label)}</button>`
+          ).join('')}
+        </nav>
       </div>
       <div class="settings-layout">
         <div class="settings-main">
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="devices">
             <h4>AP Credentials</h4>
             <p class="settings-note">WaveControl tries these in order when adding or polling an AP.</p>
             <div class="credentials-grid">
@@ -3667,7 +3697,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="devices">
             <h4>STA Credentials</h4>
             <p class="settings-note">WaveControl tries these first when polling stations discovered by an AP.</p>
             <div class="credentials-grid">
@@ -3698,7 +3728,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="server">
             <h4>Paths</h4>
             <p class="settings-note">Relative to the WaveControl working directory (explicit package directory on Windows; service/chroot root on Unix)</p>
             <div class="form-row">
@@ -3713,7 +3743,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="server">
             <h4>Server</h4>
             <div class="form-group">
               <label for="settListenAddr">Listen Address <small>(requires restart)</small></label>
@@ -3721,9 +3751,10 @@ async function renderSettingsPage(container) {
             </div>
           </div>
 
-          <div class="settings-section alert-delivery-settings">
+          <div class="settings-section alert-delivery-settings" data-settings-group="monitoring">
             <h4>Alert Delivery</h4>
-            <p class="settings-note">Set delivery endpoints here. Choose recipients and webhooks for each rule on the Alerts page.</p>
+            <p class="settings-note">Set up delivery here. Choose recipients and webhooks in Alert Rules.</p>
+            <button type="button" id="manageAlertRules" class="btn btn-secondary">Alert Rules</button>
 
             <div class="settings-subsection">
               <h5>Email (SMTP)</h5>
@@ -3812,7 +3843,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="monitoring">
             <h4>Zabbix Agent Bridge</h4>
             <p class="settings-note">Optional inbound compatibility listener for Zabbix queries. This is independent of alert delivery through Zabbix sender.</p>
             <div class="form-check">
@@ -3829,7 +3860,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
 
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="devices">
             <h4>Wave</h4>
             <p class="settings-note">Feature flags for Wave/MLO parsing and station discovery</p>
             <div class="form-check">
@@ -3846,30 +3877,30 @@ async function renderSettingsPage(container) {
         </div>
         
         <div class="settings-sidebar">
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="access">
             <h4>User Management</h4>
             <div id="userManagement">Loading...</div>
           </div>
           
-          <div class="settings-section" data-save-separately>
+          <div class="settings-section" data-settings-group="devices" data-save-separately>
             <h4>Poller Configuration</h4>
             <p class="settings-note">Set how often the poller checks devices and how many APs each worker handles.</p>
             <div id="pollerSettings">Loading...</div>
           </div>
           
-          <div class="settings-section" data-save-separately>
+          <div class="settings-section" data-settings-group="devices" data-save-separately>
             <h4>Bulk Operations</h4>
             <p class="settings-note">Concurrency and retry settings for bulk upgrades, backups, and reboots</p>
             <div id="bulkOpsSettings">Loading...</div>
           </div>
           
-          <div class="settings-section" data-save-separately>
+          <div class="settings-section" data-settings-group="access" data-save-separately>
             <h4>TLS Certificates</h4>
             <p class="settings-note">Certificate pinning for secure device communication</p>
             <div id="tlsSettings">Loading...</div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="network">
             <h4>Management IP Prefixes</h4>
             <p class="settings-note">Only learn device IPs that match these CIDR prefixes. Filters out unreliable airMAX IPs. Leave empty to learn all IPs.</p>
             <div class="form-group">
@@ -3878,7 +3909,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
 
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="monitoring">
             <h4>Quality Thresholds</h4>
             <p class="settings-note">Controls when WaveControl flags <b>High channel interference</b> in Quality → Issues Queue. Values are percentages (0-100) based on Wave airtime utilization.</p>
             <div class="form-grid">
@@ -3893,7 +3924,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
 
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="monitoring">
             <h4>Report Thresholds</h4>
             <p class="settings-note">Thresholds used when generating engineering reports.</p>
             <div class="form-grid">
@@ -3908,7 +3939,7 @@ async function renderSettingsPage(container) {
             </div>
           </div>
           
-          <div class="settings-section">
+          <div class="settings-section" data-settings-group="network">
             <h4>Sites & Regions</h4>
             <p class="settings-note">Organize devices by geographic location. Regions group sites, sites contain devices.</p>
             <div id="sitesRegionsManager">Loading...</div>
@@ -3917,7 +3948,8 @@ async function renderSettingsPage(container) {
       </div>
     `
     
-    setupSettingsToolbar(content)
+    const revealSection = setupSettingsToolbar(content, group)
+    content.querySelector('#manageAlertRules').addEventListener('click', () => navigateToPage('alerts', 'rules'))
     // Load dynamic config sections
     loadPollerSettings()
     loadBulkOpsSettings()
@@ -3972,6 +4004,7 @@ async function renderSettingsPage(container) {
 	        warn = Math.max(0, Math.min(100, warn))
 	        crit = Math.max(0, Math.min(100, crit))
 	        if (warn > crit) {
+	          revealSection(warnEl.closest('.settings-section'))
 	          showToast('Interference warning threshold must be ≤ critical threshold', 'error')
 	          return
 	        }
@@ -4064,8 +4097,7 @@ async function renderSettingsPage(container) {
       }
     })
   } catch (e) {
-    const content = document.getElementById('settingsContent')
-    if (content) content.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
+    if (content.isConnected) content.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
   }
 }
 
@@ -11203,7 +11235,10 @@ store.on(() => {
   }
   
   document.querySelectorAll('.header-tabs a').forEach(a => {
-    a.classList.toggle('active', a.dataset.page === store.currentPage)
+    const active = a.dataset.page === store.currentPage
+    a.classList.toggle('active', active)
+    if (active) a.setAttribute('aria-current', 'page')
+    else a.removeAttribute('aria-current')
   })
   
   // The column can change the number of lines per device. Save the scroll
@@ -11233,27 +11268,17 @@ store.on(() => {
   updateBulkToolbar()
 })
 
-// Nav link handlers
-document.querySelectorAll('.header-tabs a[data-page]').forEach(link => {
-  link.addEventListener('click', e => {
-    e.preventDefault()
-    const page = link.dataset.page
-    store.clearBulkSelection()
-    document.getElementById('bulkToolbar')?.classList.add('hidden')
-    store.set({ currentPage: page, selectedDevice: null })
-    renderCurrentPage()
-  })
-})
+function navigateToPage(page, section) {
+  store.clearBulkSelection()
+  document.getElementById('bulkToolbar')?.classList.add('hidden')
+  store.set({ currentPage: page, selectedDevice: null })
+  renderCurrentPage(section)
+}
 
-// Sidebar link handlers (logs, users)
-document.querySelectorAll('.sidebar-link[data-page]').forEach(link => {
-  link.addEventListener('click', e => {
-    e.preventDefault()
-    const page = link.dataset.page
-    store.clearBulkSelection()
-    document.getElementById('bulkToolbar')?.classList.add('hidden')
-    store.set({ currentPage: page, selectedDevice: null })
-    renderCurrentPage()
+document.querySelectorAll('.header-tabs a[data-page], .sidebar-link[data-page]').forEach(link => {
+  link.addEventListener('click', event => {
+    event.preventDefault()
+    navigateToPage(link.dataset.page)
   })
 })
 
