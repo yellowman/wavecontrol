@@ -2712,6 +2712,21 @@ func (a *API) ListRoles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, roles)
 }
 
+// Quality is visible to all signed-in users. Only expose the two display
+// thresholds here, never the administrator settings or delivery credentials.
+func (a *API) QualityThresholds(w http.ResponseWriter, r *http.Request) {
+	var warning, critical string
+	err := a.DB.QueryRowContext(r.Context(), `
+		SELECT COALESCE(MAX(value) FILTER (WHERE key='interference_warning_pct'), '10'),
+		       COALESCE(MAX(value) FILTER (WHERE key='interference_critical_pct'), '25')
+		FROM settings WHERE key IN ('interference_warning_pct','interference_critical_pct')`).Scan(&warning, &critical)
+	if err != nil {
+		http.Error(w, "could not load quality thresholds", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"interference_warning_pct": warning, "interference_critical_pct": critical})
+}
+
 func (a *API) ListSettings(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAdmin(w, r) {
 		return

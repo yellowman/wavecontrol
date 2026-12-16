@@ -1,11 +1,12 @@
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=26'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=1'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
-import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast, updateWarningsPanel,
+import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=82'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=83'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
 } from './virtual-integration.js?v=26'
@@ -606,10 +607,9 @@ async function init() {
   try {
     // The server-side HttpOnly cookie is the sole source of session truth.
     const me = await api.me({ handleAuthFailure: false })
-    const isAdmin = me?.roles?.includes('administrator')
     const [devices, settings] = await Promise.all([
       api.devices(),
-      isAdmin ? api.settings().catch(() => ({})) : Promise.resolve({})
+      api.get('/quality/thresholds').catch(() => ({}))
     ])
     store.set({
       user: me,
@@ -629,11 +629,6 @@ async function init() {
     setUpdateCountsCallback(updateCounts)
     setVirtualBatchFlushCallback(() => {
       scheduleDashboardOrderUpdate()
-      try {
-        updateWarningsPanel(computeActiveWarnings())
-      } catch (e) {
-        console.warn('warning panel update failed', e)
-      }
       try {
         antennaLiveUpdateCallback?.()
       } catch (e) {
@@ -1368,114 +1363,6 @@ const SIGNAL_THRESHOLDS = {
     fair: -70,    // -62 to -70 dBm
     // poor: < -70 dBm
   }
-}
-
-// Interference thresholds (Wave channel utilization, percent of airtime)
-// Configurable via Settings. Defaults are used if settings are missing.
-const DEFAULT_INTERFERENCE_THRESHOLDS = {
-  warning: 10,
-  critical: 25
-};
-
-function getInterferenceThresholds() {
-  const settings = (store.getState && store.getState().settings) ? store.getState().settings : {};
-  const warnRaw = settings.interference_warning_pct;
-  const critRaw = settings.interference_critical_pct;
-
-  let warning = parseFloat(warnRaw);
-  let critical = parseFloat(critRaw);
-
-  if (!Number.isFinite(warning)) warning = DEFAULT_INTERFERENCE_THRESHOLDS.warning;
-  if (!Number.isFinite(critical)) critical = DEFAULT_INTERFERENCE_THRESHOLDS.critical;
-
-  // Clamp to sane range
-  warning = Math.max(0, Math.min(100, warning));
-  critical = Math.max(0, Math.min(100, critical));
-
-  // If user entered inverted thresholds, normalize to avoid confusing behavior.
-  if (critical < warning) {
-    const tmp = warning;
-    warning = critical;
-    critical = tmp;
-  }
-
-  return { warning, critical };
-}
-
-// Return the highest interference percentage across known radios on a device.
-// Returns null if no interference stats are available.
-function getMaxInterference(device) {
-  if (!device) return null;
-
-  // Prefer the flattened radio_* fields (these are kept up-to-date by WS updates),
-  // but fall back to device.wireless.* for older snapshots.
-  const radios = [
-    device.radio_5ghz || device.wireless?.radio_5ghz,
-    device.radio_6ghz || device.wireless?.radio_6ghz,
-    device.radio_60ghz || device.wireless?.radio_60ghz,
-    device.radio_ltu || device.wireless?.radio_ltu
-  ].filter(Boolean);
-
-  let best = null;
-  for (const r of radios) {
-    const v = r?.utilization?.interference;
-    if (typeof v !== 'number' || !isFinite(v)) continue;
-
-    if (!best || v > best.value) {
-      best = {
-        value: v,
-        band: r.band || '',
-        linkState: r.link_state || '',
-        radio: r
-      };
-    }
-  }
-  return best;
-}
-
-function formatBandLabel(band) {
-  if (!band) return 'unknown'
-  const b = String(band).toLowerCase()
-  if (b === '5ghz' || b === '5g' || b === '5') return '5 GHz'
-  if (b === '6ghz' || b === '6g' || b === '6') return '6 GHz'
-  if (b === '60ghz' || b === '60g' || b === '60') return '60 GHz'
-  if (b === 'ltu') return 'LTU'
-  return band
-}
-
-function computeActiveWarnings() {
-  const warnings = []
-  const thresholds = getInterferenceThresholds()
-
-  // If thresholds are disabled, return no warnings.
-  if (!thresholds || thresholds.warn <= 0) return warnings
-
-  const devices = store.devices || []
-  for (const d of devices) {
-    if (!d || d.role !== 'ap') continue
-
-    const max = getMaxInterference(d)
-    if (!max || typeof max.value !== 'number') continue
-
-    if (max.value < thresholds.warn) continue
-
-    const severity = max.value >= thresholds.critical ? 'critical' : 'warning'
-    const bandLabel = formatBandLabel(max.band)
-    warnings.push({
-      type: 'ap_interference',
-      device_id: d.id,
-      name: d.name || d.hostname || d.ssid || `Device ${d.id}`,
-      ip: d.ip || d.host || '',
-      severity,
-      value: max.value,
-      band: max.band || '',
-      threshold_warn: thresholds.warn,
-      threshold_critical: thresholds.critical,
-      message: `Interference ${max.value.toFixed(1)}% (${bandLabel})`
-    })
-  }
-
-  return warnings
 }
 
 // Get signal quality level: 'good', 'fair', 'poor', or '' if no signal
@@ -3911,7 +3798,7 @@ async function renderSettingsPage(container, group = 'all') {
 
           <div class="settings-section" data-settings-group="monitoring">
             <h4>Quality Thresholds</h4>
-            <p class="settings-note">Controls when WaveControl flags <b>High channel interference</b> in Quality → Issues Queue. Values are percentages (0-100) based on Wave airtime utilization.</p>
+            <p class="settings-note">Quality → Interference shows one reading per online AP. Set the warning threshold to 0 to turn off interference warnings.</p>
             <div class="form-grid">
               <div class="form-group">
                 <label for="settInterferenceWarnPct">Interference warning (%)</label>
@@ -4075,9 +3962,10 @@ async function renderSettingsPage(container, group = 'all') {
 
         await refreshChannelStatus()
 
-	        // Update client-side cached settings so other pages use new values without a reload
-	        const prev = (store.getState && store.getState().settings) ? store.getState().settings : {}
-	        store.set({ settings: { ...prev, ...updates } })
+        store.set({ settings: {
+          interference_warning_pct: updates.interference_warning_pct,
+          interference_critical_pct: updates.interference_critical_pct
+        } })
 
         const saved = content.querySelector('#settingsSaved')
         saved.classList.remove('hidden')
@@ -6000,15 +5888,16 @@ function renderAssociationsPage(container) {
           <button class="assoc-tab ${currentTab === 'signal' ? 'active' : ''}" data-tab="signal">Signal Levels</button>
           <button class="assoc-tab ${currentTab === 'modulation' ? 'active' : ''}" data-tab="modulation">Modulation Rates</button>
           <button class="assoc-tab ${currentTab === 'issues' ? 'active' : ''}" data-tab="issues">Issues Queue</button>
+          <button class="assoc-tab ${currentTab === 'interference' ? 'active' : ''}" data-tab="interference">Interference <span id="interferenceCount"></span></button>
           <div class="assoc-tabs-spacer"></div>
           <button class="assoc-tab ${currentTab === 'mismatches' ? 'active' : ''}" data-tab="mismatches">Mismatches</button>
         </div>
         <div class="assoc-toolbar">
-          <select id="assocSite" class="form-control form-control-sm">
+          <select id="assocSite" aria-label="Filter by site" class="form-control form-control-sm">
             ${siteOptions}
           </select>
-          <input type="text" id="assocSearch" class="form-control form-control-sm" placeholder="Search..." />
-          <select id="assocSort" class="form-control form-control-sm">
+          <input type="search" id="assocSearch" aria-label="Search access points and stations" class="form-control form-control-sm" placeholder="Search..." />
+          <select id="assocSort" aria-label="Sort access points" class="form-control form-control-sm">
             <option value="poor_pct">Sort: Worst First</option>
             <option value="poor_count">Sort: Most Poor</option>
             <option value="clients">Sort: Most Clients</option>
@@ -7036,14 +6925,10 @@ function renderAssociationsContent() {
   const searchEl = document.getElementById('assocSearch')
   const sortSel = document.getElementById('assocSort')
 
-  // Mismatches is a data-quality view (not site-scoped), so hide irrelevant controls.
-  if (currentTab === 'mismatches') {
-    if (siteSel) siteSel.style.display = 'none'
-    if (sortSel) sortSel.style.display = 'none'
-  } else {
-    if (siteSel) siteSel.style.display = ''
-    if (sortSel) sortSel.style.display = ''
-  }
+  if (siteSel) siteSel.hidden = currentTab === 'mismatches'
+  if (sortSel) sortSel.hidden = !['signal', 'modulation'].includes(currentTab)
+  const interferenceCount = document.getElementById('interferenceCount')
+  interferenceCount.hidden = currentTab === 'mismatches'
 
   const siteFilter = siteSel?.value || ''
   const filter = (searchEl?.value || '').toLowerCase()
@@ -7090,6 +6975,13 @@ function renderAssociationsContent() {
     }
     return true
   })
+
+  const interference = interferenceSummary(aps, store.getState().settings)
+  interferenceCount.textContent = interference.affected.length
+  if (currentTab === 'interference') {
+    renderInterference(tabContent, summaryEl, interference)
+    return
+  }
 
   // Compute both datasets (Issues Queue needs both)
   const apDataSignal = computeAPData(aps)
@@ -7241,7 +7133,7 @@ function renderAssociationsContent() {
   }
 
   if (currentTab === 'issues') {
-    renderIssuesQueue(tabContent, apDataSignal, apDataMod)
+    renderIssuesQueue(tabContent, apDataSignal, apDataMod, interference)
   } else if (currentTab === 'modulation') {
     renderModulationTable(tabContent, activeData)
   } else {
@@ -7419,7 +7311,36 @@ function renderAPRow(data) {
   `
 }
 
-function renderIssuesQueue(container, apDataSignal = [], apDataMod = []) {
+function renderInterference(container, summary, { affected, reporting, critical, thresholds }) {
+  const enabled = thresholds.warning > 0
+  summary.innerHTML = `<div class="interference-summary">
+    <strong>${enabled ? `${affected.length} of ${reporting} reporting APs at or above ${thresholds.warning}%` : 'Interference warnings are off'}</strong>
+    ${enabled ? `<span>${critical} critical at ${thresholds.critical}% or higher</span>` : ''}
+    <span>Highest live reading per online AP</span>
+  </div>`
+  if (!affected.length) {
+    const message = !enabled ? 'The warning threshold is set to 0 in Settings.'
+      : reporting ? 'All readings are below the warning threshold.' : 'No matching online APs have interference readings.'
+    container.innerHTML = `<div class="assoc-empty">${message}</div>`
+    return
+  }
+  container.innerHTML = `<div class="interference-list">
+    ${affected.map(({ap, band, value, severity}) => `
+      <button type="button" class="interference-row ${severity}" data-id="${ap.id}">
+        <strong>${value.toFixed(1)}%</strong>
+        <span class="interference-level">${severity === 'critical' ? 'Critical' : 'Warning'}</span>
+        <span class="interference-device">${escapeHTML(ap.hostname || ap.ip_address || `AP #${ap.id}`)}</span>
+        <span>${escapeHTML(band || '—')}</span>
+        <span>${escapeHTML(ap.site_name || 'Unassigned')}</span>
+      </button>`).join('')}
+  </div>`
+  container.querySelector('.interference-list').addEventListener('click', event => {
+    const row = event.target.closest('[data-id]')
+    if (row) showAssocDeviceDetails(Number(row.dataset.id))
+  })
+}
+
+function renderIssuesQueue(container, apDataSignal, apDataMod, interference) {
   const issues = []
 
   // Map modulation data by AP id for quick lookup
@@ -7475,35 +7396,17 @@ function renderIssuesQueue(container, apDataSignal = [], apDataMod = []) {
     })
   })
 
-// --------------------------------------------
-// High INTERFERENCE on AP radios (Wave channel utilization)
-// --------------------------------------------
-;(apDataSignal || []).forEach(sd => {
-  const ap = sd.ap;
-  if (!ap) return;
-
-	  const intInfo = getMaxInterference(ap);
-	  const thresholds = getInterferenceThresholds();
-	  if (!intInfo || intInfo.value < thresholds.warning) return;
-
-	  const severity =
-	    intInfo.value >= thresholds.critical ? 'critical' : 'warning';
-  const bandLabel = intInfo.band ? ` (${intInfo.band})` : '';
-  const stateNote =
-    intInfo.linkState && intInfo.linkState !== 'connected'
-      ? ` • ${intInfo.linkState}`
-      : '';
-  const siteNote = ap.site_name ? ` • ${ap.site_name}` : '';
-
-  issues.push({
-    type: 'ap_interference',
-    severity,
-    title: `${ap.hostname || ap.ip_address}: ${intInfo.value.toFixed(2)}% interference${bandLabel}`,
-    description: `Interference airtime: ${intInfo.value.toFixed(2)}%${stateNote}${siteNote}`,
-    device: ap,
-    metric: intInfo.value
-  });
-});
+  for (const { ap, value, band, linkState, severity } of interference.affected) {
+    const stateNote = linkState && linkState !== 'connected' ? ` · ${linkState}` : ''
+    issues.push({
+      type: 'ap_interference',
+      severity,
+      title: `${ap.hostname || ap.ip_address} · ${value.toFixed(1)}% interference`,
+      description: [band, ap.site_name].filter(Boolean).join(' · ') + stateNote,
+      device: ap,
+      metric: value
+    })
+  }
 
   // --------------------------------------------
   // Directional RF issues (CINR / EVM / SNR / LinkScore)
@@ -11222,13 +11125,6 @@ function formatRxMismatchReport(data) {
 store.on(() => {
   updateCounts()
 
-  // Global warning popup (AP threshold warnings)
-  try {
-    updateWarningsPanel(computeActiveWarnings())
-  } catch (e) {
-    console.warn('warning panel update failed', e)
-  }
-  
   const badge = document.getElementById('userBadge')
   if (badge) {
     badge.textContent = store.user ? store.user.username : 'not signed in'

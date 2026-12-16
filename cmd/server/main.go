@@ -1058,6 +1058,7 @@ func buildRouter(db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwServic
 			priv.Get("/roles", api.ListRoles)
 
 			// Settings
+			priv.Get("/quality/thresholds", api.QualityThresholds)
 			priv.Get("/settings", api.ListSettings)
 			priv.Patch("/settings", api.UpdateSettings)
 			priv.Patch("/settings/{key}", api.UpdateSetting)
