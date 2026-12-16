@@ -1,6 +1,7 @@
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=26'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=1'
+import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
@@ -5018,443 +5019,309 @@ function updateAssignCount() {
 }
 
 // Scheduler page - hierarchical device picker and job management
-async function renderSchedulerPage(container) {
+function renderSchedulerPage(container) {
+  const canEdit = canEditFleet()
+  const admin = store.user?.roles?.includes('administrator')
   container.innerHTML = `
-    <div class="page scheduler-page">
-      <h3>Scheduler</h3>
-      <div class="tabs scheduler-tabs">
-        <button class="tab active" data-tab="jobs">Jobs</button>
-        <button class="tab" data-tab="maintenance">Maintenance Windows</button>
-        <button class="tab" data-tab="settings">Settings</button>
+    <div class="page scheduler-page admin-page">
+      <div class="admin-toolbar">
+        <h3>Scheduler</h3>
+        <nav class="section-menu" aria-label="Scheduler sections">
+          <button type="button" data-admin-view="jobs">Jobs</button>
+          ${canEdit ? '<button type="button" data-admin-view="create">New job</button>' : ''}
+          <button type="button" data-admin-view="maintenance">Maintenance windows</button>
+          ${admin ? '<button type="button" data-admin-view="settings">Settings</button>' : ''}
+        </nav>
+        ${canEdit ? '<button type="button" class="btn btn-primary hidden" data-admin-panel="create" id="createJob" disabled>Review job</button>' : ''}
       </div>
-      
-      <div class="tab-content" id="tab-jobs">
-        <div class="scheduler-layout">
-          <div class="scheduler-picker">
-            <h4>Select Targets</h4>
-            <div class="picker-search">
-              <input type="text" id="pickerSearch" placeholder="Search..." />
-            </div>
-            <div class="picker-tree" id="pickerTree">Loading...</div>
-            <div class="picker-selection">
-              <span id="selectionCount">0 selected</span>
-              <button class="btn btn-sm" id="clearSelection">Clear</button>
-            </div>
-          </div>
-          <div class="scheduler-actions">
-            <h4>Schedule Job</h4>
-            <div class="form-group">
-              <label>Job Type</label>
-              <select id="jobType">
-                <option value="upgrade">Firmware Upgrade</option>
-                <option value="reboot">Reboot</option>
-              </select>
-            </div>
-            <div class="form-group" id="firmwareSelectGroup">
-              <label>Target Version</label>
-              <select id="firmwareSelect">
-                <option value="">Select version (auto-matches device type)</option>
-              </select>
-              <small class="form-hint">System automatically selects correct firmware file for each device type</small>
-            </div>
-            <div class="form-group">
-              <label>Schedule</label>
-              <select id="scheduleType">
-                <option value="now">Run Now</option>
-                <option value="later">Schedule for Later</option>
-                <option value="recurring">Recurring</option>
-              </select>
-            </div>
-            <div class="form-group hidden" id="scheduleTimeGroup">
-              <label>Date/Time</label>
-              <input type="datetime-local" id="scheduleTime" />
-            </div>
-            <div class="form-group hidden" id="repeatGroup">
-              <label>Repeat</label>
-              <select id="repeatCron">
-                <option value="@daily">Daily</option>
-                <option value="@weekly">Weekly</option>
-                <option value="12h">Every 12 hours</option>
-                <option value="24h">Every 24 hours</option>
-                <option value="168h">Every week</option>
-              </select>
-            </div>
-            <div class="form-check" id="fanoutGroup">
-              <input type="checkbox" id="jobFanout" />
-              <label for="jobFanout">Fanout (include connected STAs when upgrading APs)</label>
-            </div>
-            <div class="form-check">
-              <input type="checkbox" id="jobForce" />
-              <label for="jobForce">Force (upgrade even if same version)</label>
-            </div>
-            <button class="btn btn-primary" id="createJob">Create Job</button>
-          </div>
-          <div class="scheduler-jobs">
-            <div class="jobs-header">
-              <h4>Scheduled Jobs</h4>
-              <div class="jobs-toolbar">
-                <div class="jobs-filter">
-                  <label for="jobsStatusFilter">Status</label>
-                  <select id="jobsStatusFilter">
-                    <option value="all">All</option>
-                    <option value="active">Active</option>
-                    <option value="pending">Pending</option>
-                    <option value="blocked">Blocked</option>
-                    <option value="running">Running</option>
-                    <option value="done">Done</option>
-                    <option value="completed">Completed</option>
-                    <option value="failed">Failed</option>
-                    <option value="cancelled">Cancelled</option>
-                  </select>
-                </div>
-                <button class="btn btn-secondary btn-sm" id="refreshJobs">Refresh</button>
-              </div>
-            </div>
-            <div id="jobsList">Loading...</div>
+      <section class="admin-content" data-admin-panel="jobs">
+        <div class="admin-subhead">
+          <h4>Scheduled jobs <small id="jobCount" role="status">Loading…</small></h4>
+          <div class="admin-actions">
+            <label for="jobsStatusFilter">Status</label>
+            <select id="jobsStatusFilter">
+              <option value="all">All jobs</option>
+              <option value="active">All active</option>
+              <option value="pending">Pending</option>
+              <option value="blocked">Blocked</option>
+              <option value="running">Running</option>
+              <option value="done">All finished</option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="refreshJobs">Refresh</button>
           </div>
         </div>
-      </div>
-      
-      <div class="tab-content hidden" id="tab-maintenance">
-        <div class="maintenance-header">
-          <h4>Maintenance Windows</h4>
-          <button class="btn btn-primary" id="addMaintenanceWindow">Add Window</button>
+        <div id="jobsList"></div>
+      </section>
+      ${canEdit ? '<section class="admin-content hidden" data-admin-panel="create" id="schedulerCreate"></section>' : ''}
+      <section class="admin-content hidden" data-admin-panel="maintenance">
+        <div class="admin-subhead">
+          <h4>Maintenance windows</h4>
+          ${admin ? '<button type="button" class="btn btn-primary" id="addMaintenanceWindow">Add window</button>' : ''}
         </div>
-        <p class="help-text">Jobs will only run during active maintenance windows for their target region/site.</p>
-        <div id="maintenanceList">Loading...</div>
-      </div>
-      
-      <div class="tab-content hidden" id="tab-settings">
-        <h4>Scheduler Settings</h4>
-        <div class="settings-form" id="schedulerSettings">Loading...</div>
-      </div>
+        <div id="maintenanceList"></div>
+      </section>
+      ${admin ? `
+        <section class="admin-content hidden" data-admin-panel="settings">
+          <div class="admin-subhead"><h4>Scheduler settings</h4></div>
+          <div id="schedulerSettings"></div>
+        </section>` : ''}
     </div>
   `
-  
-  // Tab switching
-  container.querySelectorAll('.scheduler-tabs .tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      container.querySelectorAll('.scheduler-tabs .tab').forEach(t => t.classList.remove('active'))
-      container.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'))
-      tab.classList.add('active')
-      document.getElementById('tab-' + tab.dataset.tab)?.classList.remove('hidden')
-      
-      // Load tab content
-      if (tab.dataset.tab === 'maintenance') loadMaintenanceWindows()
-      if (tab.dataset.tab === 'settings') loadSchedulerSettings()
-    })
-  })
-  
-  // Load hierarchical tree data
-  await loadPickerTree()
-  
-  // Load firmware list
-  await loadFirmwareList()
-  
-  // Load existing jobs
-  await loadScheduledJobs()
 
-  // Jobs filter + refresh
-  document.getElementById('jobsStatusFilter')?.addEventListener('change', () => {
-    // Re-render from cached jobs without refetch
-    loadScheduledJobs(window.__scheduledJobsAll || [])
+  const page = container.querySelector('.scheduler-page')
+  const create = page.querySelector('#schedulerCreate')
+  const selectView = setupAdminViews(page, view => {
+    if (view === 'jobs') loadScheduledJobs()
+    if (view === 'create' && !create.firstElementChild) setupJobForm(page, create, selectView)
+    if (view === 'maintenance') loadMaintenanceWindows()
+    if (view === 'settings' && !page.querySelector('#schedulerSettings form')) loadSchedulerSettings()
   })
-  document.getElementById('refreshJobs')?.addEventListener('click', () => loadScheduledJobs())
-  
-  // Event handlers
-  document.getElementById('pickerSearch')?.addEventListener('input', filterPickerTree)
-  document.getElementById('clearSelection')?.addEventListener('click', clearPickerSelection)
-  document.getElementById('scheduleType')?.addEventListener('change', (e) => {
-    const isLater = e.target.value === 'later' || e.target.value === 'recurring'
-    const isRecurring = e.target.value === 'recurring'
-    document.getElementById('scheduleTimeGroup')?.classList.toggle('hidden', !isLater)
-    document.getElementById('repeatGroup')?.classList.toggle('hidden', !isRecurring)
-  })
-  document.getElementById('jobType')?.addEventListener('change', (e) => {
-    document.getElementById('firmwareSelectGroup').classList.toggle('hidden', e.target.value !== 'upgrade')
-  })
-  document.getElementById('createJob')?.addEventListener('click', createScheduledJob)
-  document.getElementById('addMaintenanceWindow')?.addEventListener('click', () => showMaintenanceWindowModal())
+  page.querySelector('#refreshJobs').addEventListener('click', loadScheduledJobs)
+  page.querySelector('#addMaintenanceWindow')?.addEventListener('click', () => showMaintenanceWindowModal())
 }
 
-// Picker tree state
-let pickerSelection = new Set()
-
-async function loadPickerTree() {
-  const container = document.getElementById('pickerTree')
-  if (!container) return
-  
-  try {
-    // Get regions, sites, and devices
-    const [regions, sites] = await Promise.all([
-      api.regions(),
-      api.sites()
-    ])
-    const devices = store.devices
-    
-    // Build hierarchy: Region > Site > AP > STA
-    let html = ''
-    
-    // Regions
-    for (const region of (regions || [])) {
-      const regionSites = (sites || []).filter(s => s.region_id === region.id)
-      const hasDevices = regionSites.some(s => devices.some(d => d.site_id === s.id))
-      
-      html += `
-        <div class="picker-region" data-region="${region.id}">
-          <div class="picker-row">
-            <input type="checkbox" class="picker-cb region-cb" data-type="region" data-id="${region.id}" />
-            <span class="picker-toggle">></span>
-            <span class="picker-label">[D] ${escapeHTML(region.name)}</span>
+function setupJobForm(page, create, selectView) {
+  create.innerHTML = `
+    <div class="scheduler-layout">
+      <section class="scheduler-options">
+        <div class="admin-subhead"><h4>Job details</h4></div>
+        <div class="scheduler-fields">
+          <label for="jobType">Action
+            <select id="jobType">
+              <option value="upgrade">Firmware upgrade</option>
+              <option value="reboot">Reboot</option>
+            </select>
+          </label>
+          <div class="scheduler-fields" id="firmwareSelectGroup">
+            <label for="firmwareSelect">Target version
+              <select id="firmwareSelect"><option value="">Loading firmware…</option></select>
+              <small>Each radio uses the matching file for its model.</small>
+            </label>
+            <label class="scheduler-check"><input type="checkbox" id="jobFanout">Include stations of selected APs</label>
+            <label class="scheduler-check"><input type="checkbox" id="jobForce">Reinstall the same version if present</label>
           </div>
-          <div class="picker-children hidden">
-      `
-      
-      // Sites in region
-      for (const site of regionSites) {
-        const siteDevices = devices.filter(d => d.site_id === site.id && !d.parent_id)
-        html += `
-          <div class="picker-site" data-site="${site.id}">
-            <div class="picker-row">
-              <input type="checkbox" class="picker-cb site-cb" data-type="site" data-id="${site.id}" />
-              <span class="picker-toggle">></span>
-              <span class="picker-label">[S] ${escapeHTML(site.name)}</span>
-              <span class="picker-count">${siteDevices.length}</span>
-            </div>
-            <div class="picker-children hidden">
-              ${renderPickerDevices(siteDevices, devices)}
-            </div>
-          </div>
-        `
-      }
-      
-      html += `</div></div>`
-    }
-    
-    // Unassigned sites (no region)
-    const unassignedSites = (sites || []).filter(s => !s.region_id)
-    if (unassignedSites.length > 0) {
-      html += `<div class="picker-section"><strong>Unassigned Sites</strong></div>`
-      for (const site of unassignedSites) {
-        const siteDevices = devices.filter(d => d.site_id === site.id && !d.parent_id)
-        html += `
-          <div class="picker-site" data-site="${site.id}">
-            <div class="picker-row">
-              <input type="checkbox" class="picker-cb site-cb" data-type="site" data-id="${site.id}" />
-              <span class="picker-toggle">></span>
-              <span class="picker-label">[S] ${escapeHTML(site.name)}</span>
-              <span class="picker-count">${siteDevices.length}</span>
-            </div>
-            <div class="picker-children hidden">
-              ${renderPickerDevices(siteDevices, devices)}
-            </div>
-          </div>
-        `
-      }
-    }
-    
-    // Unassigned devices (no site)
-    const unassignedAPs = devices.filter(d => !d.site_id && !d.parent_id)
-    if (unassignedAPs.length > 0) {
-      html += `<div class="picker-section"><strong>Unassigned Devices</strong></div>`
-      html += renderPickerDevices(unassignedAPs, devices)
-    }
-    
-    container.innerHTML = html || '<p class="muted">No devices found</p>'
-    
-    // Attach event handlers
-    container.querySelectorAll('.picker-toggle').forEach(toggle => {
-      toggle.addEventListener('click', (e) => {
-        const row = e.target.closest('.picker-row')
-        const children = row.nextElementSibling
-        if (children) {
-          children.classList.toggle('hidden')
-          e.target.textContent = children.classList.contains('hidden') ? '>' : 'v'
-        }
-      })
-    })
-    
-    container.querySelectorAll('.picker-cb').forEach(cb => {
-      cb.addEventListener('change', handlePickerSelection)
-    })
-    
-  } catch (e) {
-    container.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
-  }
-}
-
-function renderPickerDevices(aps, allDevices) {
-  let html = ''
-  for (const ap of aps) {
-    const stas = allDevices.filter(d => d.parent_id === ap.id)
-    const name = escapeHTML(ap.hostname || ap.ip_address || ap.mac)
-    html += `
-      <div class="picker-ap" data-ap="${ap.id}">
-        <div class="picker-row">
-          <input type="checkbox" class="picker-cb ap-cb" data-type="ap" data-id="${ap.id}" />
-          ${stas.length > 0 ? '<span class="picker-toggle">></span>' : '<span class="picker-spacer"></span>'}
-          <span class="picker-badge ap">AP</span>
-          <span class="picker-label">${name}</span>
-          ${stas.length > 0 ? `<span class="picker-count">${stas.length} STAs</span>` : ''}
+          <label for="scheduleType">Schedule
+            <select id="scheduleType">
+              <option value="now">Run now</option>
+              <option value="later">Run later</option>
+              <option value="recurring">Recurring</option>
+            </select>
+          </label>
+          <label for="scheduleTime" class="hidden" id="scheduleTimeGroup">First run (local time)
+            <input type="datetime-local" id="scheduleTime">
+          </label>
+          <label for="repeatCron" class="hidden" id="repeatGroup">Repeat after completion
+            <select id="repeatCron">
+              <option value="@daily">Daily</option>
+              <option value="@weekly">Weekly</option>
+              <option value="@hourly">Hourly</option>
+              <option value="12h">Every 12 hours</option>
+            </select>
+          </label>
         </div>
-    `
-    if (stas.length > 0) {
-      html += `<div class="picker-children hidden">`
-      for (const sta of stas) {
-        const staName = escapeHTML(sta.hostname || sta.ip_address || sta.mac)
-        html += `
-          <div class="picker-sta" data-sta="${sta.id}">
-            <div class="picker-row">
-              <input type="checkbox" class="picker-cb sta-cb" data-type="sta" data-id="${sta.id}" />
-              <span class="picker-spacer"></span>
-              <span class="picker-badge sta">STA</span>
-              <span class="picker-label">${staName}</span>
-            </div>
+      </section>
+      <section class="scheduler-targets">
+        <div class="admin-subhead">
+          <h4>Target devices <small id="selectionCount" role="status">0 selected</small></h4>
+          <div class="admin-actions">
+            <button type="button" class="btn btn-secondary" id="showSelected" aria-pressed="false" disabled>Show selected</button>
+            <button type="button" class="btn btn-secondary" id="clearSelection" disabled>Clear</button>
           </div>
-        `
+        </div>
+        <div id="targetFilters" class="target-filters hidden">
+          <input type="search" id="pickerSearch" placeholder="Search name, address, model or AP" autocomplete="off" aria-label="Search target devices">
+          <select id="pickerRole" aria-label="Role">
+            <option value="">All roles</option><option value="ap">APs only</option><option value="sta">Stations only</option>
+          </select>
+          <select id="pickerRegion" aria-label="Region"></select>
+          <select id="pickerSite" aria-label="Site"></select>
+          <select id="pickerAP" aria-label="AP and its stations"></select>
+        </div>
+        <div class="admin-actions target-bulk">
+          <span id="targetCount" role="status">Loading devices…</span>
+          <button type="button" id="selectMatching" class="btn btn-secondary" disabled>Select all matching</button>
+        </div>
+        <div id="targetList"></div>
+        <button type="button" class="btn btn-secondary admin-more hidden" id="moreTargets">Show more</button>
+      </section>
+    </div>`
+
+  const get = id => page.querySelector('#' + id)
+  const selection = new Set()
+  const review = get('createJob')
+  let rows = []
+  let matching = []
+  let selectedOnly = false
+  let limit = 50
+  let submitting = false
+
+  function renderSelection() {
+    const count = selection.size.toLocaleString()
+    get('selectionCount').textContent = `${count} selected`
+    get('clearSelection').disabled = !selection.size
+    get('showSelected').disabled = !selection.size
+    get('showSelected').textContent = selectedOnly ? 'Back to filters' : 'Show selected'
+    get('showSelected').setAttribute('aria-pressed', String(selectedOnly))
+    get('selectMatching').disabled = !matching.length || matching.every(row => selection.has(row.id))
+    review.disabled = submitting || !selection.size
+    review.textContent = submitting ? 'Scheduling…' : `Review job (${count})`
+  }
+
+  function renderTargets(reset = true) {
+    if (reset) limit = 50
+    if (!selection.size) selectedOnly = false
+    get('targetFilters').classList.toggle('hidden', selectedOnly)
+    get('selectMatching').classList.toggle('hidden', selectedOnly)
+    matching = selectedOnly ? rows.filter(row => selection.has(row.id)) : matchingTargets(rows, {
+      query: get('pickerSearch').value, role: get('pickerRole').value,
+      region: get('pickerRegion').value, site: get('pickerSite').value, ap: get('pickerAP').value
+    })
+    const visible = matching.slice(0, limit)
+    const total = matching.length.toLocaleString()
+    get('targetCount').textContent = `Showing ${visible.length.toLocaleString()} of ${total} ${selectedOnly ? 'selected' : 'matching'}`
+    get('selectMatching').textContent = `Select all ${total}`
+    get('targetList').innerHTML = visible.length ? visible.map(row => `
+      <label class="target-row">
+        <input type="checkbox" value="${row.id}" ${selection.has(row.id) ? 'checked' : ''}>
+        <span class="target-role">${row.role.toUpperCase()}</span>
+        <span><strong>${escapeHTML(row.name)}</strong>
+          ${row.parentName ? `<small>AP · ${escapeHTML(row.parentName)}</small>` : ''}
+        </span>
+        <span>${escapeHTML(row.address !== row.name ? row.address : '')}</span>
+        <span>${escapeHTML(row.siteName)}</span>
+      </label>`).join('') : '<p class="empty-state">No matching devices.</p>'
+    get('moreTargets').classList.toggle('hidden', matching.length <= limit)
+    renderSelection()
+  }
+
+  async function loadTargets() {
+    try {
+      const [regions, sites] = await Promise.all([api.regions(), api.sites()])
+      if (!page.isConnected) return
+      rows = schedulerTargets(store.devices || [], sites || [], regions || [])
+      const options = items => items.map(item => selectOption(item.id, item.name, '')).join('')
+      get('pickerRegion').innerHTML = '<option value="">All regions</option><option value="0">No region</option>' + options(regions || [])
+      function loadSites() {
+        const region = get('pickerRegion').value
+        const choices = (sites || []).filter(site => !region || Number(site.region_id || 0) === Number(region))
+        get('pickerSite').innerHTML = '<option value="">All sites</option>' +
+          (Number(region) ? '' : '<option value="0">Unassigned</option>') + options(choices)
+        loadAPs()
       }
-      html += `</div>`
-    }
-    html += `</div>`
-  }
-  return html
-}
-
-function handlePickerSelection(e) {
-  const cb = e.target
-  const type = cb.dataset.type
-  const id = parseInt(cb.dataset.id)
-  
-  if (cb.checked) {
-    // Select this and all children
-    if (type === 'region') {
-      // Select all sites in region, and all APs/STAs in those sites
-      const regionEl = cb.closest('.picker-region')
-      regionEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = true
-        pickerSelection.add(`${child.dataset.type}:${child.dataset.id}`)
+      function loadAPs() {
+        const parents = matchingTargets(rows, { region: get('pickerRegion').value, site: get('pickerSite').value, role: 'ap' })
+        get('pickerAP').innerHTML = '<option value="">All AP groups</option>' + options(parents)
+      }
+      get('pickerRegion').addEventListener('change', loadSites)
+      get('pickerSite').addEventListener('change', loadAPs)
+      get('targetFilters').addEventListener('change', event => {
+        if (event.target.tagName === 'SELECT') renderTargets()
       })
-    } else if (type === 'site') {
-      const siteEl = cb.closest('.picker-site')
-      siteEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = true
-        pickerSelection.add(`${child.dataset.type}:${child.dataset.id}`)
-      })
-    } else if (type === 'ap') {
-      const apEl = cb.closest('.picker-ap')
-      apEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = true
-        pickerSelection.add(`${child.dataset.type}:${child.dataset.id}`)
-      })
-    } else {
-      pickerSelection.add(`${type}:${id}`)
-    }
-  } else {
-    // Deselect this and all children
-    if (type === 'region') {
-      const regionEl = cb.closest('.picker-region')
-      regionEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = false
-        pickerSelection.delete(`${child.dataset.type}:${child.dataset.id}`)
-      })
-    } else if (type === 'site') {
-      const siteEl = cb.closest('.picker-site')
-      siteEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = false
-        pickerSelection.delete(`${child.dataset.type}:${child.dataset.id}`)
-      })
-    } else if (type === 'ap') {
-      const apEl = cb.closest('.picker-ap')
-      apEl.querySelectorAll('.picker-cb').forEach(child => {
-        child.checked = false
-        pickerSelection.delete(`${child.dataset.type}:${child.dataset.id}`)
-      })
-    } else {
-      pickerSelection.delete(`${type}:${id}`)
+      get('pickerSearch').addEventListener('input', () => renderTargets())
+      loadSites()
+      renderTargets()
+    } catch (error) {
+      get('targetCount').textContent = `Could not load devices. ${error.message}`
+      get('targetList').innerHTML = '<button type="button" class="btn btn-secondary">Try again</button>'
+      get('targetList').querySelector('button').addEventListener('click', loadTargets)
     }
   }
-  
-  updateSelectionCount()
-}
 
-function updateSelectionCount() {
-  const count = pickerSelection.size
-  const el = document.getElementById('selectionCount')
-  if (el) el.textContent = `${count} selected`
-}
-
-function clearPickerSelection() {
-  pickerSelection.clear()
-  document.querySelectorAll('.picker-cb').forEach(cb => cb.checked = false)
-  updateSelectionCount()
-}
-
-function filterPickerTree() {
-  const query = document.getElementById('pickerSearch')?.value.toLowerCase() || ''
-  document.querySelectorAll('.picker-row').forEach(row => {
-    const label = row.querySelector('.picker-label')?.textContent.toLowerCase() || ''
-    const parent = row.closest('.picker-region, .picker-site, .picker-ap, .picker-sta')
-    if (parent) {
-      parent.style.display = label.includes(query) ? '' : 'none'
-    }
+  get('targetList').addEventListener('change', event => {
+    const id = Number(event.target.value)
+    if (event.target.checked) selection.add(id)
+    else selection.delete(id)
+    if (selectedOnly) renderTargets(false)
+    else renderSelection()
   })
+  get('moreTargets').addEventListener('click', () => { limit += 50; renderTargets(false) })
+  get('selectMatching').addEventListener('click', () => {
+    for (const row of matching) selection.add(row.id)
+    renderTargets(false)
+  })
+  get('showSelected').addEventListener('click', () => { selectedOnly = !selectedOnly; renderTargets() })
+  get('clearSelection').addEventListener('click', () => { selection.clear(); renderTargets() })
+  get('scheduleType').addEventListener('change', event => {
+    get('scheduleTimeGroup').classList.toggle('hidden', event.target.value === 'now')
+    get('repeatGroup').classList.toggle('hidden', event.target.value !== 'recurring')
+  })
+  get('jobType').addEventListener('change', event => {
+    get('firmwareSelectGroup').classList.toggle('hidden', event.target.value !== 'upgrade')
+  })
+  loadTargets()
+  loadFirmwareList(get('firmwareSelect'))
+
+  review.onclick = async () => {
+    if (submitting || !canEditFleet()) return
+    const schedule = get('scheduleType').value
+    let job
+    try {
+      job = scheduledJobRequest({
+        type: get('jobType').value, version: get('firmwareSelect').value, schedule,
+        time: get('scheduleTime').value, repeat: get('repeatCron').value,
+        fanout: get('jobFanout').checked, force: get('jobForce').checked
+      }, selection)
+    } catch (error) {
+      showToast(error.message, 'error')
+      get(get('jobType').value === 'upgrade' && !get('firmwareSelect').value ? 'firmwareSelect' : 'scheduleTime').focus()
+      return
+    }
+    const action = job.type === 'upgrade' ? `Upgrade to ${job.params.firmware_version}` : 'Reboot'
+    const when = schedule === 'now' ? 'Run as soon as possible' : `First run ${new Date(job.scheduledAt).toLocaleString()}`
+    const recurrence = job.repeat ? `. Repeat ${get('repeatCron').selectedOptions[0].textContent.toLowerCase()} after completion` : ''
+    const count = job.ids.length
+    const additional = job.params.fanout ? rows.filter(row => selection.has(row.parentId) && !selection.has(row.id)).length : 0
+    const message = [
+      count <= 3 ? rows.filter(row => selection.has(row.id)).map(row => row.name).join(', ') : '',
+      `${when}${recurrence}.`,
+      job.params.fanout ? `Include stations of selected APs at run time (${additional.toLocaleString()} additional now).` : '',
+      job.params.force ? 'Reinstall even if already on the target version.' : ''
+    ].filter(Boolean).join('\n')
+    const confirmed = await showConfirmDialog(message, {
+      title: `${action}?`, eyebrow: 'Review scheduled job', tone: 'warning',
+      calloutTitle: `${count.toLocaleString()} selected device${count === 1 ? '' : 's'}`,
+      confirmText: schedule === 'now' ? 'Run job' : 'Schedule job'
+    })
+    if (!confirmed || !page.isConnected || !canEditFleet()) return
+    if (schedule !== 'now' && Date.parse(job.scheduledAt) <= Date.now()) {
+      showToast('The scheduled time has passed. Choose a future time.', 'error')
+      return
+    }
+    submitting = true
+    renderSelection()
+    try {
+      await api.createJob(job.type, job.ids, job.params, job.scheduledAt, job.repeat)
+      showToast('Job created', 'success')
+      if (!page.isConnected) return
+      create.replaceChildren()
+      review.onclick = null
+      review.disabled = true
+      get('jobsStatusFilter').value = 'all'
+      if (page.dataset.view === 'create') selectView('jobs')
+      else loadScheduledJobs()
+    } catch (error) {
+      submitting = false
+      renderSelection()
+      showToast(`Could not create job. ${error.message}`, 'error')
+    }
+  }
 }
 
-async function loadFirmwareList() {
-  const select = document.getElementById('firmwareSelect')
-  if (!select) return
-  
+async function loadFirmwareList(select) {
   try {
     const versions = await api.firmwareVersions()
-    select.innerHTML = '<option value="">Select version...</option>'
-    for (const v of (versions || [])) {
-      const flavorList = v.flavors?.join(', ') || ''
-      const label = `${v.version} (${v.platform || 'unknown'})`
-      select.innerHTML += `<option value="${escapeAttr(v.version)}" title="Available for: ${escapeAttr(flavorList)}">${escapeHTML(label)}</option>`
+    select.replaceChildren(new Option(versions?.length ? 'Choose version' : 'No firmware available', ''))
+    for (const version of versions || []) {
+      const option = new Option(`${version.version} · ${version.platform || 'Unknown'}`, version.version)
+      if (version.flavors?.length) option.title = version.flavors.join(', ')
+      select.add(option)
     }
-  } catch (e) {
-    console.error('Firmware versions error:', e)
-    select.innerHTML = '<option value="">Error loading firmware</option>'
-  }
-}
-
-async function createScheduledJob() {
-  const jobType = document.getElementById('jobType')?.value
-  const firmware = document.getElementById('firmwareSelect')?.value
-  const scheduleType = document.getElementById('scheduleType')?.value
-  const scheduleTime = document.getElementById('scheduleTime')?.value
-  
-  // Get selected device IDs (only APs and STAs, not regions/sites)
-  const deviceIds = []
-  pickerSelection.forEach(key => {
-    const [type, id] = key.split(':')
-    if (type === 'ap' || type === 'sta') {
-      deviceIds.push(parseInt(id))
-    }
-  })
-  
-  if (deviceIds.length === 0) {
-    showToast('Select at least one device', 'error')
-    return
-  }
-  
-  if (jobType === 'upgrade' && !firmware) {
-    showToast('Select firmware version for upgrade', 'error')
-    return
-  }
-  
-  try {
-    const scheduledAt = scheduleType === 'now' ? new Date().toISOString() : new Date(scheduleTime).toISOString()
-    // Send firmware_version - backend resolves correct file per device flavor
-    const params = jobType === 'upgrade' ? { firmware_version: firmware } : {}
-    
-    await api.createJob(jobType, deviceIds, params, scheduledAt, '')
-    
-    showToast(`Job created for ${deviceIds.length} devices`, 'success')
-    clearPickerSelection()
-    await loadScheduledJobs()
-  } catch (e) {
-    showToast('Failed: ' + e.message, 'error')
+  } catch (error) {
+    select.innerHTML = '<option value="">Could not load firmware</option>'
+    if (select.isConnected) showToast(error.message, 'error')
   }
 }
 
@@ -12916,159 +12783,125 @@ document.getElementById('bulkDelete')?.addEventListener('click', async () => {
 })
 
 // ===== Scheduled Jobs =====
-async function loadScheduledJobs(jobsOverride = null) {
-  const container = document.getElementById('jobsList') || document.getElementById('scheduledJobs')
-  if (!container) return
-
+let jobsRequest = 0
+async function loadScheduledJobs() {
+  const page = document.querySelector('.scheduler-page')
+  if (!page) return
+  const request = ++jobsRequest
+  const refresh = page.querySelector('#refreshJobs')
+  const filter = page.querySelector('#jobsStatusFilter')
+  refresh.disabled = true
   try {
-    const allJobs = Array.isArray(jobsOverride) ? jobsOverride : await api.jobs()
+    const jobs = await api.jobs('', 200)
+    if (!page.isConnected || request !== jobsRequest) return
+    const render = () => renderScheduledJobs(page, jobs || [])
+    filter.onchange = render
+    filter.disabled = false
+    render()
+  } catch (error) {
+    if (!page.isConnected || request !== jobsRequest) return
+    page.querySelector('#jobsList').innerHTML = `<p class="error">${escapeHTML(error.message)}</p>`
+    page.querySelector('#jobCount').textContent = 'Could not load jobs'
+    filter.disabled = true
+  } finally {
+    if (request === jobsRequest) refresh.disabled = false
+  }
+}
 
-    // Cache jobs for details/edit (avoid refetch when filtering)
-    window.__scheduledJobsAll = allJobs || []
-    window.__scheduledJobsById = new Map((window.__scheduledJobsAll || []).map(j => [j.id, j]))
+const jobLabel = type => ({ upgrade: 'Upgrade', reboot: 'Reboot', refresh: 'Refresh' })[type] || String(type || 'Job')
+const editableJob = job => canEditFleet() && ['pending', 'blocked'].includes(job.status)
+const activeJob = job => ['pending', 'blocked', 'running'].includes(job.status)
 
-    if (!allJobs || allJobs.length === 0) {
-      container.innerHTML = '<p class="empty-state">No scheduled jobs</p>'
-      return
-    }
+function renderScheduledJobs(page, allJobs) {
+  const container = page.querySelector('#jobsList')
+  const status = page.querySelector('#jobsStatusFilter').value
+  const jobs = allJobs.filter(job => {
+    if (status === 'active') return activeJob(job)
+    if (status === 'done') return !activeJob(job)
+    return status === 'all' || status === job.status
+  })
+  // Running and upcoming work first. Keep history in newest-first order.
+  const rank = job => job.status === 'running' ? 0 : activeJob(job) ? 1 : 2
+  jobs.sort((a, b) => rank(a) - rank(b) || (activeJob(a)
+    ? Date.parse(a.next_run || a.scheduled_at) - Date.parse(b.next_run || b.scheduled_at) : 0))
+  const count = allJobs.length
+  page.querySelector('#jobCount').textContent = `${count === 200 ? 'Latest 200' : `${count} total`} · ${allJobs.filter(activeJob).length} active${status === 'all' ? '' : ` · ${jobs.length} shown`}`
+  if (!jobs.length) {
+    container.innerHTML = `<p class="empty-state">${count ? 'No jobs match this status.' : 'No scheduled jobs.'}</p>`
+    return
+  }
 
-    const statusFilter = String(document.getElementById('jobsStatusFilter')?.value || 'all').toLowerCase()
-    const normStatus = (job) => String(job?.status || '').toLowerCase()
-    const filterSet = (vals) => new Set(vals.map(v => String(v).toLowerCase()))
-    const activeSet = filterSet(['pending', 'blocked', 'running'])
-    const doneSet = filterSet(['completed', 'failed', 'cancelled'])
-
-    let jobs = allJobs
-    if (statusFilter === 'active') {
-      jobs = allJobs.filter(j => activeSet.has(normStatus(j)))
-    } else if (statusFilter === 'done') {
-      jobs = allJobs.filter(j => doneSet.has(normStatus(j)))
-    } else if (statusFilter !== 'all') {
-      jobs = allJobs.filter(j => normStatus(j) === statusFilter)
-    }
-
-    if (!jobs || jobs.length === 0) {
-      container.innerHTML = '<p class="empty-state">No jobs match this filter</p>'
-      return
-    }
-
-    const isCancellable = (job) => ['pending', 'blocked', 'running'].includes(String(job.status || ''))
-    const isEditable = (job) => ['pending', 'blocked'].includes(String(job.status || ''))
-
-    container.innerHTML = `
-      <table class="jobs-table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Type</th>
-            <th>Devices</th>
-            <th>Scheduled</th>
-            <th>Status</th>
-            <th>Progress</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${jobs.map(job => `
-            <tr class="${escapeAttr(job.status)}" data-job-id="${job.id}">
-              <td>#${job.id}</td>
-              <td>${escapeHTML(job.job_type)}</td>
-              <td>${job.device_ids?.length || 0} devices</td>
+  container.innerHTML = `
+    <table class="admin-table schedule-table">
+      <thead><tr><th>Job</th><th>Devices</th><th>Scheduled time</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        ${jobs.map(job => {
+          const id = Number(job.id)
+          const running = job.status === 'running'
+          const targetCount = job.device_ids?.length || 0
+          const params = job.parameters || {}
+          const repeat = { '@hourly': 'Hourly', '@daily': 'Daily', '@weekly': 'Weekly' }[job.repeat_cron]
+          return `
+            <tr data-job-id="${id}">
+              <td class="schedule-title">
+                <strong>${escapeHTML(jobLabel(job.job_type))} #${id}</strong>
+                ${params.firmware_version ? `<small>Version ${escapeHTML(params.firmware_version)}</small>` : ''}
+              </td>
+              <td class="schedule-count">
+                ${targetCount.toLocaleString()} device${targetCount === 1 ? '' : 's'}
+                ${params.fanout ? '<small>+ AP stations</small>' : ''}
+              </td>
+              <td class="schedule-time">
+                ${escapeHTML(formatJobTime(job.scheduled_at, job.next_run))}
+                ${job.repeat_cron ? `<small>${escapeHTML(repeat || `Every ${job.repeat_cron}`)}</small>` : ''}
+              </td>
+              <td class="schedule-status">
+                <span class="job-status ${escapeAttr(job.status)}">${escapeHTML(job.status)}</span>
+                ${running && job.job_type === 'upgrade' && job.total_devices ? `<small>${Number(job.completed_devices || 0)} of ${Number(job.total_devices)} processed</small>` : ''}
+                ${job.error_message ? `<small class="schedule-message">${escapeHTML(job.error_message)}</small>` : ''}
+              </td>
               <td>
-                <div class="job-sched-cell">
-                  <span class="job-sched-time">${formatJobTime(job.scheduled_at, job.next_run)}</span>
-                  ${job.repeat_cron ? '<span class="badge">Recurring</span>' : ''}
-                  ${isEditable(job) ? `<a href="#" class="job-edit-inline" data-id="${job.id}" title="Edit schedule">Edit</a>` : ''}
+                <div class="admin-actions">
+                  <button type="button" class="btn btn-secondary btn-job-details">Details</button>
+                  ${editableJob(job) ? '<button type="button" class="btn btn-secondary btn-edit-job">Edit</button>' : ''}
+                  ${canEditFleet() && activeJob(job) ? '<button type="button" class="btn btn-danger btn-cancel-job">Cancel</button>' : ''}
                 </div>
               </td>
-              <td><span class="job-status ${escapeAttr(job.status)}">${escapeHTML(job.status)}</span></td>
-              <td>
-                ${job.status === 'running' ? `
-                  <div class="progress-bar">
-                    <div class="progress-fill" style="width: ${job.progress || 0}%"></div>
-                    <span class="progress-text">${job.completed_devices || 0}/${job.total_devices || 0}</span>
-                  </div>
-                ` : (job.status === 'completed' ? '[ok]' : (job.status === 'failed' ? '[x]' : '-'))}
-              </td>
-              <td>
-                <div class="cell-actions jobs-actions">
-                  <button class="btn btn-secondary btn-sm btn-job-details" data-id="${job.id}" title="View details">Details</button>
-                  ${isEditable(job) ? `<button class="btn btn-secondary btn-sm btn-edit-job" data-id="${job.id}" title="Edit schedule">Edit</button>` : ''}
-                  ${isCancellable(job) ? `<button class="btn btn-danger-subtle btn-sm btn-cancel-job" data-id="${job.id}" title="Cancel job">Cancel</button>` : ''}
-                </div>
-              </td>
-            </tr>
-            ${job.error_message ? `<tr class="error-row"><td colspan="7" class="job-error">${escapeHTML(job.error_message)}</td></tr>` : ''}
-          `).join('')}
-        </tbody>
-      </table>
-    `
+            </tr>`
+        }).join('')}
+      </tbody>
+    </table>`
+  const byId = new Map(jobs.map(job => [Number(job.id), job]))
+  container.onclick = event => {
+    const row = event.target.closest('[data-job-id]')
+    if (!row) return
+    const job = byId.get(Number(row.dataset.jobId))
+    if (event.target.closest('.btn-edit-job')) showJobEditModal(job)
+    else if (event.target.closest('.btn-cancel-job')) cancelScheduledJob(job)
+    else showJobDetailsModal(job)
+  }
+}
 
-    // Row click opens details (but ignore clicks on buttons/links)
-    container.querySelectorAll('tr[data-job-id]').forEach(row => {
-      row.addEventListener('click', (e) => {
-        if (e.target && (e.target.closest('button') || e.target.closest('a'))) return
-        const jobId = parseInt(row.dataset.jobId)
-        const job = window.__scheduledJobsById?.get(jobId)
-        if (job) showJobDetailsModal(job)
-      })
-    })
-
-    container.querySelectorAll('.btn-job-details').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const jobId = parseInt(btn.dataset.id)
-        const job = window.__scheduledJobsById?.get(jobId)
-        if (job) showJobDetailsModal(job)
-      })
-    })
-
-    container.querySelectorAll('.btn-edit-job').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const jobId = parseInt(btn.dataset.id)
-        const job = window.__scheduledJobsById?.get(jobId)
-        if (job) showJobEditModal(job)
-      })
-    })
-
-    container.querySelectorAll('.job-edit-inline').forEach(a => {
-      a.addEventListener('click', (e) => {
-        e.preventDefault()
-        const jobId = parseInt(a.dataset.id)
-        const job = window.__scheduledJobsById?.get(jobId)
-        if (job) showJobEditModal(job)
-      })
-    })
-
-    container.querySelectorAll('.btn-cancel-job').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const jobId = parseInt(btn.dataset.id)
-        const job = window.__scheduledJobsById?.get(jobId)
-        const status = String(job?.status || '')
-        const msg = status === 'running'
-          ? 'Cancel this running job? It will stop as soon as possible.'
-          : 'Cancel this scheduled job?'
-        const confirmed = await showConfirmDialog(msg, {
-          title: status === 'running' ? 'Cancel running job?' : 'Cancel scheduled job?',
-          eyebrow: 'Scheduler action',
-          confirmText: 'Cancel job',
-          tone: 'warning',
-          calloutTitle: status === 'running'
-            ? 'Devices already being processed may complete their current operation.'
-            : 'The job will not run at its scheduled time.'
-        })
-        if (!confirmed) return
-
-        try {
-          await api.cancelJob(jobId)
-          showToast('Job cancelled', 'success')
-          loadScheduledJobs()
-        } catch (e) {
-          showToast('Failed: ' + e.message, 'error')
-        }
-      })
-    })
-  } catch (e) {
-    container.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
+async function cancelScheduledJob(job, modal) {
+  if (!canEditFleet() || !activeJob(job)) return
+  const running = job.status === 'running'
+  const confirmed = await showConfirmDialog(
+    running ? 'The scheduler will stop sending new work to devices.' : 'The job will be cancelled before it runs.',
+    {
+      title: `Cancel job #${job.id}?`, eyebrow: 'Scheduler', confirmText: 'Cancel job', cancelText: 'Keep job',
+      tone: 'warning', calloutTitle: running
+        ? 'Devices already processing may finish their current operation.'
+        : 'The job will not run at its scheduled time.'
+    }
+  )
+  if (!confirmed) return
+  try {
+    await api.cancelJob(job.id)
+    showToast('Job cancelled', 'success')
+    if (modal) closeModalElement(modal)
+    loadScheduledJobs()
+  } catch (error) {
+    showToast(`Could not cancel job. ${error.message}`, 'error')
   }
 }
 
@@ -13104,11 +12937,11 @@ function showJobDetailsModal(job) {
     document.body.appendChild(modal)
   }
 
-  const isCancellable = ['pending', 'blocked', 'running'].includes(String(job.status || ''))
-  const isEditable = ['pending', 'blocked'].includes(String(job.status || ''))
+  const isCancellable = canEditFleet() && activeJob(job)
+  const isEditable = editableJob(job)
   const jobID = String(job.id ?? '')
   const status = String(job.status || 'unknown')
-  const typeLabel = String(job.job_type || 'job').replaceAll('_', ' ')
+  const typeLabel = jobLabel(job.job_type)
   const scheduled = formatJobTime(job.scheduled_at, job.next_run)
 
   let paramsText = ''
@@ -13149,7 +12982,7 @@ function showJobDetailsModal(job) {
           <span class="modal-summary-value">${escapeHTML(typeLabel)}</span>
         </div>
         <div class="modal-summary-item">
-          <span class="modal-summary-label">Next run</span>
+          <span class="modal-summary-label">${activeJob(job) ? 'Scheduled time' : 'Scheduled for'}</span>
           <span class="modal-summary-value">${escapeHTML(scheduled)}</span>
         </div>
         <div class="modal-summary-item">
@@ -13158,7 +12991,7 @@ function showJobDetailsModal(job) {
         </div>
       </div>
 
-      ${status === 'running' ? `
+      ${status === 'running' && job.job_type === 'upgrade' ? `
         <section class="modal-section">
           <div class="modal-section-title"><span>Execution progress</span><span>${job.completed_devices || 0}/${job.total_devices || devices.length} devices</span></div>
           <div class="progress-bar job-details-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}">
@@ -13220,30 +13053,7 @@ function showJobDetailsModal(job) {
       closeModalElement(modal)
       showJobEditModal(job)
     })
-    footer.querySelector('[data-job-details-cancel]')?.addEventListener('click', async () => {
-      const running = status === 'running'
-      const confirmed = await showConfirmDialog(
-        running ? 'The scheduler will stop dispatching additional device work as soon as possible.' : 'The scheduled job will be cancelled before it runs.',
-        {
-          title: running ? 'Cancel running job?' : 'Cancel scheduled job?',
-          eyebrow: 'Scheduler action',
-          confirmText: 'Cancel job',
-          tone: 'warning',
-          calloutTitle: running
-            ? 'Devices already processing may finish their current operation.'
-            : 'The job will not run at its scheduled time.'
-        }
-      )
-      if (!confirmed) return
-      try {
-        await api.cancelJob(job.id)
-        showToast('Job cancelled', 'success')
-        closeModalElement(modal)
-        loadScheduledJobs()
-      } catch (error) {
-        showToast('Failed: ' + error.message, 'error')
-      }
-    })
+    footer.querySelector('[data-job-details-cancel]')?.addEventListener('click', () => cancelScheduledJob(job, modal))
   }
 
   openModalElement(modal)
@@ -13258,7 +13068,7 @@ function toDatetimeLocalValue(d) {
 }
 
 function showJobEditModal(job) {
-  if (!job) return
+  if (!job || !editableJob(job)) return
 
   let modal = document.getElementById('jobEditModal')
   if (!modal) {
@@ -13363,8 +13173,8 @@ function showJobEditModal(job) {
         return
       }
       const nextRun = new Date(timeValue)
-      if (Number.isNaN(nextRun.getTime())) {
-        showToast('Enter a valid next run time', 'error')
+      if (!Number.isFinite(nextRun.getTime()) || nextRun <= new Date()) {
+        showToast('Choose a future date and time.', 'error')
         return
       }
 
@@ -13397,196 +13207,6 @@ function showJobEditModal(job) {
   openModalElement(modal)
 }
 
-function showScheduleJobModal() {
-  document.getElementById('scheduleJobModal')?.remove()
-
-  const modal = document.createElement('div')
-  modal.id = 'scheduleJobModal'
-  modal.className = 'modal hidden'
-  modal.innerHTML = `
-    <div class="modal-content modal-large schedule-job-shell">
-      <div class="modal-header">
-        <div class="modal-heading">
-          <span class="modal-eyebrow">Job scheduler</span>
-          <h3>Schedule device work</h3>
-          <p class="modal-subtitle">Queue a firmware upgrade or reboot for one or more devices, with an optional recurrence.</p>
-        </div>
-        <button type="button" class="modal-close" data-wc-action="close-modal" data-modal-id="scheduleJobModal" aria-label="Close scheduler">&times;</button>
-      </div>
-      <div class="modal-body">
-        <section class="modal-section">
-          <div class="modal-section-title"><span>Job definition</span><span>Step 1</span></div>
-          <div class="modal-field-grid">
-            <div class="form-group">
-              <label for="schedJobType">Job type</label>
-              <select id="schedJobType">
-                <option value="upgrade">Firmware upgrade</option>
-                <option value="reboot">Device reboot</option>
-              </select>
-              <small class="form-hint">WaveControl uses the appropriate API for each device platform.</small>
-            </div>
-            <div class="form-group">
-              <label for="schedRepeat">Repeat</label>
-              <select id="schedRepeat">
-                <option value="">One-time</option>
-                <option value="@hourly">Hourly</option>
-                <option value="@daily">Daily</option>
-                <option value="@weekly">Weekly</option>
-              </select>
-              <small class="form-hint">Recurring jobs calculate their next run after each execution.</small>
-            </div>
-            <div class="form-group field-span-2">
-              <label for="schedTime">First run time</label>
-              <input type="datetime-local" id="schedTime" required />
-              <small class="form-hint">Shown in this browser’s local timezone and stored as an absolute UTC time.</small>
-            </div>
-          </div>
-        </section>
-
-        <section class="modal-section">
-          <div class="modal-section-title">
-            <span>Target devices</span>
-            <span id="schedSelectionCount" class="modal-section-badge">0 selected</span>
-          </div>
-          <div class="modal-select-toolbar">
-            <label class="modal-search-field">
-              <span class="sr-only">Filter devices</span>
-              <input type="search" id="schedDeviceFilter" placeholder="Filter by hostname, IP, product, site, or role" autocomplete="off" />
-            </label>
-            <div class="modal-select-actions">
-              <button type="button" class="btn btn-sm btn-secondary" id="schedSelectVisible">Select visible</button>
-              <button type="button" class="btn btn-sm btn-secondary" id="schedClearDevices">Clear</button>
-            </div>
-          </div>
-          <select id="schedDevices" class="modal-device-select" multiple size="11" aria-describedby="schedDeviceHint"></select>
-          <small id="schedDeviceHint" class="form-hint">Use Shift or Ctrl/Cmd for manual multi-selection. Filtered-out devices keep their selection.</small>
-        </section>
-
-        <section id="schedUpgradeOptions" class="modal-section">
-          <div class="modal-section-title"><span>Upgrade behavior</span><span>Firmware only</span></div>
-          <div class="modal-choice-grid">
-            <label class="modal-choice">
-              <input type="checkbox" id="schedForce" />
-              <span><strong>Force upgrade</strong><small>Run even when the device already reports the selected firmware version.</small></span>
-            </label>
-            <label class="modal-choice">
-              <input type="checkbox" id="schedFanout" />
-              <span><strong>Include connected STAs</strong><small>Expand selected APs to eligible subscriber radios at execution time.</small></span>
-            </label>
-          </div>
-        </section>
-      </div>
-      <div class="modal-footer">
-        <span class="modal-footer-note">Maintenance-window policy is evaluated when the job becomes due.</span>
-        <button type="button" class="btn btn-secondary" data-wc-action="close-modal" data-modal-id="scheduleJobModal">Cancel</button>
-        <button type="button" class="btn btn-primary" id="confirmScheduleJob">Schedule job</button>
-      </div>
-    </div>
-  `
-  document.body.appendChild(modal)
-
-  const deviceSelect = modal.querySelector('#schedDevices')
-  const devices = [...store.devices].sort((a, b) => {
-    const aName = a.hostname || a.ip_address || a.mac || ''
-    const bName = b.hostname || b.ip_address || b.mac || ''
-    return aName.localeCompare(bName, undefined, { numeric: true, sensitivity: 'base' })
-  })
-  devices.forEach(device => {
-    const option = document.createElement('option')
-    const role = device.parent_id ? 'STA' : 'AP'
-    const status = typeof store.getStatus === 'function' ? store.getStatus(device) : (device.status || 'unknown')
-    const name = device.hostname || device.ip_address || device.mac || `Device ${device.id}`
-    const details = [role, status, device.product || 'Unknown product', device.site_name || 'Unassigned'].join(' · ')
-    option.value = String(device.id)
-    option.textContent = `${name} — ${details}`
-    option.dataset.search = [name, device.ip_address, device.mac, device.product, device.site_name, role, status]
-      .filter(Boolean).join(' ').toLowerCase()
-    deviceSelect.appendChild(option)
-  })
-
-  const now = new Date()
-  now.setHours(now.getHours() + 1, 0, 0, 0)
-  const timeInput = modal.querySelector('#schedTime')
-  timeInput.value = toDatetimeLocalValue(now)
-  timeInput.min = toDatetimeLocalValue(new Date())
-
-  const selectionCount = modal.querySelector('#schedSelectionCount')
-  const updateSelectionCount = () => {
-    const count = deviceSelect.selectedOptions.length
-    selectionCount.textContent = `${count} selected`
-    selectionCount.classList.toggle('active', count > 0)
-  }
-  deviceSelect.addEventListener('change', updateSelectionCount)
-
-  const filterInput = modal.querySelector('#schedDeviceFilter')
-  filterInput.addEventListener('input', () => {
-    const query = filterInput.value.trim().toLowerCase()
-    Array.from(deviceSelect.options).forEach(option => {
-      option.hidden = Boolean(query) && !option.dataset.search.includes(query)
-    })
-  })
-  modal.querySelector('#schedSelectVisible').addEventListener('click', () => {
-    Array.from(deviceSelect.options).forEach(option => {
-      if (!option.hidden) option.selected = true
-    })
-    updateSelectionCount()
-  })
-  modal.querySelector('#schedClearDevices').addEventListener('click', () => {
-    Array.from(deviceSelect.options).forEach(option => { option.selected = false })
-    updateSelectionCount()
-  })
-
-  const jobType = modal.querySelector('#schedJobType')
-  const upgradeOptions = modal.querySelector('#schedUpgradeOptions')
-  const syncUpgradeOptions = () => upgradeOptions.classList.toggle('hidden', jobType.value !== 'upgrade')
-  jobType.addEventListener('change', syncUpgradeOptions)
-  syncUpgradeOptions()
-
-  modal.querySelector('#confirmScheduleJob').addEventListener('click', async event => {
-    const button = event.currentTarget
-    const deviceIds = Array.from(deviceSelect.selectedOptions).map(option => Number.parseInt(option.value, 10)).filter(Number.isSafeInteger)
-    if (deviceIds.length === 0) {
-      showToast('Select at least one device', 'error')
-      deviceSelect.focus()
-      return
-    }
-
-    const scheduleValue = timeInput.value
-    const scheduleTime = new Date(scheduleValue)
-    if (!scheduleValue || Number.isNaN(scheduleTime.getTime())) {
-      showToast('Select a valid schedule time', 'error')
-      timeInput.focus()
-      return
-    }
-
-    const selectedType = jobType.value
-    const repeat = modal.querySelector('#schedRepeat').value
-    const params = selectedType === 'upgrade'
-      ? {
-          force: modal.querySelector('#schedForce').checked,
-          fanout: modal.querySelector('#schedFanout').checked
-        }
-      : {}
-
-    button.disabled = true
-    const originalText = button.textContent
-    button.textContent = 'Scheduling…'
-    try {
-      await api.createJob(selectedType, deviceIds, params, scheduleTime.toISOString(), repeat)
-      showToast(`Job scheduled for ${deviceIds.length} device${deviceIds.length === 1 ? '' : 's'}`, 'success')
-      closeModalElement(modal)
-      loadScheduledJobs()
-    } catch (error) {
-      showToast('Failed: ' + error.message, 'error')
-    } finally {
-      button.disabled = false
-      button.textContent = originalText
-    }
-  })
-
-  openModalElement(modal)
-}
-
 // ===== Maintenance Windows =====
 async function loadMaintenanceWindows() {
   const container = document.getElementById('maintenanceList')
@@ -13599,12 +13219,14 @@ async function loadMaintenanceWindows() {
       api.regions(),
       api.sites()
     ])
+    if (!container.isConnected) return
+    const admin = store.user?.roles?.includes('administrator')
     const windows = Array.isArray(windowsResult) ? windowsResult : []
     const regions = Array.isArray(regionsResult) ? regionsResult : []
     const sites = Array.isArray(sitesResult) ? sitesResult : []
     const regionNames = new Map(regions.map(region => [Number(region.id), region.name]))
     const siteNames = new Map(sites.map(site => [Number(site.id), site.name]))
-    window.__maintenanceWindowsById = new Map(windows.map(windowItem => [Number(windowItem.id), windowItem]))
+    const windowsById = new Map(windows.map(windowItem => [Number(windowItem.id), windowItem]))
 
     if (windows.length === 0) {
       container.innerHTML = `
@@ -13624,8 +13246,7 @@ async function loadMaintenanceWindows() {
     }
 
     container.innerHTML = `
-      <div class="table-responsive maintenance-table-wrap">
-        <table class="data-table maintenance-table">
+        <table class="admin-table maintenance-table">
           <thead>
             <tr>
               <th>Window</th>
@@ -13633,7 +13254,7 @@ async function loadMaintenanceWindows() {
               <th>Schedule</th>
               <th>Allowed jobs</th>
               <th>Status</th>
-              <th class="table-actions-column">Actions</th>
+              ${admin ? '<th>Actions</th>' : ''}
             </tr>
           </thead>
           <tbody>
@@ -13643,44 +13264,43 @@ async function loadMaintenanceWindows() {
                 : 'Every day'
               const jobs = Array.isArray(mw.allow_jobs) && mw.allow_jobs.length
                 ? mw.allow_jobs.map(job => String(job).replaceAll('_', ' ')).join(', ')
-                : 'All scheduler jobs'
+                : 'No jobs'
               const start = String(mw.start_time || '').slice(0, 5)
               const end = String(mw.end_time || '').slice(0, 5)
               return `
                 <tr>
                   <td>
                     <strong>${escapeHTML(mw.name || `Window #${mw.id}`)}</strong>
-                    <small class="table-secondary">Created ${mw.created_at ? escapeHTML(new Date(mw.created_at).toLocaleDateString()) : 'date unavailable'}</small>
+                    ${mw.created_at ? `<small>Created ${escapeHTML(new Date(mw.created_at).toLocaleDateString())}</small>` : ''}
                   </td>
                   <td>${escapeHTML(scopeLabel(mw))}</td>
                   <td>
                     <strong>${escapeHTML(days)}</strong>
                     <small class="table-secondary">${escapeHTML(start)}–${escapeHTML(end)} · ${escapeHTML(mw.timezone || 'UTC')}</small>
                   </td>
-                  <td>${escapeHTML(jobs)}</td>
+                  <td class="maintenance-allowed">${escapeHTML(jobs)}</td>
                   <td><span class="maintenance-status ${mw.enabled ? 'enabled' : 'disabled'}">${mw.enabled ? 'Active' : 'Disabled'}</span></td>
-                  <td class="table-actions">
-                    <button type="button" class="btn btn-sm btn-secondary btn-edit-mw" data-id="${escapeAttr(mw.id)}">Edit</button>
-                    <button type="button" class="btn btn-sm btn-danger-subtle btn-delete-mw" data-id="${escapeAttr(mw.id)}">Delete</button>
-                  </td>
+                  ${admin ? `<td><div class="admin-actions">
+                    <button type="button" class="btn btn-secondary btn-edit-mw" data-id="${escapeAttr(mw.id)}">Edit</button>
+                    <button type="button" class="btn btn-danger btn-delete-mw" data-id="${escapeAttr(mw.id)}">Delete</button>
+                  </div></td>` : ''}
                 </tr>
               `
             }).join('')}
           </tbody>
         </table>
-      </div>
     `
 
     container.querySelectorAll('.btn-edit-mw').forEach(button => {
       button.addEventListener('click', () => {
-        const maintenanceWindow = window.__maintenanceWindowsById?.get(Number(button.dataset.id))
+        const maintenanceWindow = windowsById.get(Number(button.dataset.id))
         if (maintenanceWindow) showMaintenanceWindowModal(maintenanceWindow)
       })
     })
 
     container.querySelectorAll('.btn-delete-mw').forEach(button => {
       button.addEventListener('click', async () => {
-        const maintenanceWindow = window.__maintenanceWindowsById?.get(Number(button.dataset.id))
+        const maintenanceWindow = windowsById.get(Number(button.dataset.id))
         const name = maintenanceWindow?.name || `window #${button.dataset.id}`
         const confirmed = await showConfirmDialog(
           `The scheduler will stop using “${name}” when deciding whether jobs may run.`,
@@ -13932,46 +13552,47 @@ async function showMaintenanceWindowModal(editData = null) {
 async function loadSchedulerSettings() {
   const container = document.getElementById('schedulerSettings')
   if (!container) return
-  
+  container.textContent = 'Loading settings…'
   try {
     const settings = await api.get('/scheduler/settings')
-    
+    if (!container.isConnected) return
     container.innerHTML = `
-      <div class="form-group">
-        <label>Max Concurrent Jobs</label>
-        <input type="number" id="maxConcurrent" min="1" max="50" value="${settings.max_concurrent_jobs || 5}" />
-        <small>Maximum number of jobs that can run simultaneously (1-50)</small>
-      </div>
-      <div class="form-group">
-        <label>Check Interval (seconds)</label>
-        <input type="number" id="checkInterval" min="5" max="300" value="${settings.check_interval_sec || 10}" />
-        <small>How often to check for due jobs (5-300 seconds)</small>
-      </div>
-      <div class="form-check">
-        <input type="checkbox" id="respectMaintenance" ${settings.respect_maintenance ? 'checked' : ''} />
-        <label for="respectMaintenance">Respect Maintenance Windows</label>
-        <small>When enabled, jobs only run during configured maintenance windows</small>
-      </div>
-      <button class="btn btn-primary" id="saveSchedulerSettings">Save Settings</button>
-    `
-    
-    document.getElementById('saveSchedulerSettings').addEventListener('click', async () => {
+      <form class="scheduler-fields">
+        <label for="maxConcurrent">Maximum concurrent jobs
+          <input type="number" id="maxConcurrent" min="1" max="50" value="${Number(settings.max_concurrent_jobs) || 5}" required>
+          <small>Run 1 to 50 jobs at a time.</small>
+        </label>
+        <label for="checkInterval">Check interval in seconds
+          <input type="number" id="checkInterval" min="5" max="300" value="${Number(settings.check_interval_sec) || 10}" required>
+          <small>Check for jobs every 5 to 300 seconds.</small>
+        </label>
+        <label class="scheduler-check">
+          <input type="checkbox" id="respectMaintenance" ${settings.respect_maintenance ? 'checked' : ''}>
+          Respect maintenance windows
+        </label>
+        <button type="submit" class="btn btn-primary" id="saveSchedulerSettings">Save settings</button>
+      </form>`
+    container.querySelector('form').addEventListener('submit', async event => {
+      event.preventDefault()
+      const save = container.querySelector('#saveSchedulerSettings')
+      if (save.disabled) return
       const data = {
-        max_concurrent: parseInt(document.getElementById('maxConcurrent').value),
-        check_interval_sec: parseInt(document.getElementById('checkInterval').value),
-        respect_maintenance: document.getElementById('respectMaintenance').checked
+        max_concurrent: container.querySelector('#maxConcurrent').valueAsNumber,
+        check_interval_sec: container.querySelector('#checkInterval').valueAsNumber,
+        respect_maintenance: container.querySelector('#respectMaintenance').checked
       }
-      
+      save.disabled = true
       try {
         await api.patch('/scheduler/settings', data)
         showToast('Scheduler settings saved', 'success')
-      } catch (e) {
-        showToast('Failed: ' + e.message, 'error')
+      } catch (error) {
+        showToast(`Could not save scheduler settings. ${error.message}`, 'error')
+      } finally {
+        save.disabled = false
       }
     })
-    
-  } catch (e) {
-    container.innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
+  } catch (error) {
+    container.textContent = `Could not load scheduler settings. ${error.message}`
   }
 }
 
