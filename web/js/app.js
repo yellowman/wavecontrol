@@ -2425,8 +2425,8 @@ let alertRuleEditingId = null
 let alertStatusFilter = 'open'
 let alertChannelStatusesCache = []
 
-function canEditAlerts() {
-  const roles = store.user?.roles || []
+function canEditFleet() {
+  const roles = Array.isArray(store.user?.roles) ? store.user.roles : []
   return roles.includes('editor') || roles.includes('administrator')
 }
 
@@ -3145,7 +3145,7 @@ function setupAdminTree(toolbar) {
 }
 
 function alertPanel(view, alerts, rules, summary, sites, channels) {
-  const canEdit = canEditAlerts()
+  const canEdit = canEditFleet()
   const canAdmin = store.user?.roles?.includes('administrator')
   if (view === 'editor' && canEdit) {
     return `<div class="settings-section alert-editor">${renderAlertRuleForm(alertRuleDraft, sites, store.devices || [], canEdit, channels)}</div>`
@@ -3195,8 +3195,8 @@ async function renderAlertsPage(container, view = 'open', keepPosition = false) 
   const y = keepPosition ? window.scrollY : 0
   const tabs = [['open','Open Alerts'], ['rules','Alert Rules'], ['history','History'], ['delivery','Delivery']]
   container.innerHTML = `
-    <div class="page alerts-page">
-      <div class="alerts-header">
+    <div class="page alerts-page admin-page">
+      <div class="admin-toolbar">
         <h3>Alerts</h3>
         <nav class="section-menu" aria-label="Alert sections">
           ${tabs.map(([key,label]) => `<button type="button" data-alert-view="${key}" aria-pressed="${active === key}">${label}${key === 'open' ? '<span id="openAlertTotal"></span>' : ''}</button>`).join('')}
@@ -3209,7 +3209,7 @@ async function renderAlertsPage(container, view = 'open', keepPosition = false) 
     </div>`
   const page = container.querySelector('.alerts-page')
   const content = page.querySelector('#alertsContent')
-  setupAdminTree(page.querySelector('.alerts-header'))
+  setupAdminTree(page.querySelector('.admin-toolbar'))
   if (!keepPosition) window.scrollTo(0, 0)
   page.addEventListener('click', e => {
     const target = e.target.closest('[data-alert-view]')
@@ -3231,7 +3231,7 @@ async function renderAlertsPage(container, view = 'open', keepPosition = false) 
     }
     if (view === 'delivery' || view === 'editor') alertChannelStatusesCache = channels || []
     content.innerHTML = alertPanel(view, alerts || [], rules || [], summary, sites || [], channels || [])
-    bindAlertPageHandlers(container, rules || [], view, canEditAlerts())
+    bindAlertPageHandlers(container, rules || [], view, canEditFleet())
     if (view === 'editor') content.querySelector('#alertRuleName')?.focus({ preventScroll: true })
     if (keepPosition) window.scrollTo(0, y)
   } catch (e) {
@@ -7870,80 +7870,57 @@ function deriveTechFromFrequencyMHz(freqMHz) {
   return null
 }
 function renderConfigPage(container) {
+  const canEdit = canEditFleet()
   container.innerHTML = `
-    <div class="page page-config">
-      <div class="config-sections">
-        <section class="config-section">
-          <h3>Config Backups</h3>
-          <p>Backup and restore device configurations.</p>
-          <div class="config-actions">
-            <button class="btn btn-primary" id="btnBackupAll">Backup All Devices</button>
-            <button class="btn btn-secondary" id="btnViewBackups">View Backups</button>
-          </div>
-          <div id="backupsList" class="backups-list"></div>
-        </section>
-        
-        <section class="config-section">
-          <h3>Batch Configuration</h3>
-          <p>Push configuration changes to multiple devices at once.</p>
-          <button class="btn btn-primary" id="btnBatchConfig">Open Batch Config</button>
-        </section>
-        
-        <section class="config-section">
-          <h3>Device Templates</h3>
-          <p>Create configuration templates for quick deployment.</p>
-          <div class="templates-list">
-            <p class="text-muted">No templates configured.</p>
-          </div>
-        </section>
-
-        <section class="config-section">
-          <h3>AP Antenna Parameters</h3>
-          <p>Set antenna azimuth, downtilt, and beamwidth for RF modeling (optional).</p>
-          <button class="btn btn-primary" id="btnAntennaConfig">Manage Antennas</button>
-        </section>
-
-        <section class="config-section">
-          <h3>Sector CSV Export</h3>
-          <p>Export site + sector planning fields as CSV for external modeling tools.</p>
-          <button class="btn btn-secondary" id="btnExportSectorsCSV">Export CSV</button>
-        </section>
+    <div class="page page-config admin-page">
+      <div class="admin-toolbar">
+        <h3>Config</h3>
+        <div class="section-menu config-tools" role="group" aria-label="Configuration tools">
+          ${canEdit ? `
+            <button type="button" aria-haspopup="dialog" id="btnBatchConfig">Batch config</button>
+            <button type="button" aria-haspopup="dialog" id="btnAntennaConfig">Manage antennas</button>
+          ` : ''}
+          <button type="button" aria-haspopup="dialog" id="btnExportSectorsCSV">Export sectors CSV</button>
+        </div>
       </div>
+      <section class="admin-content">
+        <div class="admin-subhead">
+          <h4>Configuration backups <small id="backupCount" role="status"></small></h4>
+          <div class="admin-actions">
+            <input type="search" id="backupSearch" aria-label="Search by device or IP" placeholder="Search device or IP" autocomplete="off">
+            <button type="button" class="btn btn-secondary" id="btnViewBackups">Refresh</button>
+            ${canEdit ? '<button type="button" class="btn btn-primary" id="btnBackupAll">Back up devices</button>' : ''}
+          </div>
+        </div>
+        <div id="backupsList"></div>
+      </section>
     </div>
   `
-  
-  document.getElementById('btnBackupAll')?.addEventListener('click', async () => {
+  setupAdminTree(container.querySelector('.admin-toolbar'))
+  container.querySelector('#btnBackupAll')?.addEventListener('click', async event => {
+    const button = event.currentTarget
     const deviceIds = store.devices.filter(d => !d.parent_id).map(d => d.id)
-    if (deviceIds.length === 0) {
-      showToast('No devices to backup', 'error')
-      return
-    }
-    
+    if (!deviceIds.length) return showToast('No devices to back up', 'error')
+    const confirmed = await showConfirmDialog(
+      'This starts a configuration backup for every device without a parent AP. The search only filters saved backups.',
+      { title: `Back up ${deviceIds.length.toLocaleString()} device${deviceIds.length === 1 ? '' : 's'}?`, confirmText: 'Start backup', eyebrow: 'Config' }
+    )
+    if (!confirmed || !button.isConnected) return
+    button.disabled = true
     try {
       await startTrackedJob('backup', deviceIds, { include_config: true })
       updateJobBadge()
     } catch (e) {
       showToast('Failed to start backup: ' + e.message, 'error')
+    } finally {
+      button.disabled = false
     }
   })
-  
-  document.getElementById('btnBatchConfig')?.addEventListener('click', () => {
-    showBatchConfigModal()
-  })
-  
-  document.getElementById('btnViewBackups')?.addEventListener('click', () => {
-    loadBackupsList()
-  })
-
-  document.getElementById('btnAntennaConfig')?.addEventListener('click', () => {
-    showAntennaConfigModal()
-  })
-
-  document.getElementById('btnExportSectorsCSV')?.addEventListener('click', () => {
-    showExportSectorsModal()
-  })
+  container.querySelector('#btnBatchConfig')?.addEventListener('click', showBatchConfigModal)
+  container.querySelector('#btnAntennaConfig')?.addEventListener('click', showAntennaConfigModal)
+  container.querySelector('#btnExportSectorsCSV').addEventListener('click', showExportSectorsModal)
+  setupConfigBackups(container, canEdit)
 }
-
 
 function showAntennaConfigModal() {
   const modal = document.getElementById('antennaConfigModal')
@@ -8828,64 +8805,65 @@ async function showExportSectorsModal() {
 }
 
 
-async function loadBackupsList() {
-  const container = document.getElementById('backupsList')
-  if (!container) return
-  
-  container.innerHTML = '<p>Loading...</p>'
-  
-  try {
-    // Fetch all backups in one call
-    const backups = await api.listAllConfigs()
-    
-    if (!backups || backups.length === 0) {
-      container.innerHTML = '<p class="text-muted">No backups found.</p>'
+function setupConfigBackups(container, canEdit) {
+  const list = container.querySelector('#backupsList')
+  const search = container.querySelector('#backupSearch')
+  const count = container.querySelector('#backupCount')
+  const refresh = container.querySelector('#btnViewBackups')
+  let backups = []
+  const pageSize = 100
+
+  function display(limit = pageSize) {
+    const query = search.value.trim().toLowerCase()
+    const matches = query ? backups.filter(({device}) =>
+      [device?.hostname, device?.ip].some(field => field?.toLowerCase().includes(query))) : backups
+    const shown = matches.slice(0, limit)
+    count.textContent = query ? `${matches.length} matching · ${backups.length} saved` : `${backups.length} saved`
+    if (!shown.length) {
+      list.innerHTML = `<div class="empty-state">${backups.length ? 'No backups match this search.' : 'No configuration backups saved.'}</div>`
       return
     }
-    
-    // Already sorted by server, but ensure date order
-    backups.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-    
-    container.innerHTML = `
-      <div class="backups-search">
-        <input type="text" id="backupSearch" placeholder="Search backups..." class="search-input" />
-      </div>
-      <table class="backups-table">
-        <thead>
-          <tr>
-            <th>Device</th>
-            <th>Date</th>
-            <th>Size</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody id="backupsBody">
-          ${backups.map(b => `
-            <tr data-search="${escapeAttr((b.device?.hostname || '') + ' ' + (b.device?.ip || ''))}">
-              <td>${escapeHTML(b.device?.hostname || b.device?.ip || 'Unknown')}</td>
-              <td>${new Date(b.created_at).toLocaleString()}</td>
+    list.innerHTML = `
+      <table class="admin-table config-backups">
+        <thead><tr><th>Device</th><th>IP address</th><th>Saved</th><th>Size</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${shown.map(b => `
+            <tr>
+              <td><strong>${escapeHTML(b.device?.hostname || b.name || 'Unknown device')}</strong></td>
+              <td>${escapeHTML(b.device?.ip || '—')}</td>
+              <td>${escapeHTML(new Date(b.created_at).toLocaleString())}</td>
               <td>${formatSize(b.size || 0)}</td>
-              <td>
-                <button class="btn btn-sm" data-wc-action="download-config" data-path="${escapeAttr(b.path)}">Download</button>
-                ${b.device?.id ? `<button class="btn btn-sm" data-wc-action="restore-config" data-device-id="${b.device.id}" data-path="${escapeAttr(b.path)}">Restore</button>` : ''}
-              </td>
+              <td><div class="admin-actions">
+                <button type="button" class="btn btn-secondary" data-wc-action="download-config" data-path="${escapeAttr(b.path)}">Download</button>
+                ${canEdit && b.device?.id ? `<button type="button" class="btn btn-secondary" data-wc-action="restore-config" data-device-id="${b.device.id}" data-path="${escapeAttr(b.path)}">Restore…</button>` : ''}
+              </div></td>
             </tr>
           `).join('')}
         </tbody>
       </table>
-    `
-    
-    // Search handler
-    document.getElementById('backupSearch')?.addEventListener('input', (e) => {
-      const query = e.target.value.toLowerCase()
-      document.querySelectorAll('#backupsBody tr').forEach(row => {
-        const searchText = row.dataset.search?.toLowerCase() || ''
-        row.style.display = searchText.includes(query) ? '' : 'none'
-      })
-    })
-  } catch (e) {
-    container.innerHTML = `<p class="text-muted">Error loading backups: ${escapeHTML(e.message)}</p>`
+      ${matches.length > limit ? `<button type="button" class="btn btn-secondary admin-more">Show more (${limit} of ${matches.length})</button>` : ''}`
+    list.querySelector('.admin-more')?.addEventListener('click', () => display(limit + pageSize))
   }
+
+  async function load() {
+    search.disabled = refresh.disabled = true
+    count.textContent = 'Loading…'
+    try {
+      // The server returns backup metadata in newest-first order.
+      backups = await api.listAllConfigs() || []
+      if (list.isConnected) display()
+    } catch (e) {
+      count.textContent = ''
+      backups = []
+      list.innerHTML = `<p class="error">Error loading backups: ${escapeHTML(e.message)}</p>`
+    } finally {
+      search.disabled = !backups.length && !search.value
+      refresh.disabled = false
+    }
+  }
+  search.addEventListener('input', () => display())
+  refresh.addEventListener('click', load)
+  load()
 }
 
 // Download config helper
@@ -9714,11 +9692,6 @@ function reportIcon(type, className = '') {
   return `<svg class="report-icon ${escapeAttr(className)}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${paths[type] || paths.inventory}</svg>`
 }
 
-function reportCanEdit() {
-  const roles = Array.isArray(store.user?.roles) ? store.user.roles : []
-  return roles.includes('editor') || roles.includes('administrator')
-}
-
 function reportSafeNumber(value, fallback = 0) {
   const number = Number(value)
   return Number.isFinite(number) ? number : fallback
@@ -9931,7 +9904,7 @@ function reportSiteSummaryTable(rows, options = {}) {
 function renderReportsPage(container) {
   reportPageState.compareMode = false
   reportPageState.selectedIds.clear()
-  const canEdit = reportCanEdit()
+  const canEdit = canEditFleet()
   const typeCards = Object.entries(REPORT_TYPE_META).map(([type, meta]) => `
     <button type="button" class="report-type-card ${type === reportPageState.selectedType ? 'selected' : ''}" data-report-type="${escapeAttr(type)}" aria-pressed="${type === reportPageState.selectedType}">
       <span class="report-type-icon report-type-icon-${escapeAttr(meta.tone)}">${reportIcon(type)}</span>
@@ -10075,7 +10048,7 @@ function setReportGenerationBusy(busy) {
   reportPageState.loading = busy
   const button = document.getElementById('btnGenerateReport')
   if (!button) return
-  button.disabled = busy || !reportCanEdit()
+  button.disabled = busy || !canEditFleet()
   button.setAttribute('aria-busy', String(busy))
   const icon = button.querySelector('.report-button-icon')
   const label = button.querySelector('.report-generate-label')
@@ -10088,7 +10061,7 @@ function setReportGenerationBusy(busy) {
 }
 
 async function generateSelectedReport() {
-  if (!reportCanEdit() || reportPageState.loading) return
+  if (!canEditFleet() || reportPageState.loading) return
   const type = reportPageState.selectedType
   const meta = reportMeta(type)
   setReportGenerationBusy(true)
@@ -10216,7 +10189,7 @@ function renderReportsHistory() {
                 <button type="button" class="btn btn-secondary btn-sm report-action-view" data-report-action="view" data-report-id="${id}">${reportIcon('view')} View</button>
                 <a class="report-icon-action" href="/api/wavecontrol/reports/${id}/download" download title="Download JSON" aria-label="Download report ${id} as JSON">JSON</a>
                 <a class="report-icon-action" href="/api/wavecontrol/reports/${id}/download?format=csv" download title="Download CSV" aria-label="Download report ${id} as CSV">CSV</a>
-                ${reportCanEdit() ? `<button type="button" class="report-icon-action report-delete-action" data-report-action="delete" data-report-id="${id}" title="Delete report" aria-label="Delete report ${id}">${reportIcon('trash')}</button>` : ''}
+                ${canEditFleet() ? `<button type="button" class="report-icon-action report-delete-action" data-report-action="delete" data-report-id="${id}" title="Delete report" aria-label="Delete report ${id}">${reportIcon('trash')}</button>` : ''}
               </td>
             </tr>
           `
@@ -10311,7 +10284,7 @@ function showReportConfirm({ title, message, confirmText = 'Delete report' }) {
 }
 
 async function deleteSavedReport(reportId) {
-  if (!reportCanEdit()) return
+  if (!canEditFleet()) return
   const id = Number(reportId)
   const report = reportPageState.reports.find(item => Number(item.id) === id)
   if (!report) return
