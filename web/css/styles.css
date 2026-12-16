@@ -3058,7 +3058,6 @@ body.not-authed .main-content {
   align-items: center;
   margin: 0 -1.1rem 0.9rem;
   padding: 0.8rem 1rem;
-  border-left: 6px solid var(--menu-accent);
   background: var(--section-heading);
   color: var(--text-0);
   font-size: 1.18rem;
@@ -5944,21 +5943,6 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   border-radius: 11px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent), var(--bg-1);
 }
-
-.report-metric-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--border-light);
-}
-
-.report-metric-good::before { background: var(--success); }
-.report-metric-warning::before { background: var(--warning); }
-.report-metric-bad::before { background: var(--danger); }
-.report-metric-performance::before { background: var(--cyan); }
 
 .report-metric-label,
 .report-metric-value,
@@ -9284,7 +9268,6 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
   background: var(--bg-3);
   padding: 0.75rem 1rem;
   margin-bottom: 0.6rem;
-  border-left: 5px solid var(--menu-accent);
 }
 
 :is(.alerts-page, .admin-content) h4 {
