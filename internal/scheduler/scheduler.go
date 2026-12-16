@@ -492,23 +492,31 @@ func (s *Scheduler) runJob(ctx context.Context, job ScheduledJob) {
 		s.runMu.Unlock()
 	}()
 
-	// Initialize progress tracking
-	totalDevices := len(job.DeviceIDs)
-	s.updateJobProgress(job.ID, 0, totalDevices, 0, "")
-
-	// Notify via WebSocket
-	s.broadcastJobStatus(job.ID, string(StatusRunning), 0, totalDevices, 0, "")
-
+	// Resolve fanout once, at execution time. Progress and the final update must
+	// count the same radios as the upgrade itself.
+	var params UpgradeParams
 	var err error
-	switch job.JobType {
-	case JobUpgrade:
-		err = s.runUpgradeJob(jobCtx, job)
-	case JobReboot:
-		err = s.runRebootJob(jobCtx, job)
-	case JobRefresh:
-		err = s.runRefreshJob(jobCtx, job)
-	default:
-		err = fmt.Errorf("unknown job type: %s", job.JobType)
+	if job.JobType == JobUpgrade {
+		if err = json.Unmarshal(job.Parameters, &params); err != nil {
+			err = fmt.Errorf("invalid upgrade params: %w", err)
+		} else {
+			job.DeviceIDs, err = s.upgradeTargets(jobCtx, job.DeviceIDs, params.Fanout)
+		}
+	}
+	totalDevices := len(job.DeviceIDs)
+	if err == nil {
+		s.updateJobProgress(job.ID, 0, totalDevices, 0, "")
+		s.broadcastJobStatus(job.ID, string(StatusRunning), 0, totalDevices, 0, "")
+		switch job.JobType {
+		case JobUpgrade:
+			err = s.runUpgradeJob(jobCtx, job, params)
+		case JobReboot:
+			err = s.runRebootJob(jobCtx, job)
+		case JobRefresh:
+			err = s.runRefreshJob(jobCtx, job)
+		default:
+			err = fmt.Errorf("unknown job type: %s", job.JobType)
+		}
 	}
 
 	// Update status
@@ -574,47 +582,70 @@ func (s *Scheduler) updateJobProgress(jobID, progress, total, completed int, err
 	`, progress, total, completed, errMsg, jobID)
 }
 
-// runUpgradeJob runs a firmware upgrade job with progress tracking
-func (s *Scheduler) runUpgradeJob(ctx context.Context, job ScheduledJob) error {
-	var params UpgradeParams
-	if err := json.Unmarshal(job.Parameters, &params); err != nil {
-		return fmt.Errorf("invalid upgrade params: %w", err)
-	}
-
-	// Build full device list (including STAs if fanout)
-	allDevices := []int{}
-	for _, deviceID := range job.DeviceIDs {
-		var parentID sql.NullInt64
-		s.db.QueryRowContext(ctx, `SELECT parent_id FROM devices WHERE id = $1`, deviceID).Scan(&parentID)
-
-		// If fanout and this is an AP, add STAs first
-		if params.Fanout && !parentID.Valid {
-			staIDs, err := s.getSTAIDs(ctx, deviceID)
-			if err == nil && len(staIDs) > 0 {
-				allDevices = append(allDevices, staIDs...)
-			}
+// upgradeTargets includes each station once, before its AP, even when a
+// site selection already contains some or all of the AP's stations.
+func (s *Scheduler) upgradeTargets(ctx context.Context, selected []int, fanout bool) ([]int, error) {
+	children := make(map[int][]int)
+	if fanout {
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT ap.id, sta.id FROM devices ap
+			JOIN devices sta ON sta.parent_id = ap.id
+			WHERE ap.parent_id IS NULL AND ap.id = ANY($1)
+			ORDER BY ap.id, sta.id`, pq.Array(selected))
+		if err != nil {
+			return nil, fmt.Errorf("load upgrade stations: %w", err)
 		}
-		allDevices = append(allDevices, deviceID)
+		defer rows.Close()
+		for rows.Next() {
+			var ap, sta int
+			if err := rows.Scan(&ap, &sta); err != nil {
+				return nil, err
+			}
+			children[ap] = append(children[ap], sta)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
 	}
+	seen := make(map[int]bool, len(selected))
+	targets := make([]int, 0, len(selected))
+	add := func(id int) {
+		if !seen[id] {
+			seen[id] = true
+			targets = append(targets, id)
+		}
+	}
+	for _, id := range selected {
+		for _, station := range children[id] {
+			add(station)
+		}
+		add(id)
+	}
+	return targets, nil
+}
 
-	totalDevices := len(allDevices)
-	completedDevices := 0
-
-	// Process each device with progress updates
-	for i, deviceID := range allDevices {
+// runUpgradeJob runs a firmware upgrade job with progress tracking
+func (s *Scheduler) runUpgradeJob(ctx context.Context, job ScheduledJob, params UpgradeParams) error {
+	totalDevices := len(job.DeviceIDs)
+	completedDevices, failed := 0, 0
+	for i, deviceID := range job.DeviceIDs {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
 
-		// Update progress before starting this device
-		progress := int(float64(i) / float64(totalDevices) * 100)
-		s.updateJobProgress(job.ID, progress, totalDevices, completedDevices, "")
-		s.broadcastJobStatus(job.ID, string(StatusRunning), progress, totalDevices, completedDevices, "")
+		if i > 0 {
+			progress := i * 100 / totalDevices
+			s.updateJobProgress(job.ID, progress, totalDevices, completedDevices, "")
+			s.broadcastJobStatus(job.ID, string(StatusRunning), progress, totalDevices, completedDevices, "")
+		}
 
 		// Upgrade this device
 		result := s.upgradeDevice(ctx, job.ID, deviceID, params)
+		if result.Status == "failed" || result.Status == "auth_failed" {
+			failed++
+		}
 		completedDevices++
 
 		// Broadcast per-device result
@@ -629,9 +660,13 @@ func (s *Scheduler) runUpgradeJob(ctx context.Context, job ScheduledJob) error {
 		}
 	}
 
-	// Final progress update
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.updateJobProgress(job.ID, 100, totalDevices, completedDevices, "")
-
+	if failed > 0 {
+		return fmt.Errorf("%d of %d upgrades failed", failed, totalDevices)
+	}
 	return nil
 }
 
@@ -696,6 +731,7 @@ func (s *Scheduler) upgradeDevice(ctx context.Context, jobID, deviceID int, para
 
 // runRebootJob runs a reboot job
 func (s *Scheduler) runRebootJob(ctx context.Context, job ScheduledJob) error {
+	failed := 0
 	for _, deviceID := range job.DeviceIDs {
 		select {
 		case <-ctx.Done():
@@ -713,6 +749,7 @@ func (s *Scheduler) runRebootJob(ctx context.Context, job ScheduledJob) error {
 		}
 		if err != nil {
 			status = "failed"
+			failed++
 			log.Printf("Job %d: reboot device %d failed: %v", job.ID, deviceID, err)
 		}
 
@@ -721,7 +758,12 @@ func (s *Scheduler) runRebootJob(ctx context.Context, job ScheduledJob) error {
 			VALUES ($1, $2)
 		`, mac, fmt.Sprintf("Scheduled reboot %s via %s", status, apiUsed))
 	}
-
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d reboots failed", failed, len(job.DeviceIDs))
+	}
 	return nil
 }
 
@@ -745,26 +787,6 @@ func (s *Scheduler) runRefreshJob(ctx context.Context, job ScheduledJob) error {
 	}
 	log.Printf("Job %d: queued refresh for %d devices", job.ID, len(job.DeviceIDs))
 	return nil
-}
-
-// getSTAIDs returns STA device IDs for an AP
-func (s *Scheduler) getSTAIDs(ctx context.Context, apID int) ([]int, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id FROM devices WHERE parent_id = $1
-	`, apID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var ids []int
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err == nil {
-			ids = append(ids, id)
-		}
-	}
-	return ids, nil
 }
 
 // updateJobStatus updates the status of a job
