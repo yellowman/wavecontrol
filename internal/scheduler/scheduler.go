@@ -103,7 +103,8 @@ type Scheduler struct {
 	wg      sync.WaitGroup
 
 	// Concurrency control
-	jobSem            chan struct{}
+	activeJobs        int
+	intervalChanged   chan struct{}
 	maxConcurrentJobs int
 	checkInterval     time.Duration
 
@@ -124,11 +125,11 @@ func NewScheduler(db *sql.DB, fwService *firmware.Service, wsHub *websocket.Hub,
 		refresher:          refresher,
 		maxConcurrentJobs:  5,
 		checkInterval:      10 * time.Second,
+		intervalChanged:    make(chan struct{}, 1),
 		respectMaintenance: true,
 		runningCancels:     make(map[int]context.CancelFunc),
 	}
 	s.loadSettings()
-	s.jobSem = make(chan struct{}, s.maxConcurrentJobs)
 	return s
 }
 
@@ -161,14 +162,33 @@ func (s *Scheduler) ReloadSettings() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	oldMax := s.maxConcurrentJobs
+	previous := s.checkInterval
 	s.loadSettings()
-
-	// Resize semaphore if max changed
-	if s.maxConcurrentJobs != oldMax {
-		s.jobSem = make(chan struct{}, s.maxConcurrentJobs)
-		log.Printf("Scheduler: resized job semaphore to %d", s.maxConcurrentJobs)
+	if s.checkInterval != previous {
+		// Coalesce changes. The loop always reads the latest interval.
+		select {
+		case s.intervalChanged <- struct{}{}:
+		default:
+		}
 	}
+}
+
+// Keep occupied slots when the limit changes. In particular, reducing the
+// limit lets existing jobs finish before accepting any new ones.
+func (s *Scheduler) acquireSlot() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeJobs >= s.maxConcurrentJobs {
+		return false
+	}
+	s.activeJobs++
+	return true
+}
+
+func (s *Scheduler) releaseSlot() {
+	s.mu.Lock()
+	s.activeJobs--
+	s.mu.Unlock()
 }
 
 // Start begins the scheduler loop
@@ -179,11 +199,11 @@ func (s *Scheduler) Start(ctx context.Context) {
 		return
 	}
 	s.running = true
+	interval, limit := s.checkInterval, s.maxConcurrentJobs
 	s.mu.Unlock()
 
-	log.Printf("Scheduler started (max concurrent: %d)", s.maxConcurrentJobs)
-
-	ticker := time.NewTicker(s.checkInterval)
+	log.Printf("Scheduler started (max concurrent: %d)", limit)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -196,6 +216,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 			log.Println("Scheduler stopped")
 			return
 
+		case <-s.intervalChanged:
+			s.mu.Lock()
+			ticker.Reset(s.checkInterval)
+			s.mu.Unlock()
 		case <-ticker.C:
 			s.checkAndRunJobs(ctx)
 		}
@@ -205,6 +229,9 @@ func (s *Scheduler) Start(ctx context.Context) {
 // checkAndRunJobs checks for due jobs and runs them
 func (s *Scheduler) checkAndRunJobs(ctx context.Context) {
 	now := time.Now()
+	s.mu.Lock()
+	limit, respectMaintenance := s.maxConcurrentJobs, s.respectMaintenance
+	s.mu.Unlock()
 
 	// Find jobs that are due - only fetch as many as we can run
 	// Use FOR UPDATE SKIP LOCKED to prevent multiple instances from grabbing same job
@@ -218,7 +245,7 @@ func (s *Scheduler) checkAndRunJobs(ctx context.Context) {
 		ORDER BY COALESCE(next_run, scheduled_at)
 		LIMIT $2
 		FOR UPDATE SKIP LOCKED
-	`, now, s.maxConcurrentJobs*2) // Fetch extra in case some are blocked
+	`, now, limit*2) // Fetch extra in case some are blocked
 	if err != nil {
 		log.Printf("Scheduler query error: %v", err)
 		return
@@ -255,7 +282,7 @@ func (s *Scheduler) checkAndRunJobs(ctx context.Context) {
 	// Process each job
 	for _, job := range jobs {
 		// Check maintenance windows BEFORE claiming
-		if s.respectMaintenance {
+		if respectMaintenance {
 			inWindow, nextWindowStart := s.checkMaintenanceWindow(ctx, job)
 			if !inWindow {
 				// Block the job until next window
@@ -264,29 +291,22 @@ func (s *Scheduler) checkAndRunJobs(ctx context.Context) {
 			}
 		}
 
-		// Try to acquire semaphore (non-blocking)
-		select {
-		case s.jobSem <- struct{}{}:
-			// Got a slot, claim the job atomically
-			claimedJob, ok := s.claimJob(ctx, job.ID)
-			if !ok {
-				// Job was claimed by another instance or cancelled
-				<-s.jobSem // Release slot
-				continue
-			}
-
-			s.wg.Add(1)
-			go func(j ScheduledJob) {
-				defer s.wg.Done()
-				defer func() { <-s.jobSem }() // Release semaphore when done
-				s.runJob(ctx, j)
-			}(claimedJob)
-
-		default:
-			// No slots available, skip this cycle
-			log.Printf("Job concurrency limit reached (%d), deferring", s.maxConcurrentJobs)
+		if !s.acquireSlot() {
+			log.Printf("Job concurrency limit reached, deferring")
 			return
 		}
+		claimedJob, ok := s.claimJob(ctx, job.ID)
+		if !ok {
+			s.releaseSlot()
+			continue
+		}
+
+		s.wg.Add(1)
+		go func(j ScheduledJob) {
+			defer s.wg.Done()
+			defer s.releaseSlot()
+			s.runJob(ctx, j)
+		}(claimedJob)
 	}
 }
 
@@ -1167,6 +1187,8 @@ func (s *Scheduler) DeleteMaintenanceWindow(id int) error {
 
 // GetConcurrencySettings returns current scheduler concurrency settings
 func (s *Scheduler) GetConcurrencySettings() map[string]interface{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return map[string]interface{}{
 		"max_concurrent_jobs": s.maxConcurrentJobs,
 		"check_interval_sec":  int(s.checkInterval.Seconds()),

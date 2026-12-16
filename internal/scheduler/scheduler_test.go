@@ -57,3 +57,47 @@ func TestFailedUpgradeIsNotReportedAsCompletedPostgres(t *testing.T) {
 		t.Fatalf("got %s, %q", status, message)
 	}
 }
+
+func TestReloadSettingsWithOccupiedSlotsPostgres(t *testing.T) {
+	db := testdb.Open(t)
+	if _, err := db.Exec(`CREATE TEMP TABLE settings (key text PRIMARY KEY, value text);
+		INSERT INTO settings VALUES ('scheduler_max_concurrent', '2'), ('scheduler_check_interval', '10')`); err != nil {
+		t.Fatal(err)
+	}
+	s := NewScheduler(db, nil, nil, nil)
+	if !s.acquireSlot() || !s.acquireSlot() || s.acquireSlot() {
+		t.Fatal("initial concurrency limit should be two")
+	}
+
+	if _, err := db.Exec(`UPDATE settings SET value='1' WHERE key='scheduler_max_concurrent';
+		UPDATE settings SET value='25' WHERE key='scheduler_check_interval'`); err != nil {
+		t.Fatal(err)
+	}
+	s.ReloadSettings()
+	select {
+	case <-s.intervalChanged:
+		if s.GetConcurrencySettings()["check_interval_sec"] != 25 {
+			t.Fatal("expected updated check interval")
+		}
+	default:
+		t.Fatal("running scheduler was not notified of interval change")
+	}
+	s.releaseSlot()
+	if s.acquireSlot() {
+		t.Fatal("one job is still occupying the only slot")
+	}
+	s.releaseSlot()
+	if !s.acquireSlot() {
+		t.Fatal("slot was not released")
+	}
+
+	if _, err := db.Exec(`UPDATE settings SET value='2' WHERE key='scheduler_max_concurrent'`); err != nil {
+		t.Fatal(err)
+	}
+	s.ReloadSettings()
+	if !s.acquireSlot() || s.acquireSlot() {
+		t.Fatal("raising the limit should free one additional slot")
+	}
+	s.releaseSlot()
+	s.releaseSlot()
+}
