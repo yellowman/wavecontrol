@@ -2607,115 +2607,20 @@ body.not-authed .main-content {
   font-size: 0.8rem;
 }
 
-/* Firmware page */
-.firmware-section {
-  margin-bottom: 2rem;
-}
-
-.firmware-section h3 {
-  font-size: 1rem;
-  color: var(--text-0);
-  margin-bottom: 1rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.firmware-list {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.firmware-item {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  background: var(--bg-2);
-  border-radius: 4px;
-}
-
-.firmware-item .firmware-name {
-  font-family: var(--font-mono);
-  font-size: 0.85rem;
-  color: var(--text-0);
-  flex: 1;
-}
-
-.firmware-item .firmware-size {
-  font-size: 0.8rem;
-  color: var(--text-3);
-}
-
-/* Firmware page */
-.firmware-page {
-  padding: 1.5rem;
-}
-
-.firmware-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1.5rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.firmware-header h3 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.firmware-upload {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.firmware-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-}
-
-.firmware-table th,
-.firmware-table td {
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-}
-
-.firmware-table th {
-  font-weight: 500;
-  color: var(--text-2);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  background: var(--bg-1);
-}
-
-.firmware-table tbody tr:hover {
-  background: var(--bg-2);
-}
-
+/* Firmware library */
 .firmware-table .fw-name {
-  font-family: var(--font-mono);
-  color: var(--text-0);
+  width: 37%;
+  font: 0.92rem/1.4 var(--font-mono);
 }
 
-.firmware-table .fw-platform,
-.firmware-table .fw-flavor {
-  color: var(--text-1);
-}
+.firmware-table td:last-child { width: 17rem; }
+.firmware-table .fw-size { white-space: nowrap; }
+.firmware-table .fw-version { font-variant-numeric: tabular-nums; }
 
-.firmware-table .fw-version {
-  color: var(--text-1);
-}
-
-.firmware-table .fw-size {
-  color: var(--text-2);
-}
-
-.firmware-table .fw-actions {
-  width: 80px;
-  text-align: center;
+@container admin (max-width: 820px) {
+  .firmware-table .fw-name { grid-column: 1 / -1; }
+  .firmware-table .fw-size { grid-column: 2; grid-row: 2; }
+  .firmware-table td:nth-child(2), .firmware-table .fw-size { text-align: right; }
 }
 
 .btn-small {
@@ -9522,6 +9427,7 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 
 @media (max-width: 760px) {
   .admin-toolbar .section-menu.config-tools { display: flex; }
+  .firmware-page .admin-toolbar .section-menu { grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr)); }
   .config-tools button { flex: 1 1 auto; }
 }
 

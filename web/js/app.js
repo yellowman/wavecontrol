@@ -435,9 +435,6 @@ document.addEventListener('click', async (event) => {
       closeModalElement(modalId || target.closest('.modal'))
       break
     }
-    case 'delete-firmware':
-      await window.deleteFirmware?.(target.dataset.reference || '', target.dataset.displayName || '')
-      break
     case 'select-device':
       if (deviceId) window.selectDevice?.(deviceId)
       break
@@ -3328,137 +3325,165 @@ function renderCurrentPage(section) {
 }
 
 // Firmware page
-async function renderFirmwarePage(container) {
-  const canEdit = store.user?.roles?.includes('editor') || store.user?.roles?.includes('administrator')
-  
+function renderFirmwarePage(container) {
+  const canEdit = canEditFleet()
   container.innerHTML = `
-    <div class="page firmware-page">
-      <div class="firmware-header">
-        <h3>Firmware Files</h3>
+    <div class="page firmware-page admin-page">
+      <div class="admin-toolbar">
+        <h3>Firmware</h3>
+        <nav class="section-menu" id="firmwarePlatforms" aria-label="Filter firmware by platform"></nav>
         ${canEdit ? `
-          <div class="firmware-upload">
-            <input type="file" id="firmwareFile" accept=".bin" multiple style="display:none" />
-            <button class="btn btn-primary" id="uploadBtn">Upload Firmware</button>
-          </div>
-        ` : ''}
+          <input type="file" id="firmwareFile" accept=".bin" multiple hidden>
+          <button type="button" class="btn btn-primary" id="uploadBtn">Upload firmware</button>` : ''}
       </div>
-      <div class="firmware-list" id="firmwareList">Loading...</div>
+      <section class="admin-content">
+        <div class="admin-subhead">
+          <h4>Firmware library <small id="firmwareCount" role="status"></small></h4>
+          <div class="admin-actions">
+            <input type="search" id="firmwareSearch" aria-label="Search firmware" placeholder="Search file, flavor or version" autocomplete="off">
+            <button type="button" class="btn btn-secondary" id="refreshFirmware">Refresh</button>
+          </div>
+        </div>
+        <div id="firmwareList"></div>
+      </section>
     </div>
   `
-  
-  // Upload button handler
-  if (canEdit) {
-    document.getElementById('uploadBtn')?.addEventListener('click', () => {
-      document.getElementById('firmwareFile')?.click()
-    })
-    
-    document.getElementById('firmwareFile')?.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files)
-      if (!files.length) return
-      
-      const btn = document.getElementById('uploadBtn')
-      btn.disabled = true
-      
-      let success = 0, failed = 0
-      for (let i = 0; i < files.length; i++) {
-        btn.textContent = `Uploading ${i + 1}/${files.length}...`
-        try {
-          await api.uploadFirmware(files[i])
-          success++
-        } catch (err) {
-          failed++
-          showToast(`Failed: ${files[i].name}: ${err.message}`, 'error')
-        }
-      }
-      
-      if (success > 0) {
-        showToast(`Uploaded ${success} file${success > 1 ? 's' : ''}`, 'success')
-      }
-      
-      btn.disabled = false
-      btn.textContent = 'Upload Firmware'
-      e.target.value = ''
-      renderFirmwarePage(container)
-    })
-  }
-  
-  try {
-    const firmware = await api.firmwareList()
-    const list = document.getElementById('firmwareList')
-    
-    if (!firmware || firmware.length === 0) {
-      list.innerHTML = '<p class="empty-state">No firmware files found. Add .bin files to the firmware directory.</p>'
+  const page = container.querySelector('.firmware-page')
+  setupAdminTree(page.querySelector('.admin-toolbar'))
+  const list = page.querySelector('#firmwareList')
+  const count = page.querySelector('#firmwareCount')
+  const search = page.querySelector('#firmwareSearch')
+  const refresh = page.querySelector('#refreshFirmware')
+  const platforms = page.querySelector('#firmwarePlatforms')
+  const upload = page.querySelector('#uploadBtn')
+  const fileInput = page.querySelector('#firmwareFile')
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+  const platform = fw => (fw.platform || 'Unknown').toUpperCase()
+  const filename = fw => fw.relative_path || fw.name
+  let selected = ''
+  let files = []
+  let lastLoad = 0
+
+  function display() {
+    for (const button of platforms.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.platform === selected))
+    }
+    const query = search.value.trim().toLowerCase()
+    const rows = files.filter(fw => (!selected || platform(fw) === selected) &&
+      [filename(fw), fw.platform, fw.flavor, fw.version].some(value => value?.toLowerCase().includes(query)))
+    count.textContent = `${rows.length} of ${files.length} files`
+    if (!rows.length) {
+      list.innerHTML = `<div class="empty-state">${files.length ? 'No files match the selected platform and search.' : 'No firmware files in the library.'}</div>`
       return
     }
-    
-    // Sort by platform, flavor, version descending
-    firmware.sort((a, b) => {
-      const p = (a.platform || '').localeCompare(b.platform || '')
-      if (p !== 0) return p
-      const f = (a.flavor || '').localeCompare(b.flavor || '')
-      if (f !== 0) return f
-      return (b.version || '').localeCompare(a.version || '')
-    })
-    
     list.innerHTML = `
-      <table class="firmware-table">
-        <thead>
-          <tr>
-            <th>Filename</th>
-            <th>Platform</th>
-            <th>Flavor</th>
-            <th>Version</th>
-            <th>Size</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
+      <table class="admin-table firmware-table">
+        <thead><tr><th>Platform</th><th>Flavor</th><th>Version</th><th>File</th><th>Size</th><th>Actions</th></tr></thead>
         <tbody>
-          ${firmware.map(fw => `
+          ${rows.map(fw => `
             <tr>
-              <td class="fw-name">${escapeHTML(fw.relative_path || fw.name)}</td>
-              <td class="fw-platform">${escapeHTML((fw.platform || '-').toUpperCase())}</td>
-              <td class="fw-flavor">${escapeHTML(fw.flavor || '-')}</td>
-              <td class="fw-version">${escapeHTML(fw.version || '-')}</td>
+              <td><strong>${escapeHTML(platform(fw))}</strong></td>
+              <td>${escapeHTML(fw.flavor || '—')}</td>
+              <td class="fw-version"><strong>${escapeHTML(fw.version || '—')}</strong></td>
+              <td class="fw-name">${escapeHTML(filename(fw))}</td>
               <td class="fw-size">${formatSize(fw.size)}</td>
-              <td class="fw-actions">
-                <a class="btn btn-sm btn-download" href="/api/wavecontrol/firmware/${encodeURIComponent(fw.id || fw.name)}/download" download title="Download">⬇</a>
-                ${canEdit ? `
-                  <button class="btn btn-sm btn-danger-subtle" data-wc-action="delete-firmware" data-reference="${escapeAttr(fw.id || fw.relative_path || fw.name)}" data-display-name="${escapeAttr(fw.relative_path || fw.name)}" title="Delete">🗑</button>
-                ` : ''}
-              </td>
-            </tr>
-          `).join('')}
+              <td><div class="admin-actions">
+                <a class="btn btn-secondary" href="/api/wavecontrol/firmware/${encodeURIComponent(fw.id || fw.name)}/download" download aria-label="Download ${escapeAttr(filename(fw))}">Download</a>
+                ${canEdit ? `<button type="button" class="btn btn-danger" data-delete-firmware="${escapeAttr(fw.id || filename(fw))}" data-display-name="${escapeAttr(filename(fw))}" aria-label="Delete ${escapeAttr(filename(fw))}">Delete</button>` : ''}
+              </div></td>
+            </tr>`).join('')}
         </tbody>
-      </table>
-    `
-  } catch (e) {
-    document.getElementById('firmwareList').innerHTML = `<p class="error">Error: ${escapeHTML(e.message)}</p>`
+      </table>`
   }
-}
 
-// Delete firmware helper (global for onclick)
-window.deleteFirmware = async function(reference, displayName = reference) {
-  const confirmed = await showConfirmDialog(
-    `Firmware image “${displayName}” will be removed from WaveControl’s firmware library.`,
-    {
-      title: 'Delete firmware image?',
-      eyebrow: 'Firmware library',
-      confirmText: 'Delete firmware',
-      tone: 'danger',
-      calloutTitle: 'Scheduled jobs that reference this image may no longer be runnable.'
+  async function load() {
+    const request = ++lastLoad
+    refresh.disabled = search.disabled = true
+    count.textContent = 'Loading…'
+    try {
+      const result = await api.firmwareList()
+      if (!page.isConnected || request !== lastLoad) return
+      files = (result || []).sort((a, b) =>
+        collator.compare(platform(a), platform(b)) ||
+        collator.compare(a.flavor || '', b.flavor || '') ||
+        collator.compare(b.version || '', a.version || '') ||
+        collator.compare(filename(a), filename(b)))
+      const values = [...new Set(files.map(platform))]
+      if (!values.includes(selected)) selected = ''
+      platforms.innerHTML = ['', ...values].map(value =>
+        `<button type="button" data-platform="${escapeAttr(value)}">${escapeHTML(value || 'All files')}</button>`
+      ).join('')
+      display()
+      search.disabled = false
+    } catch (error) {
+      if (request !== lastLoad) return
+      platforms.replaceChildren()
+      count.textContent = ''
+      list.innerHTML = `<p class="error">Could not load firmware. ${escapeHTML(error.message)}</p>`
+    } finally {
+      if (request === lastLoad) refresh.disabled = false
     }
-  )
-  if (!confirmed) return
-  
-  try {
-    await api.deleteFirmware(reference)
-    showToast(`Deleted ${displayName}`, 'success')
-    // Refresh page
-    const main = document.getElementById('mainContent')
-    if (main) renderFirmwarePage(main)
-  } catch (err) {
-    showToast(`Delete failed: ${err.message}`, 'error')
   }
+
+  platforms.addEventListener('click', event => {
+    const button = event.target.closest('[data-platform]')
+    if (!button) return
+    selected = button.dataset.platform
+    display()
+    window.scrollTo(0, 0)
+  })
+  search.addEventListener('input', display)
+  refresh.addEventListener('click', load)
+  if (canEdit) {
+    upload.addEventListener('click', () => fileInput.click())
+    fileInput.addEventListener('change', async () => {
+      const batch = Array.from(fileInput.files)
+      if (!batch.length) return
+      upload.disabled = true
+      let success = 0
+      try {
+        for (const [index, file] of batch.entries()) {
+          upload.textContent = `Uploading ${index + 1}/${batch.length}…`
+          try {
+            await api.uploadFirmware(file)
+            success++
+          } catch (err) {
+            showToast(`Failed to upload ${file.name}. ${err.message}`, 'error')
+          }
+        }
+        if (success) {
+          showToast(`Uploaded ${success} file${success === 1 ? '' : 's'}`, 'success')
+          if (page.isConnected) await load()
+        }
+      } finally {
+        fileInput.value = ''
+        upload.disabled = false
+        upload.textContent = 'Upload firmware'
+      }
+    })
+
+    list.addEventListener('click', async event => {
+      const button = event.target.closest('[data-delete-firmware]')
+      if (!button) return
+      const { deleteFirmware: reference, displayName } = button.dataset
+      const confirmed = await showConfirmDialog(
+        `Firmware image “${displayName}” will be removed from the firmware library.`,
+        { title: 'Delete firmware image?', eyebrow: 'Firmware library', confirmText: 'Delete firmware',
+          tone: 'danger', calloutTitle: 'Scheduled jobs that reference this file may fail.' }
+      )
+      if (!confirmed || !button.isConnected) return
+      button.disabled = true
+      try {
+        await api.deleteFirmware(reference)
+        showToast(`Deleted ${displayName}`, 'success')
+        if (page.isConnected) await load()
+      } catch (error) {
+        button.disabled = false
+        showToast('Delete failed: ' + error.message, 'error')
+      }
+    })
+  }
+  load()
 }
 
 // Keep navigation and the shared save action in view on long forms.
