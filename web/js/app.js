@@ -2414,7 +2414,7 @@ const ALERT_METRIC_OPTIONS = [
   { value: 'ram', label: 'RAM usage', unit: '%', help: 'Current device memory utilization.' },
   { value: 'capacity', label: '60 GHz capacity', unit: 'Mbps', help: 'Combined estimated 60 GHz link capacity.' },
   { value: 'peer_count', label: 'AP peer count', unit: 'peers', help: 'Number of currently associated subscribers reported by an AP.' },
-  { value: 'link_score', label: 'Downlink score', unit: 'score', help: 'Reported downlink score for Wave links.' },
+  { value: 'link_score', label: 'Downlink score', unit: '', help: 'Reported downlink score for Wave links.' },
   { value: 'interference', label: 'Maximum interference airtime', unit: '%', help: 'Highest reported interference utilization across the device radios.' },
   { value: 'chain_imbalance', label: 'Maximum chain imbalance', unit: 'dB', help: 'Largest valid per-chain receive-signal spread reported by any radio.' },
   { value: 'gps_sync', label: 'GPS synchronization', unit: 'state', help: 'Numeric state: 1 when synchronized, 0 when a live GPS-sync state is present but not synchronized.' },
@@ -2666,9 +2666,7 @@ function renderAlertDeliverySummary(alert) {
     const event = delivery.event === 'resolved' ? 'clear' : 'alert'
     return `<span class="alert-delivery-chip status-${escapeAttr(rawStatus)}"${title}>${escapeHTML(delivery.channel)} · ${escapeHTML(event)} · ${escapeHTML(displayStatus)}</span>`
   })
-  if (chips.length === 0) {
-    chips.push('<span class="alert-delivery-chip status-sent">in-app history</span>')
-  }
+  if (!chips.length) return ''
   const errors = deliveries.filter(item => item.last_error && ['failed', 'dead'].includes(item.status))
   return `
     <div class="alert-delivery-summary">
@@ -2678,23 +2676,25 @@ function renderAlertDeliverySummary(alert) {
   `
 }
 
-async function refreshAlertNavBadge() {
+function updateAlertBadge(count) {
   const badge = document.getElementById('alertNavBadge')
-  if (!badge || !store.user) return
-  try {
-    const openAlerts = await api.alerts('open', 101)
-    const count = Array.isArray(openAlerts) ? openAlerts.length : 0
-    if (count > 0) {
-      badge.textContent = count > 99 ? '99+' : String(count)
-      badge.classList.remove('hidden')
-    } else {
-      badge.classList.add('hidden')
-    }
-  } catch (_) {
-    // Alert badge is non-critical; leave the last value alone on transient failures.
-  }
+  if (!badge) return
+  badge.textContent = count > 99 ? '99+' : String(count)
+  badge.title = `${count} open alerts`
+  badge.classList.toggle('hidden', count <= 0)
 }
 
+async function refreshAlertNavBadge() {
+  if (!store.user) return
+  try {
+    const { open } = await api.alertSummary()
+    updateAlertBadge(open)
+    const total = document.getElementById('openAlertTotal')
+    if (total) total.textContent = open
+  } catch (_) {
+    // Keep the last count when the server is temporarily unavailable.
+  }
+}
 
 function alertRulePresetDuplicateKey(rule = {}) {
   const r = normalizedAlertRule(rule)
@@ -2721,7 +2721,8 @@ function renderAlertPresetCards() {
 
 function renderActiveAlerts(alerts, canEdit) {
   if (!Array.isArray(alerts) || alerts.length === 0) {
-    return `<div class="empty-state">No ${escapeHTML(alertStatusFilter)} alerts.</div>`
+    const label = { open: 'open', active: 'unacknowledged', acknowledged: 'acknowledged', resolved: 'resolved', all: 'recent' }
+    return `<div class="empty-state">No ${label[alertStatusFilter]} alerts.</div>`
   }
 
   return `
@@ -2749,7 +2750,7 @@ function renderActiveAlerts(alerts, canEdit) {
             </div>
             ${canEdit ? `
               <div class="alert-card-actions">
-                ${status === 'active' ? `<button class="btn btn-sm btn-secondary" data-alert-action="ack" data-alert-id="${a.id}">Ack</button>` : ''}
+                ${status === 'active' ? `<button class="btn btn-sm btn-secondary" data-alert-action="ack" data-alert-id="${a.id}">Acknowledge</button>` : ''}
                 ${status !== 'resolved' ? `<button class="btn btn-sm btn-primary" data-alert-action="resolve" data-alert-id="${a.id}">Resolve</button>` : ''}
                 <button type="button" class="btn btn-sm btn-danger" data-alert-action="delete" data-alert-id="${a.id}" aria-label="Delete alert #${a.id}">Delete alert</button>
               </div>
@@ -2761,58 +2762,36 @@ function renderActiveAlerts(alerts, canEdit) {
   `
 }
 
-function renderAlertRuleTable(rules, canEdit) {
-  if (!Array.isArray(rules) || rules.length === 0) {
-    return `<div class="empty-state">No alert rules configured yet. Pick a preset or create one below.</div>`
-  }
-
-  return `
-    <div class="alert-rules-table-wrap">
-      <table class="alert-rules-table">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Scope</th>
-            <th>Targets</th>
-            <th>Condition</th>
-            <th>Delay</th>
-            <th>Severity</th>
-            <th>Channels</th>
-            <th>Clear / cooldown</th>
-            <th>Status</th>
-            ${canEdit ? '<th></th>' : ''}
-          </tr>
-        </thead>
-        <tbody>
-          ${rules.map(r => {
-            const metric = alertMetricMeta(r.metric)
-            const channels = Array.isArray(r.notify_channels) ? r.notify_channels : []
-            const op = ALERT_OPERATOR_OPTIONS.find(o => o.value === r.operator)?.label || r.operator
-            return `
-              <tr>
-                <td><strong>${escapeHTML(r.name || '')}</strong></td>
-                <td>${escapeHTML(r.scope || 'all')}${r.scope_id ? ` #${escapeHTML(String(r.scope_id))}` : ''}</td>
-                <td>${escapeHTML((r.target_role || 'all').toUpperCase())}${r.require_alertable !== false ? ' · alertable only' : ' · ignores alertable'}</td>
-                <td>${escapeHTML(metric.label)} ${escapeHTML(op)} ${escapeHTML(formatAlertNumber(r.threshold, r.metric))} ${escapeHTML(metric.unit || '')}</td>
-                <td>${escapeHTML(String(r.duration_seconds || 0))}s</td>
-                <td>${escapeHTML(String(r.severity || 'auto'))}</td>
-                <td>${channels.map(c => `<span class="alert-channel-chip">${escapeHTML(c)}</span>`).join(' ') || '-'}</td>
-                <td>${r.notify_recovery !== false ? 'send clear' : 'no clear'} · ${escapeHTML(String(r.cooldown_seconds || 0))}s</td>
-                <td><span class="alert-enabled ${r.enabled ? 'enabled' : 'disabled'}">${r.enabled ? 'enabled' : 'disabled'}</span></td>
-                ${canEdit ? `
-                  <td class="alert-rule-actions">
-                    <button class="btn btn-sm btn-secondary" data-alert-rule-edit="${r.id}">Edit</button>
-                    <button class="btn btn-sm btn-secondary" data-alert-rule-copy="${r.id}">Copy</button>
-                    <button class="btn btn-sm btn-danger" data-alert-rule-delete="${r.id}">Delete rule</button>
-                  </td>
-                ` : ''}
-              </tr>
-            `
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-  `
+function renderAlertRuleTable(rules, canEdit, openByRule = {}) {
+  if (!rules.length) return '<div class="empty-state">No alert rules. New alerts are off.</div>'
+  return `<div class="alert-rule-list">
+    ${rules.map(r => {
+      const metric = alertMetricMeta(r.metric)
+      const channels = (r.notify_channels || []).join(', ') || 'In app'
+      const op = ALERT_OPERATOR_OPTIONS.find(o => o.value === r.operator)?.label || r.operator
+      const role = { ap: 'APs', sta: 'Stations' }[r.target_role] || 'All devices'
+      const targets = [role, r.scope_id ? `${r.scope} #${r.scope_id}` : 'All sites', r.require_alertable !== false ? 'Alertable only' : 'Any alert policy']
+      const threshold = [formatAlertNumber(r.threshold, r.metric), metric.unit].filter(Boolean).join(' ')
+      const delay = r.duration_seconds ? ` for ${Number(r.duration_seconds)}s` : ''
+      return `<article class="alert-rule" aria-label="${escapeAttr(r.name)}">
+        <div class="alert-rule-summary">
+          <div class="alert-rule-name">
+            <strong>${escapeHTML(r.name)}</strong>
+            <span class="alert-enabled ${r.enabled ? 'enabled' : 'disabled'}">${r.enabled ? 'Enabled' : 'Disabled'}</span>
+            ${openByRule[r.id] ? `<span class="rule-open-count">${Number(openByRule[r.id])} open</span>` : ''}
+          </div>
+          <div class="rule-condition">${escapeHTML(metric.label)} ${escapeHTML(op)} ${escapeHTML(threshold)}${delay}</div>
+          <div class="rule-detail">${escapeHTML(targets.join(' · '))} · ${escapeHTML(r.severity || 'auto')} · ${escapeHTML(channels)} · ${r.notify_recovery !== false ? 'Recovery on' : 'Recovery off'} · Cooldown ${Number(r.cooldown_seconds || 0)}s</div>
+        </div>
+        ${canEdit ? `<div class="alert-rule-actions">
+          <button type="button" class="btn btn-secondary" data-alert-rule-toggle="${r.id}">${r.enabled ? 'Disable' : 'Enable'}</button>
+          <button type="button" class="btn btn-secondary" data-alert-rule-edit="${r.id}">Edit</button>
+          <button type="button" class="btn btn-secondary" data-alert-rule-copy="${r.id}">Copy</button>
+          <button type="button" class="btn btn-danger" data-alert-rule-delete="${r.id}">Delete rule</button>
+        </div>` : ''}
+      </article>`
+    }).join('')}
+  </div>`
 }
 
 function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []) {
@@ -2827,32 +2806,27 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
       <div class="alert-form-header">
         <div>
           <h4>${alertRuleEditingId ? 'Edit Alert Rule' : 'New Alert Rule'}</h4>
-          <p class="settings-note">Rules are evaluated server-side against live stats, target role, and per-device alertability. Notification channels are optional; a rule without one still appears in the alert history.</p>
+          <p class="settings-note">Choose the condition and how long it must last. Leave delivery channels unchecked for in-app alerts only.</p>
         </div>
-        ${canEdit ? `<button type="button" class="btn btn-secondary" id="alertNewRule">New blank rule</button>` : ''}
-      </div>
-
-      <div class="alert-lifecycle-note">
-        <strong>Lifecycle:</strong> the condition must remain true for the persistence delay, then WaveControl creates one active occurrence. It does not repeat while active. When the condition clears—or the rule/policy no longer applies—the occurrence resolves and can send a recovery event. Cooldown gates a new occurrence after the previous trigger. Devices that do not report the selected metric are skipped.
       </div>
 
       <div class="form-row">
         <div class="form-group flex-2">
-          <label>Name</label>
+          <label for="alertRuleName">Name</label>
           <input id="alertRuleName" type="text" value="${escapeAttr(r.name)}" ${canEdit ? '' : 'disabled'} />
         </div>
         <div class="form-group compact-check">
-          <label>Enabled</label>
+          <label for="alertRuleEnabled">Enabled</label>
           <div class="form-check inline-check">
             <input id="alertRuleEnabled" type="checkbox" ${r.enabled ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
-            <label for="alertRuleEnabled">evaluate rule</label>
+            <label for="alertRuleEnabled">Evaluate this rule</label>
           </div>
         </div>
       </div>
 
       <div class="form-row">
         <div class="form-group">
-          <label>Scope</label>
+          <label for="alertScope">Scope</label>
           <select id="alertScope" ${canEdit ? '' : 'disabled'}>
             ${alertOption('all', 'All devices', r.scope || 'all')}
             ${alertOption('site', 'Site', r.scope || 'all')}
@@ -2860,14 +2834,14 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
           </select>
         </div>
         <div class="form-group alert-scope-site ${r.scope === 'site' ? '' : 'hidden'}">
-          <label>Site</label>
+          <label for="alertScopeSite">Site</label>
           <select id="alertScopeSite" ${canEdit ? '' : 'disabled'}>
             <option value="">Select site...</option>
             ${sortedSites.map(site => alertOption(site.id, site.name || `Site ${site.id}`, r.scope === 'site' ? r.scope_id : '')).join('')}
           </select>
         </div>
         <div class="form-group alert-scope-device ${r.scope === 'device' ? '' : 'hidden'}">
-          <label>Device</label>
+          <label for="alertScopeDevice">Device</label>
           <select id="alertScopeDevice" ${canEdit ? '' : 'disabled'}>
             <option value="">Select device...</option>
             ${sortedDevices.map(dev => alertOption(dev.id, `${dev.hostname || dev.ip_address || dev.mac || `Device ${dev.id}`} · ${dev.ip_address || dev.mac || ''}`, r.scope === 'device' ? r.scope_id : '')).join('')}
@@ -2877,7 +2851,7 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
 
       <div class="form-row">
         <div class="form-group">
-          <label>Target devices</label>
+          <label for="alertTargetRole">Target devices</label>
           <select id="alertTargetRole" ${canEdit ? '' : 'disabled'}>
             ${alertOption('all', 'All roles', r.target_role || 'all')}
             ${alertOption('ap', 'APs only', r.target_role || 'all')}
@@ -2885,60 +2859,60 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
           </select>
         </div>
         <div class="form-group compact-check flex-2">
-          <label>Device alert policy</label>
+          <label for="alertRequireAlertable">Device alert policy</label>
           <div class="form-check inline-check">
             <input id="alertRequireAlertable" type="checkbox" ${r.require_alertable !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'} />
-            <label for="alertRequireAlertable">only alert on devices marked alertable</label>
+            <label for="alertRequireAlertable">Only include devices marked alertable</label>
           </div>
         </div>
       </div>
 
       <div class="form-row">
         <div class="form-group flex-2">
-          <label>Metric</label>
+          <label for="alertMetric">Metric</label>
           <select id="alertMetric" ${canEdit ? '' : 'disabled'}>
             ${ALERT_METRIC_OPTIONS.map(opt => alertOption(opt.value, `${opt.label}${opt.unit ? ` (${opt.unit})` : ''}`, r.metric)).join('')}
           </select>
           <small class="field-help" id="alertMetricHelp">${escapeHTML(metric.help || '')}</small>
         </div>
         <div class="form-group small-field">
-          <label>Operator</label>
+          <label for="alertOperator">Operator</label>
           <select id="alertOperator" ${canEdit ? '' : 'disabled'}>
             ${ALERT_OPERATOR_OPTIONS.map(opt => alertOption(opt.value, opt.label, r.operator)).join('')}
           </select>
         </div>
         <div class="form-group small-field">
-          <label>Threshold <small id="alertThresholdUnit">${escapeHTML(metric.unit || '')}</small></label>
+          <label for="alertThreshold">Threshold <small id="alertThresholdUnit">${escapeHTML(metric.unit || '')}</small></label>
           <input id="alertThreshold" type="number" step="any" value="${escapeAttr(r.threshold)}" ${canEdit ? '' : 'disabled'} />
         </div>
       </div>
 
       <div class="form-row">
         <div class="form-group small-field">
-          <label>Persistence delay <small>seconds</small></label>
+          <label for="alertDuration">Persistence delay <small>seconds</small></label>
           <input id="alertDuration" type="number" min="0" step="1" value="${escapeAttr(r.duration_seconds || 0)}" ${canEdit ? '' : 'disabled'} />
-          <small class="field-help">Ignore shorter transients.</small>
+          <small class="field-help">Ignore conditions that clear sooner.</small>
         </div>
         <div class="form-group small-field">
-          <label>Post-trigger cooldown <small>seconds</small></label>
-          <input id="alertCooldown" type="number" min="0" step="1" value="${escapeAttr(r.cooldown_seconds || 300)}" ${canEdit ? '' : 'disabled'} />
-          <small class="field-help">Minimum time before a cleared condition may create another occurrence.</small>
+          <label for="alertCooldown">Cooldown <small>seconds</small></label>
+          <input id="alertCooldown" type="number" min="0" step="1" value="${escapeAttr(r.cooldown_seconds ?? 300)}" ${canEdit ? '' : 'disabled'} />
+          <small class="field-help">Minimum time between alerts from this rule on one device.</small>
         </div>
         <div class="form-group">
-          <label>Severity</label>
+          <label for="alertSeverity">Severity</label>
           <select id="alertSeverity" ${canEdit ? '' : 'disabled'}>
             ${alertOption('auto', 'Automatic from metric value', r.severity || 'auto')}
             ${alertOption('info', 'Info', r.severity || 'auto')}
             ${alertOption('warning', 'Warning', r.severity || 'auto')}
             ${alertOption('critical', 'Critical', r.severity || 'auto')}
           </select>
-          <small class="field-help">sysmon-web maps critical to loud CRITICAL; info and warning to quiet WARNING.</small>
+          <small class="field-help">In sysmon-web, only critical alerts sound an alarm.</small>
         </div>
       </div>
 
       <div class="form-group">
-        <label>Notification channels</label>
-        <div class="alert-channel-grid">
+        <label id="alertChannelLabel">Notification channels</label>
+        <div class="alert-channel-grid" role="group" aria-labelledby="alertChannelLabel">
           ${ALERT_CHANNEL_OPTIONS.map(ch => `
             ${(() => {
               const status = channelStatuses.find(item => item.channel === ch.value)
@@ -2960,14 +2934,14 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
 
       <div class="form-row alert-email-row ${channels.has('email') ? '' : 'hidden'}">
         <div class="form-group flex-2">
-          <label>Email recipients <small>comma or newline separated</small></label>
+          <label for="alertEmails">Email recipients <small>comma or newline separated</small></label>
           <textarea id="alertEmails" rows="2" ${canEdit ? '' : 'disabled'}>${escapeHTML((r.notify_emails || []).join('\n'))}</textarea>
         </div>
       </div>
 
       <div class="form-row alert-webhook-row ${channels.has('webhook') ? '' : 'hidden'}">
         <div class="form-group flex-2">
-          <label>Webhook URL</label>
+          <label for="alertWebhook">Webhook URL</label>
           <input id="alertWebhook" type="url" value="${escapeAttr(r.webhook_url || '')}" ${canEdit ? '' : 'disabled'} />
         </div>
       </div>
@@ -2975,7 +2949,7 @@ function renderAlertRuleForm(rule, sites, devices, canEdit, channelStatuses = []
       ${canEdit ? `
         <div class="settings-actions">
           <button type="submit" class="btn btn-primary">${alertRuleEditingId ? 'Save rule' : 'Create rule'}</button>
-          ${alertRuleEditingId ? '<button type="button" class="btn btn-secondary" id="alertCancelEdit">Cancel edit</button>' : ''}
+          <button type="button" class="btn btn-secondary" data-alert-view="rules">Cancel</button>
         </div>
       ` : '<p class="settings-note">View-only account. Editor or administrator role required to change alert rules.</p>'}
     </form>
@@ -3035,13 +3009,11 @@ function readAlertRuleForm() {
   }
 }
 
-function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
+function bindAlertPageHandlers(container, rules, view, canEdit) {
   container.querySelector('#alertStatusFilter')?.addEventListener('change', e => {
     alertStatusFilter = e.target.value || 'open'
-    renderAlertsPage(container)
+    renderAlertsPage(container, view)
   })
-
-  container.querySelector('#refreshAlerts')?.addEventListener('click', () => renderAlertsPage(container))
 
   container.querySelector('#alertConfigureDelivery')?.addEventListener('click', () => {
     document.querySelector('a[data-page="settings"]')?.click()
@@ -3054,7 +3026,7 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
     try {
       await api.testSysmonAlerter()
       showToast('sysmon-web TLS handshake and protocol test passed', 'success')
-      renderAlertsPage(container)
+      if (btn.isConnected) renderAlertsPage(container, view)
     } catch (err) {
       showToast('sysmon-web test failed: ' + err.message, 'error')
       btn.disabled = false
@@ -3082,8 +3054,8 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
         else if (action === 'delete') await api.deleteAlert(id)
         else return
         showToast({ack: 'Alert acknowledged', resolve: 'Alert resolved', delete: 'Alert deleted'}[action], 'success')
-        await refreshAlertNavBadge()
-        renderAlertsPage(container)
+        if (btn.isConnected) renderAlertsPage(container, view, true)
+        else refreshAlertNavBadge()
       } catch (e) {
         showToast('Alert action failed: ' + e.message, 'error')
         btn.disabled = false
@@ -3117,10 +3089,10 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
         await api.createAlertRule(normalizedAlertRule(preset.rule))
       }
       showToast(`Installed ${missing.length} recommended alert rule${missing.length === 1 ? '' : 's'}`, 'success')
+      if (!btn.isConnected) return refreshAlertNavBadge()
       alertRuleEditingId = null
       alertRuleDraft = defaultAlertRule()
-      await refreshAlertNavBadge()
-      renderAlertsPage(container)
+      renderAlertsPage(container, 'rules')
     } catch (e) {
       showToast('Install failed: ' + e.message, 'error')
       btn.disabled = false
@@ -3133,7 +3105,7 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
       if (!preset) return
       alertRuleDraft = normalizedAlertRule(preset.rule)
       alertRuleEditingId = null
-      renderAlertsPage(container)
+      renderAlertsPage(container, 'editor')
     })
   })
 
@@ -3144,7 +3116,7 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
       if (!rule) return
       alertRuleDraft = normalizedAlertRule(rule)
       alertRuleEditingId = id
-      renderAlertsPage(container)
+      renderAlertsPage(container, 'editor')
     })
   })
 
@@ -3155,7 +3127,31 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
       if (!rule) return
       alertRuleDraft = normalizedAlertRule({ ...rule, id: undefined, name: `${rule.name || 'Alert rule'} copy` })
       alertRuleEditingId = null
-      renderAlertsPage(container)
+      renderAlertsPage(container, 'editor')
+    })
+  })
+
+  container.querySelectorAll('[data-alert-rule-toggle]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const rule = rules.find(r => r.id === Number(btn.dataset.alertRuleToggle))
+      if (!rule) return
+      const enabled = !rule.enabled
+      if (!enabled) {
+        const ok = await showConfirmDialog(
+          'Open alerts from this rule will close. Configured recovery messages may be sent. Enable the rule again to resume evaluation.',
+          { title: 'Disable this rule?', eyebrow: 'Alert Rules', confirmText: 'Disable rule', tone: 'warning', calloutTitle: rule.name }
+        )
+        if (!ok || !btn.isConnected) return
+      }
+      btn.disabled = true
+      try {
+        await api.updateAlertRule(rule.id, { enabled })
+        showToast(enabled ? 'Rule enabled' : 'Rule disabled', 'success')
+        if (btn.isConnected) renderAlertsPage(container, 'rules', true)
+      } catch (e) {
+        btn.disabled = false
+        showToast('Rule update failed: ' + e.message, 'error')
+      }
     })
   })
 
@@ -3165,13 +3161,13 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
       const rule = rules.find(r => r.id === id)
       if (!rule) return
       const confirmed = await showConfirmDialog(
-        `Rule “${rule.name}” will be removed. Existing alert history will remain available.`,
+        `Deleting “${rule.name}” closes its open alerts. Configured recovery messages may be sent. History is kept.`,
         {
           title: 'Delete alert rule?',
           eyebrow: 'Alert policy change',
           confirmText: 'Delete rule',
           tone: 'danger',
-          calloutTitle: 'New alerts will no longer be evaluated by this rule.'
+          calloutTitle: 'To stop alerts temporarily, use Disable instead.'
         }
       )
       if (!confirmed) return
@@ -3183,7 +3179,7 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
           alertRuleEditingId = null
           alertRuleDraft = defaultAlertRule()
         }
-        renderAlertsPage(container)
+        if (btn.isConnected) renderAlertsPage(container, view, true)
       } catch (e) {
         showToast('Delete failed: ' + e.message, 'error')
         btn.disabled = false
@@ -3219,19 +3215,14 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
   container.querySelector('#alertNewRule')?.addEventListener('click', () => {
     alertRuleDraft = defaultAlertRule()
     alertRuleEditingId = null
-    renderAlertsPage(container)
+    renderAlertsPage(container, 'editor')
   })
-
-  container.querySelector('#alertCancelEdit')?.addEventListener('click', () => {
-    alertRuleEditingId = null
-    alertRuleDraft = defaultAlertRule()
-    renderAlertsPage(container)
-  })
-
-
 
   container.querySelector('#alertRuleForm')?.addEventListener('submit', async e => {
     e.preventDefault()
+    const submit = e.currentTarget.querySelector('[type="submit"]')
+    if (submit.disabled) return
+    submit.disabled = true
     try {
       const rule = readAlertRuleForm()
       if (alertRuleEditingId) {
@@ -3241,106 +3232,121 @@ function bindAlertPageHandlers(container, rules, sites, devices, canEdit) {
         await api.createAlertRule(rule)
         showToast('Alert rule created', 'success')
       }
+      if (!submit.isConnected) return refreshAlertNavBadge()
       alertRuleEditingId = null
       alertRuleDraft = defaultAlertRule()
-      await refreshAlertNavBadge()
-      renderAlertsPage(container)
+      renderAlertsPage(container, 'rules')
     } catch (err) {
+      submit.disabled = false
       showToast('Save failed: ' + err.message, 'error')
     }
   })
 }
 
-async function renderAlertsPage(container) {
-  const canEdit = canEditAlerts()
-  const canAdmin = (store.user?.roles || []).includes('administrator')
-  if (!alertRuleDraft) alertRuleDraft = defaultAlertRule()
+function setupAdminTree(toolbar) {
+  const tree = document.getElementById('sidebar')
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.className = 'admin-tree-toggle'
+  toggle.textContent = 'Device tree'
+  toggle.setAttribute('aria-controls', 'sidebar')
+  toggle.setAttribute('aria-expanded', String(tree.classList.contains('admin-tree-open')))
+  toggle.addEventListener('click', () => {
+    toggle.setAttribute('aria-expanded', String(tree.classList.toggle('admin-tree-open')))
+  })
+  toolbar.appendChild(toggle)
+}
 
+function alertPanel(view, alerts, rules, summary, sites, channels) {
+  const canEdit = canEditAlerts()
+  const canAdmin = store.user?.roles?.includes('administrator')
+  if (view === 'editor' && canEdit) {
+    return `<div class="settings-section alert-editor">${renderAlertRuleForm(alertRuleDraft, sites, store.devices || [], canEdit, channels)}</div>`
+  }
+  if (view === 'presets' && canEdit) {
+    return `<div class="alert-section-header">
+      <h4>Rule presets</h4>
+      <button type="button" class="btn btn-secondary" id="alertInstallRecommended">Install recommended rules</button>
+    </div>
+    <p class="settings-note">Choose a preset to review its thresholds and delivery options before saving.</p>
+    ${renderAlertPresetCards()}`
+  }
+  if (view === 'rules') {
+    const enabled = rules.filter(rule => rule.enabled).length
+    return `<div class="alert-section-header">
+      <h4>Alert Rules <small>${enabled} enabled · ${rules.length - enabled} disabled</small></h4>
+      ${canEdit ? `<div class="alert-inline-controls">
+        <button class="btn btn-secondary" data-alert-view="presets">Presets</button>
+        <button class="btn btn-primary" id="alertNewRule">+ New rule</button>
+      </div>` : ''}
+    </div>
+    ${renderAlertRuleTable(rules, canEdit, summary?.by_rule)}`
+  }
+  if (view === 'delivery') {
+    return `<div class="alert-section-header"><h4>Delivery channels</h4></div>
+      ${renderAlertChannelStatuses(channels, canAdmin)}`
+  }
+  const history = view === 'history'
+  const filters = history
+    ? [['resolved', 'Resolved'], ['all', 'All recent']]
+    : [['open', 'All open'], ['active', 'Unacknowledged'], ['acknowledged', 'Acknowledged']]
+  const limited = history || alerts.length === 500 || (summary?.open > alerts.length && alertStatusFilter === 'open')
+  return `<div class="alert-section-header">
+    <h4>${history ? 'Alert history' : 'Open alerts'} <small>${limited && alerts.length ? 'Latest ' : ''}${alerts.length}</small></h4>
+    <label class="alert-inline-controls">Show
+      <select id="alertStatusFilter">${filters.map(([key, label]) => alertOption(key, label, alertStatusFilter)).join('')}</select>
+    </label>
+  </div>
+  ${renderActiveAlerts(alerts, canEdit)}`
+}
+
+async function renderAlertsPage(container, view = 'open', keepPosition = false) {
+  const active = ['editor', 'presets'].includes(view) ? 'rules' : view
+  const prior = container.querySelector('[data-alert-panel]')?.dataset.alertPanel
+  if (view === 'open' && prior !== view) alertStatusFilter = 'open'
+  if (view === 'history' && prior !== view) alertStatusFilter = 'resolved'
+  const y = keepPosition ? window.scrollY : 0
+  const tabs = [['open','Open Alerts'], ['rules','Alert Rules'], ['history','History'], ['delivery','Delivery']]
   container.innerHTML = `
     <div class="page alerts-page">
       <div class="alerts-header">
-        <div>
-          <h3>Alerts</h3>
-          <p class="settings-note">Ubiquiti AP/STA rules, active occurrences, and durable delivery state. Alerts can remain in WaveControl or fan out through email, webhook, Zabbix, and sysmon-web.</p>
-        </div>
-        <button class="btn btn-secondary" id="refreshAlerts">Refresh</button>
+        <h3>Alerts</h3>
+        <nav class="section-menu" aria-label="Alert sections">
+          ${tabs.map(([key,label]) => `<button type="button" data-alert-view="${key}" aria-pressed="${active === key}">${label}${key === 'open' ? '<span id="openAlertTotal"></span>' : ''}</button>`).join('')}
+        </nav>
+        ${view === 'editor' || view === 'presets'
+          ? '<button type="button" class="btn btn-secondary" data-alert-view="rules">Back to rules</button>'
+          : '<button type="button" class="btn btn-secondary" id="refreshAlerts">Refresh</button>'}
       </div>
-      <div id="alertsContent">Loading alerts...</div>
-    </div>
-  `
-
-  const content = container.querySelector('#alertsContent')
+      <div id="alertsContent" data-alert-panel="${view}">Loading…</div>
+    </div>`
+  const page = container.querySelector('.alerts-page')
+  const content = page.querySelector('#alertsContent')
+  setupAdminTree(page.querySelector('.alerts-header'))
+  if (!keepPosition) window.scrollTo(0, 0)
+  page.addEventListener('click', e => {
+    const target = e.target.closest('[data-alert-view]')
+    if (target) renderAlertsPage(container, target.dataset.alertView)
+  })
+  page.querySelector('#refreshAlerts')?.addEventListener('click', () => renderAlertsPage(container, view))
   try {
-    const [rules, alerts, sites, channelStatuses] = await Promise.all([
-      api.alertRules(),
-      api.alerts(alertStatusFilter === 'all' ? '' : alertStatusFilter, 100),
-      api.sites().catch(() => []),
-      api.alertChannelStatuses().catch(() => []),
+    const [rules, alerts, sites, channels, summary] = await Promise.all([
+      view === 'rules' || view === 'presets' ? api.alertRules() : [],
+      view === 'open' || view === 'history' ? api.alerts(alertStatusFilter === 'all' ? '' : alertStatusFilter, view === 'open' ? 500 : 100) : [],
+      view === 'editor' ? api.sites() : [],
+      view === 'delivery' || view === 'editor' ? api.alertChannelStatuses().catch(() => []) : [],
+      api.alertSummary().catch(() => null)
     ])
-    alertChannelStatusesCache = Array.isArray(channelStatuses) ? channelStatuses : []
-    const devices = store.devices || []
-    const openCount = Array.isArray(alerts) && alertStatusFilter === 'open' ? alerts.length : null
-    content.innerHTML = `
-      <div class="alerts-layout">
-        <div class="alerts-main">
-          <div class="settings-section">
-            <div class="alert-section-header">
-              <div>
-                <h4>Delivery readiness</h4>
-                <p class="settings-note">Delivery attempts are persisted and retried. Per-alert channel state and the last delivery error appear on each occurrence.</p>
-              </div>
-            </div>
-            ${renderAlertChannelStatuses(alertChannelStatusesCache, canAdmin)}
-          </div>
-
-          <div class="settings-section">
-            <div class="alert-section-header">
-              <div>
-                <h4>Open / Recent Alerts</h4>
-                <p class="settings-note"><strong>Acknowledge</strong> marks an occurrence as seen; it still auto-resolves on recovery. <strong>Resolve</strong> closes it now; a still-bad condition may open a fresh occurrence only after persistence and cooldown.</p>
-              </div>
-              <div class="alert-inline-controls">
-                <select id="alertStatusFilter" class="select-sm">
-                  ${alertOption('open', 'Open (active + acknowledged)', alertStatusFilter)}
-                  ${alertOption('active', 'Active — unacknowledged', alertStatusFilter)}
-                  ${alertOption('acknowledged', 'Acknowledged', alertStatusFilter)}
-                  ${alertOption('resolved', 'Resolved', alertStatusFilter)}
-                  ${alertOption('all', 'All recent', alertStatusFilter)}
-                </select>
-              </div>
-            </div>
-            ${renderActiveAlerts(alerts, canEdit)}
-          </div>
-
-          <div class="settings-section">
-            <div class="alert-section-header">
-              <h4>Alert Rules</h4>
-              <span class="alert-count-note">${Array.isArray(rules) ? rules.length : 0} configured${openCount !== null ? ` · ${openCount} open alerts` : ''}</span>
-            </div>
-            ${renderAlertRuleTable(rules, canEdit)}
-          </div>
-        </div>
-
-        <div class="alerts-sidebar">
-          ${canEdit ? `
-            <div class="settings-section">
-              <div class="alert-section-header">
-                <h4>Presets</h4>
-                <button type="button" class="btn btn-sm btn-secondary" id="alertInstallRecommended">Install recommended rules</button>
-              </div>
-              <p class="settings-note">Pick a Ubiquiti-focused starting point and tune it before saving. “Install recommended” excludes manual presets that could be noisy without an AP/site-specific scope.</p>
-              ${renderAlertPresetCards()}
-            </div>
-          ` : ''}
-
-          <div class="settings-section">
-            ${renderAlertRuleForm(alertRuleDraft, sites, devices, canEdit, alertChannelStatusesCache)}
-          </div>
-        </div>
-      </div>
-    `
-    bindAlertPageHandlers(container, Array.isArray(rules) ? rules : [], Array.isArray(sites) ? sites : [], devices, canEdit)
-    await refreshAlertNavBadge()
+    if (!page.isConnected) return
+    if (summary) {
+      page.querySelector('#openAlertTotal').textContent = summary.open
+      updateAlertBadge(summary.open)
+    }
+    if (view === 'delivery' || view === 'editor') alertChannelStatusesCache = channels || []
+    content.innerHTML = alertPanel(view, alerts || [], rules || [], summary, sites || [], channels || [])
+    bindAlertPageHandlers(container, rules || [], view, canEditAlerts())
+    if (view === 'editor') content.querySelector('#alertRuleName')?.focus({ preventScroll: true })
+    if (keepPosition) window.scrollTo(0, y)
   } catch (e) {
     content.innerHTML = `<p class="error">Error loading alerts: ${escapeHTML(e.message)}</p>`
   }
@@ -3355,6 +3361,7 @@ function updateBodyPageClass(page) {
   Array.from(document.body.classList).forEach(cls => {
     if (cls.startsWith(prefix)) document.body.classList.remove(cls)
   })
+  document.getElementById('sidebar')?.classList.remove('admin-tree-open')
   if (page) document.body.classList.add(prefix + page)
 }
 
@@ -3571,6 +3578,7 @@ window.deleteFirmware = async function(reference, displayName = reference) {
 // Sections with independent save buttons keep their own handlers.
 function setupSettingsToolbar(content) {
   const toolbar = content.querySelector('.settings-toolbar')
+  setupAdminTree(toolbar)
   const jump = toolbar.querySelector('#settingsJump')
   const sections = Array.from(content.querySelectorAll('.settings-section'))
   sections.forEach((section, index) => {
@@ -3586,8 +3594,7 @@ function setupSettingsToolbar(content) {
   jump.addEventListener('change', () => {
     const section = sections[jump.value]
     if (!section) return
-    const pane = content.closest('.main-content')
-    pane.scrollTop += section.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom - 12
+    window.scrollBy(0, section.getBoundingClientRect().top - toolbar.getBoundingClientRect().bottom - 12)
     section.querySelector('h4').focus({ preventScroll: true })
     jump.value = ''
   })

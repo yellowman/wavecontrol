@@ -35,6 +35,9 @@ func TestDeleteOneAlertPostgres(t *testing.T) {
 		t.Fatalf("deleted during send: %v", err)
 	}
 	check(4, 4)
+	if summary, err := m.Summary(ctx); err != nil || summary.Open != 2 || summary.ByRule[5] != 2 {
+		t.Fatalf("wrong open counts: %+v %v", summary, err)
+	}
 	if err := m.DeleteAlert(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +52,9 @@ func TestDeleteOneAlertPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(2, 1)
+	if summary, err := m.Summary(ctx); err != nil || summary.Open != 1 || summary.ByRule[5] != 1 {
+		t.Fatalf("stale count after deletion: %+v %v", summary, err)
+	}
 	if m.states[key] != nil || m.states[other] == nil || !m.lastNotified[key].Equal(now) {
 		t.Fatal("lost cooldown or changed unrelated state")
 	}
@@ -65,4 +71,7 @@ func TestDeleteOneAlertPostgres(t *testing.T) {
 		t.Fatal("active state left behind after deletion")
 	}
 	check(0, 0)
+	if summary, err := m.Summary(ctx); err != nil || summary.Open != 0 || summary.ByRule == nil || len(summary.ByRule) != 0 {
+		t.Fatalf("expected empty summary: %+v %v", summary, err)
+	}
 }

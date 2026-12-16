@@ -1556,10 +1556,31 @@ func (m *Manager) ResolveDeviceAlerts(ctx context.Context, deviceID int, reason 
 	return nil
 }
 
-func (m *Manager) GetActiveAlertCount() int {
-	var count int
-	_ = m.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE status IN ('active','acknowledged')`).Scan(&count)
-	return count
+type AlertSummary struct {
+	Open   int         `json:"open"`
+	ByRule map[int]int `json:"by_rule"`
+}
+
+// Count open alerts independently of the list window and delivery details.
+func (m *Manager) Summary(ctx context.Context) (AlertSummary, error) {
+	result := AlertSummary{ByRule: make(map[int]int)}
+	rows, err := m.db.QueryContext(ctx, `SELECT rule_id,count(*) FROM alerts WHERE status IN ('active','acknowledged') GROUP BY rule_id`)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id sql.NullInt64
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return result, err
+		}
+		result.Open += count
+		if id.Valid {
+			result.ByRule[int(id.Int64)] = count
+		}
+	}
+	return result, rows.Err()
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }

@@ -397,6 +397,10 @@ export const api = {
     return request('DELETE', `/alerts/rules/${id}`)
   },
 
+  async alertSummary() {
+    return request('GET', '/alerts/summary')
+  },
+
   async alerts(status = '', limit = 100) {
     let url = `/alerts?limit=${encodeURIComponent(limit)}`
     if (status) url += `&status=${encodeURIComponent(status)}`

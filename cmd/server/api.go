@@ -5509,6 +5509,15 @@ func (a *API) DeleteAlertRule(w http.ResponseWriter, r *http.Request) {
 
 // === Alerts ===
 
+func (a *API) AlertSummary(w http.ResponseWriter, r *http.Request) {
+	summary, err := a.Alerts.Summary(r.Context())
+	if err != nil {
+		http.Error(w, "could not count open alerts", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, summary)
+}
+
 func (a *API) ListAlerts(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	limit := 100

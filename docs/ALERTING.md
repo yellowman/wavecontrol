@@ -2,6 +2,16 @@
 
 WaveControl alerting evaluates **Ubiquiti AP and STA telemetry only**. Running WaveControl on Windows does not add Windows host monitoring; Windows is simply another supported host operating system for the same radio-management server.
 
+## Managing alerts
+
+In **Alerts**, choose **Alert Rules** to see existing rules, even when many alerts are open.
+Editors and administrators can disable a rule to stop new alerts or delete it permanently.
+Either action closes its open alerts, keeps their history and can send configured recovery messages.
+**New rule** and **Presets** open the editor or preset list separately.
+
+**Open Alerts** includes active and acknowledged alerts. **History** shows the latest
+resolved alerts or all recent alerts. **Delivery** shows channel readiness.
+
 ## Alert lifecycle
 
 Each rule is evaluated against every in-scope inventory device on each alert cycle:
