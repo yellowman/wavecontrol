@@ -84,7 +84,7 @@ Click **View N hidden** beside the row count or in **Focus** (◉) to review jus
 
 ### Reports
 
-Reports are immutable, versioned snapshots stored in PostgreSQL. Opening an existing report renders the data captured at generation time; it does not silently replace saved values with the current dashboard state. The Reports page provides searchable history, same-type comparison, print output, and JSON/CSV downloads.
+Reports are immutable, versioned snapshots stored in PostgreSQL. Opening an existing report renders the data captured at generation time; it does not silently replace saved values with the current dashboard state. **Reports → Saved reports** opens the searchable history with print, JSON, and CSV options. **Compare** lets you select two reports of the same type. Editors and administrators can generate a snapshot under **New report**.
 
 **Report Types:**
 
@@ -172,10 +172,14 @@ See [Windows host installation](docs/WINDOWS_HOST.md).
 |------|-------------|
 | Dashboard | Device table with tree, stats, context menus, bulk actions |
 | Map | Geographic view with GPS markers, signal-colored links, KMZ export |
-| Quality | Signal + Modulation quality tables, issues queue, mismatches |
-| Config | Backup/restore, batch configuration push |
-| Reports | Generate, inspect, compare, print, and download saved network snapshots |
-| Settings | Polling, credentials, alert delivery, sysmon-web, Zabbix, users, TLS, and scheduled jobs |
+| Quality | Signal, modulation, interference, issues and mismatches |
+| Drilldown | APs and custom device lists |
+| Config | Search configuration backups, restore files, apply batch changes, manage antennas and export sectors |
+| Scheduler | Review scheduled jobs, create a job and manage maintenance windows |
+| Firmware | Filter by platform, search versions, download, upload and delete images |
+| Reports | Search, inspect, compare, generate, print and download saved reports |
+| Alerts | Open Alerts, Alert Rules, History and Delivery |
+| Settings | Devices, users, TLS, sites, IPs, alert delivery, report thresholds and server options |
 
 ### Quality Page
 
@@ -185,8 +189,9 @@ The Quality page provides **table-driven analytics** for AP<->Client monitoring 
 
 1. **Signal Levels** (default) - Ranked AP table with expandable client rows
 2. **Modulation Rates** - Same layout, but evaluates modulation/MCS/rate health
-3. **Issues Queue** - Combined signal + modulation issues
-4. **Mismatches** - Data-quality view for identifier collisions/duplicates
+3. **Issues Queue** - Signal, modulation and interference issues
+4. **Interference** - Each online AP contributes its highest valid reading across radios. The count includes APs that reach the warning threshold. Change thresholds under **Settings → Alerts & reports → Quality Thresholds**. Set the warning threshold to zero to disable these warnings. The Alerts badge counts open alerts separately.
+5. **Mismatches** - Data-quality view for identifier collisions/duplicates
 
 **Signal Levels Features:**
 - Columns: Status, Name, Site, Clients, Distribution bar, Poor count, Poor %, Worst signal, Health
@@ -1050,7 +1055,14 @@ wavecontrol.count[offline]
 
 ## Scheduled Jobs
 
-Schedule firmware upgrades or device reboots from the Settings page.
+**Scheduler → Jobs** lists running and upcoming work before job history. Editors and administrators can use **New job** to schedule firmware upgrades or reboots.
+
+1. Choose an action, a firmware version for upgrades, and when to run. Enter times in your browser’s local time zone. Recurring jobs repeat after successful completion.
+2. Search for devices or filter by region, site, AP group and role. **Select all** adds every matching device, including matches beyond the visible rows. **Show selected** reviews the full selection across filters.
+3. Selecting an AP adds that device only. For an upgrade, **Include stations of selected APs** adds their stations at execution time. Each station is upgraded once, before its AP.
+4. Use **Review job** to confirm the target count and timing before submitting.
+
+Administrators can change the number of simultaneous jobs, the check interval and maintenance policy in **Scheduler → Settings**.
 
 ### API
 
