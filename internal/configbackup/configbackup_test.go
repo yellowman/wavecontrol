@@ -83,3 +83,25 @@ func TestResolveExistingAllowsFileInsideRoot(t *testing.T) {
 		t.Fatalf("unexpected result: %q %q", data, resolved)
 	}
 }
+
+func TestDeviceDirectoryRejectsSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink privileges vary on Windows")
+	}
+	base := t.TempDir()
+	root, err := EnsureRoot(filepath.Join(base, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, fn := range []func(string, ...string) (string, error){ExistingDir, EnsureDir} {
+		if _, err := fn(root, "link", "radio"); err == nil {
+			t.Fatal("unexpected directory link accepted")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(base, "radio")); !os.IsNotExist(err) {
+		t.Fatal("unexpected write outside backup root")
+	}
+}

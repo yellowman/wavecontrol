@@ -181,7 +181,8 @@ install-files:
 		if [ -d "${DESTDIR}${RUNDIR}/web.old" ]; then mv "${DESTDIR}${RUNDIR}/web.old" "${DESTDIR}${RUNDIR}/web"; fi; \
 		exit 1; \
 	fi
-	@install -d -m 0750 "${DESTDIR}${RUNDIR}/firmware" "${DESTDIR}${RUNDIR}/backups"
+	@install -d -m 0750 "${DESTDIR}${RUNDIR}/firmware"
+	@install -d -m 0700 "${DESTDIR}${RUNDIR}/backups"
 	@if [ -z "${DESTDIR}" ]; then \
 		chown root:"${RUN_GROUP}" "${RUNDIR}"; \
 		chown -R root:"${RUN_GROUP}" "${RUNDIR}/web"; \

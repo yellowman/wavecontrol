@@ -3802,12 +3802,12 @@ func (a *API) BackupConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), true)
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
 	}
-	dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID)
+	dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID, true)
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -3874,7 +3874,7 @@ func (a *API) RestoreConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), false)
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -3916,12 +3916,20 @@ func (a *API) ListConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), false)
+	if errors.Is(err, os.ErrNotExist) {
+		writeJSON(w, []any{})
+		return
+	}
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
 	}
-	dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID)
+	dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID, false)
+	if errors.Is(err, os.ErrNotExist) {
+		writeJSON(w, []any{})
+		return
+	}
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -3969,7 +3977,11 @@ func (a *API) ListAllConfigs(w http.ResponseWriter, r *http.Request) {
 	if !a.requireView(w, r) {
 		return
 	}
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), false)
+	if errors.Is(err, os.ErrNotExist) {
+		writeJSON(w, []any{})
+		return
+	}
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -4061,7 +4073,7 @@ func (a *API) DownloadConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path required", http.StatusBadRequest)
 		return
 	}
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), false)
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -4103,7 +4115,7 @@ func (a *API) BulkBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	backupRoot, err := a.configuredBackupRoot(r.Context())
+	backupRoot, err := a.configuredBackupRoot(r.Context(), true)
 	if err != nil {
 		http.Error(w, "backup storage unavailable", http.StatusInternalServerError)
 		return
@@ -4131,7 +4143,7 @@ func (a *API) BulkBackup(w http.ResponseWriter, r *http.Request) {
 			results = append(results, map[string]any{"device_id": deviceID, "status": "failed", "error": err.Error()})
 			continue
 		}
-		dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID)
+		dirPath, err := a.backupDirectory(r.Context(), backupRoot, ip, parentID, true)
 		if err != nil {
 			results = append(results, map[string]any{"device_id": deviceID, "status": "failed", "error": "backup storage unavailable"})
 			continue
@@ -4151,16 +4163,19 @@ func (a *API) BulkBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"results": results})
 }
 
-func (a *API) configuredBackupRoot(ctx context.Context) (string, error) {
+func (a *API) configuredBackupRoot(ctx context.Context, create bool) (string, error) {
 	backupPath := "backups"
 	err := a.DB.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'backup_dir'`).Scan(&backupPath)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	return configbackup.EnsureRoot(backupPath)
+	if create {
+		return configbackup.EnsureRoot(backupPath)
+	}
+	return configbackup.ExistingRoot(backupPath)
 }
 
-func (a *API) backupDirectory(ctx context.Context, root, ip string, parentID sql.NullInt64) (string, error) {
+func (a *API) backupDirectory(ctx context.Context, root, ip string, parentID sql.NullInt64, create bool) (string, error) {
 	parts := []string{}
 	if parentID.Valid {
 		var apIP string
@@ -4174,7 +4189,10 @@ func (a *API) backupDirectory(ctx context.Context, root, ip string, parentID sql
 		parts = append(parts, sanitizeIPForPath(apIP))
 	}
 	parts = append(parts, sanitizeIPForPath(ip))
-	return configbackup.EnsureDir(root, parts...)
+	if create {
+		return configbackup.EnsureDir(root, parts...)
+	}
+	return configbackup.ExistingDir(root, parts...)
 }
 
 // sanitizeIPForPath converts an IP address to a filesystem-safe string

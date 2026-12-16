@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -18,9 +19,17 @@ const (
 	maxReadSize   = 64 << 20 // Device configurations should be far smaller than 64 MiB.
 )
 
-// EnsureRoot creates the configured backup root and returns its canonical path.
-// Existing directories are tightened to owner-only permissions.
+// ExistingRoot resolves the configured directory without modifying storage.
+func ExistingRoot(root string) (string, error) {
+	return backupRoot(root, false)
+}
+
+// EnsureRoot prepares a private directory for a backup write.
 func EnsureRoot(root string) (string, error) {
+	return backupRoot(root, true)
+}
+
+func backupRoot(root string, create bool) (string, error) {
 	root = strings.TrimSpace(root)
 	if root == "" {
 		return "", errors.New("backup root is empty")
@@ -29,55 +38,72 @@ func EnsureRoot(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve backup root: %w", err)
 	}
-	if err := os.MkdirAll(abs, directoryMode); err != nil {
-		return "", fmt.Errorf("create backup root: %w", err)
-	}
-	if err := os.Chmod(abs, directoryMode); err != nil {
-		return "", fmt.Errorf("secure backup root: %w", err)
+	if create {
+		if err := os.MkdirAll(abs, directoryMode); err != nil {
+			return "", fmt.Errorf("create backup root: %w", err)
+		}
 	}
 	real, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", fmt.Errorf("canonicalize backup root: %w", err)
 	}
-	info, err := os.Stat(real)
-	if err != nil {
-		return "", fmt.Errorf("stat backup root: %w", err)
-	}
-	if !info.IsDir() {
-		return "", errors.New("backup root is not a directory")
+	if err := checkDirectory(real, create); err != nil {
+		return "", err
 	}
 	return real, nil
 }
 
-// EnsureDir creates an owner-only directory below root. Every relative part
-// must be a single path component.
+func checkDirectory(path string, writing bool) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("expected a backup directory")
+	}
+	if !writing || info.Mode().Perm() == directoryMode {
+		return nil
+	}
+	// OpenBSD's restricted daemon may create private directories but cannot
+	// chmod them. The installer owns permissions on the existing backup root.
+	if runtime.GOOS == "openbsd" {
+		return errors.New("backup directory must have mode 0700")
+	}
+	if err := os.Chmod(path, directoryMode); err != nil {
+		return fmt.Errorf("secure backup directory: %w", err)
+	}
+	return nil
+}
+
+// ExistingDir looks up a device directory without creating it.
+func ExistingDir(root string, parts ...string) (string, error) {
+	return deviceDir(root, false, parts)
+}
+
+// EnsureDir creates private directories below root. Validate each component
+// before descending, so existing links cannot redirect writes outside root.
 func EnsureDir(root string, parts ...string) (string, error) {
-	realRoot, err := EnsureRoot(root)
+	return deviceDir(root, true, parts)
+}
+
+func deviceDir(root string, create bool, parts []string) (string, error) {
+	dir, err := backupRoot(root, create)
 	if err != nil {
 		return "", err
 	}
-	cleanParts := make([]string, 0, len(parts))
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" || part == "." || part == ".." || filepath.Base(part) != part || strings.ContainsAny(part, `/\\`) {
 			return "", fmt.Errorf("invalid backup path component %q", part)
 		}
-		cleanParts = append(cleanParts, part)
-	}
-	dir := filepath.Join(append([]string{realRoot}, cleanParts...)...)
-	if !within(realRoot, dir) {
-		return "", errors.New("backup directory escapes root")
-	}
-	if err := os.MkdirAll(dir, directoryMode); err != nil {
-		return "", fmt.Errorf("create backup directory: %w", err)
-	}
-	// MkdirAll preserves permissive modes on existing directories. Tighten each
-	// application-controlled directory in the requested path.
-	current := realRoot
-	for _, part := range cleanParts {
-		current = filepath.Join(current, part)
-		if err := os.Chmod(current, directoryMode); err != nil {
-			return "", fmt.Errorf("secure backup directory: %w", err)
+		dir = filepath.Join(dir, part)
+		if create {
+			if err := os.Mkdir(dir, directoryMode); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", fmt.Errorf("create backup directory: %w", err)
+			}
+		}
+		if err := checkDirectory(dir, create); err != nil {
+			return "", err
 		}
 	}
 	return dir, nil
@@ -133,7 +159,7 @@ func writeAllAndSync(f *os.File, data []byte) error {
 // below root. Symlinks are allowed only when their final target remains within
 // the configured root.
 func ResolveExisting(root, requested string) (string, os.FileInfo, error) {
-	realRoot, err := EnsureRoot(root)
+	realRoot, err := ExistingRoot(root)
 	if err != nil {
 		return "", nil, err
 	}
