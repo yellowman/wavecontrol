@@ -22,3 +22,13 @@ test('drilldown keeps all reported channels without inventing widths',()=>{
   assert.deepEqual(channelColumns(device),{freq:60480,ch_width:1080,freq2:'5220/—, 6025/40'})
   assert.deepEqual(channelColumns({frequency:3650,channel_width:20}),{freq:3650,ch_width:20,freq2:''})
 })
+
+test('color code occupies the network column once, including zero',()=>{
+  for (const code of [0,2,110]) {
+    const data=externalData({platform:'cambium',color_code:code,eirp:30})
+    assert.equal(data.ssid,'CC '+code)
+    assert.deepEqual(data.features,['30 dBm'])
+  }
+  assert.equal(externalData({platform:'cambium'}).ssid,'')
+  assert.equal(externalData({telemetryd:{},network_id:'East'}).ssid,'East')
+})

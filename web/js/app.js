@@ -1,4 +1,4 @@
-import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=2'
+import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=3'
 import {linkBudget} from './path-loss.js?v=4'
 import {lossText} from './radio-display.js?v=4'
 import { pmpTable, pmpTargets } from './cambium.js?v=6'
@@ -8879,6 +8879,7 @@ function showBatchConfigModal() {
 // ===== REPORTS PAGE =====
 // Drilldown page state
 let drilldownSort = { col: null, dir: null }
+const drilldownNames = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'})
 let drilldownFilter = ''
 let drilldownHosts = []
 let membershipRequest = 0
@@ -8927,7 +8928,7 @@ function renderDrilldownPage(container) {
               <th data-col="host" class="sortable ${drilldownSort.col === 'host' ? 'sorted ' + drilldownSort.dir : ''}">Host</th>
               <th data-col="radio_name" class="sortable ${drilldownSort.col === 'radio_name' ? 'sorted ' + drilldownSort.dir : ''}">Radio Name</th>
               <th data-col="radio_type" class="sortable ${drilldownSort.col === 'radio_type' ? 'sorted ' + drilldownSort.dir : ''}">Radio Type</th>
-              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}">SSID / Network</th>
+              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}" title="Ubiquiti SSID · Cambium color code · Tarana network ID">SSID / Color code</th>
               <th data-col="user_count" class="sortable ${drilldownSort.col === 'user_count' ? 'sorted ' + drilldownSort.dir : ''}">Users</th>
               <th data-col="ch_width" class="sortable ${drilldownSort.col === 'ch_width' ? 'sorted ' + drilldownSort.dir : ''}">Width MHz</th>
               <th data-col="mode" class="sortable ${drilldownSort.col === 'mode' ? 'sorted ' + drilldownSort.dir : ''}">Mode</th>
@@ -9391,6 +9392,8 @@ function renderDrilldownBody() {
       let va = a.data[col]
       let vb = b.data[col]
       
+      if (col === 'ssid') return drilldownNames.compare(va, vb) * dir
+
       // Boolean columns
       if (col === 'sync') {
         return String(va || '').localeCompare(String(vb || '')) * dir

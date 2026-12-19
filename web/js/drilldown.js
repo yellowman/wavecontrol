@@ -30,13 +30,13 @@ export function externalData(d, active) {
   const carriers = d.tarana_radios || []
   const users = d.telemetryd ? d.telemetryd.fresh_rn_count : active
   const features = []
-  if (d.color_code != null) features.push('CC '+d.color_code)
+  const ssid = d.color_code != null ? 'CC '+d.color_code : d.network_id ?? ''
   if (d.eirp != null) features.push(d.eirp+' dBm')
   if (d.utilization != null) features.push(Math.round(100*d.utilization)+'% use')
   if (carriers.length) features.push(carriers.length+' carriers')
   return {
     host:d.ip_address, radio_name:d.hostname, radio_type:d.product || d.model,
-    ssid:d.network_id || '', user_count:d.role==='ap' && d.status==='online' ? users : null,
+    ssid, user_count:d.role==='ap' && d.status==='online' ? users : null,
     ...channelColumns(d), mode:d.telemetryd ? (d.role==='ap'?'BN':'RN') : (d.role==='ap'?'AP':'SM'),
     frame:d.frame_ms ? d.frame_ms+' ms'+(d.dl_ratio ? ' / '+d.dl_ratio+'%' : '') : '',
     sync:d.sync_status || '', features,
