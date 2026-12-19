@@ -21,7 +21,7 @@ export class VirtualTable {
     
     // Optional with defaults
     this.rowHeight = options.rowHeight || 40
-    this.bufferSize = options.bufferSize || 100
+    this.bufferSize = options.bufferSize || 32
     this.onRowClick = options.onRowClick
     this.getRowId = options.getRowId || (d => d.id)
     this.getRowIp = options.getRowIp || (d => d.ip_address)
@@ -52,8 +52,7 @@ export class VirtualTable {
     this.updateTimer = null
     this.batchMs = 50
     
-    // Scroll RAF tracking
-    this._scrollRAF = null
+    this.settleTimer = null
 
     // Bind event handlers
     this._onScroll = this._onScroll.bind(this)
@@ -101,9 +100,7 @@ export class VirtualTable {
       clearTimeout(this.updateTimer)
     }
     
-    if (this._scrollRAF) {
-      cancelAnimationFrame(this._scrollRAF)
-    }
+    clearTimeout(this.settleTimer)
     
     this.rowCache.clear()
     this.pendingUpdates.clear()
@@ -122,14 +119,12 @@ export class VirtualTable {
 
     // A full render can change columns, row content, or object identity.
     this.pendingUpdates.clear()
-    this.rowCache.clear()
-    this.tbody.replaceChildren()
     this.data = data || []
     this._rebuildIndexes()
     this._updateSpacerHeight()
     this._syncEmptyState()
 
-    this._renderViewport(true)
+    this._renderViewport(true, true)
   }
 
   // Live sort changes only the order of the same device objects.
@@ -166,8 +161,8 @@ export class VirtualTable {
   _syncRowClass(tr, item) {
     if (!tr) return
     const transient = ['highlighted', 'context-menu-target'].filter(cls => tr.classList.contains(cls))
-    tr.className = this.getRowClass(item) || ''
-    transient.forEach(cls => tr.classList.add(cls))
+    const classes = [this.getRowClass(item), ...transient].filter(Boolean).join(' ')
+    if (tr.className !== classes) tr.className = classes
   }
 
   _updateViewport() {
@@ -178,29 +173,32 @@ export class VirtualTable {
     this.scrollTop = Math.max(0, top - this.tbody.getBoundingClientRect().top)
   }
 
-  _calculateBufferRange() {
-    const rowsInView = Math.ceil(this.viewportHeight / this.rowHeight)
-    const scrollRow = Math.floor(this.scrollTop / this.rowHeight)
-    
-    const visibleStart = Math.min(this.data.length, scrollRow)
-    const visibleEnd = Math.min(this.data.length, scrollRow + rowsInView + 1)
-    
-    this.bufferStart = Math.max(0, visibleStart - this.bufferSize)
-    this.bufferEnd = Math.min(this.data.length, visibleEnd + this.bufferSize)
-    
-    this._log('Buffer range:', this.bufferStart, '-', this.bufferEnd, 
-              '(visible:', visibleStart, '-', visibleEnd, ')')
+  _calculateBufferRange(jump = false) {
+    const first = Math.floor(this.scrollTop / this.rowHeight)
+    const last = first + Math.ceil(this.viewportHeight / this.rowHeight) + 1
+    const count = this.data.length
+    // Move the window in small blocks so a one-row scroll rarely touches the DOM.
+    const step = Math.max(1, Math.floor(this.bufferSize / 4))
+    const padding = jump ? step : this.bufferSize
+    this.bufferStart = Math.max(0, Math.floor(Math.min(count,first) / step) * step - padding)
+    this.bufferEnd = Math.min(count, Math.ceil(last / step) * step + padding)
   }
-  
-  _renderViewport(force = false) {
+
+  _renderViewport(force = false, refresh = false) {
     if (!this.tbody) return
-    
     const oldStart = this.bufferStart
     const oldEnd = this.bufferEnd
-    
+    const previous = this.scrollTop
     this._updateViewport()
-    this._calculateBufferRange()
-    
+
+    // A scrollbar drag can skip thousands of devices. Paint its destination
+    // first and expand the buffer once the user stops jumping.
+    const jump = !force && Math.abs(this.scrollTop - previous) > this.rowHeight * this.bufferSize
+    if (jump) {
+      clearTimeout(this.settleTimer)
+      this.settleTimer = setTimeout(() => this._renderViewport(), 120)
+    }
+    this._calculateBufferRange(jump)
     if (!force && oldStart === this.bufferStart && oldEnd === this.bufferEnd) return
 
     const visible = new Set()
@@ -211,10 +209,14 @@ export class VirtualTable {
       visible.add(id)
       let cached = this.rowCache.get(id)
       if (!cached) {
-        cached = { element: this._createRow(item, i), index: i }
+        cached = this._createRow(item)
         this.rowCache.set(id, cached)
-      } else if (cached.index !== i) {
+      } else if (refresh) {
+        this._updateRow(cached,item)
+      }
+      if (cached.index !== i) {
         cached.element.style.transform = `translateY(${i * this.rowHeight}px)`
+        cached.element.toggleAttribute('data-alt', i % 2 === 1)
         cached.index = i
       }
       rows.push(cached.element)
@@ -230,31 +232,21 @@ export class VirtualTable {
     this._log('Rendered', this.rowCache.size, 'rows')
   }
   
-  _createRow(item, index) {
-    const tr = document.createElement('tr')
+  _createRow(item) {
+    const element = document.createElement('tr')
     const id = this.getRowId(item)
-    const ip = this.getRowIp(item)
-    const yPos = index * this.rowHeight
-    
-    tr.dataset.id = id
-    if (ip) tr.dataset.ip = ip
-    this._syncRowClass(tr, item)
-    
-    tr.style.transform = `translateY(${yPos}px)`
-
-    // Render content
-    tr.innerHTML = this.renderRow(item)
-    
-    // Click handler
+    element.dataset.id = id
+    const cached = {element, index:-1, html:null}
+    this._updateRow(cached,item)
     if (this.onRowClick) {
-      tr.addEventListener('click', (e) => {
-        this.onRowClick(item, tr, e)
+      element.addEventListener('click', e => {
+        const current = this.dataById.get(id)
+        if (current) this.onRowClick(current,element,e)
       })
     }
-    
-    return tr
+    return cached
   }
-  
+
   // ===========================================================================
   // INCREMENTAL UPDATES (for WebSocket batching)
   // ===========================================================================
@@ -292,35 +284,43 @@ export class VirtualTable {
   _flushUpdates() {
     for (const [id, item] of this.pendingUpdates) {
       const cached = this.rowCache.get(id)
-      if (cached) {
-        const active = document.activeElement
-        let focusSelector = null
-        if (active && cached.element.contains(active)) {
-          if (active.matches('input[type="checkbox"][data-id]')) {
-            focusSelector = `input[type="checkbox"][data-id="${active.dataset.id}"]`
-          } else if (active.matches('button[data-id]')) {
-            const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete', 'btn-restore-radio'].find(cls => active.classList.contains(cls))
-            if (actionClass) focusSelector = `button.${actionClass}[data-id="${active.dataset.id}"]`
-          }
-        }
-        cached.element.innerHTML = this.renderRow(item)
-        this._syncRowClass(cached.element, item)
-        if (focusSelector) cached.element.querySelector(focusSelector)?.focus({ preventScroll: true })
-      }
+      if (cached) this._updateRow(cached,item)
     }
     this.pendingUpdates.clear()
   }
-  
+
+  _updateRow(cached,item) {
+    const row = cached.element
+    const ip = this.getRowIp(item)
+    if (ip) {
+      if (row.dataset.ip !== ip) row.dataset.ip = ip
+    } else if (row.dataset.ip) delete row.dataset.ip
+    this._syncRowClass(row,item)
+    const html = this.renderRow(item)
+    if (cached.html === html) return
+    const active = document.activeElement
+    let focusSelector = null
+    if (active && cached.element.contains(active)) {
+      if (active.matches('input[type="checkbox"][data-id]')) {
+        focusSelector = `input[type="checkbox"][data-id="${active.dataset.id}"]`
+      } else if (active.matches('button[data-id]')) {
+        const actionClass = ['btn-refresh', 'btn-upgrade', 'btn-delete', 'btn-restore-radio'].find(cls => active.classList.contains(cls))
+        if (actionClass) focusSelector = `button.${actionClass}[data-id="${active.dataset.id}"]`
+      }
+    }
+    row.innerHTML = html
+    cached.html = html
+    if (focusSelector) row.querySelector(focusSelector)?.focus({ preventScroll: true })
+  }
+
   // ===========================================================================
   // EVENT HANDLERS
   // ===========================================================================
   
   _onScroll() {
-    if (this._scrollRAF) return
-    this._scrollRAF = requestAnimationFrame(() => {
-      this._scrollRAF = null
-      this._renderViewport()
-    })
+    // Window scroll events are already frame-aligned. Don't leave the
+    // viewport empty for another frame when the thumb jumps past the buffer.
+    this._renderViewport()
   }
 
   // ===========================================================================

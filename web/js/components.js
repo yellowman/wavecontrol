@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=36'
+} from './virtual-integration.js?v=37'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -706,7 +706,6 @@ function renderDevicesVirtual(container, sorted) {
       virtualTableInstance = new VirtualTable({
         container: vtContainer,
         rowHeight: 40,
-        bufferSize: 100,
         renderRow: (d) => renderDeviceRowContent(d, store.columns),
         renderHeader: () => header,
         getRowClass: (d) => getDeviceRowClasses(d),

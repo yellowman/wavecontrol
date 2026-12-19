@@ -10,7 +10,7 @@ import { taranaMatches } from './tarana.js?v=9'
 // 4. Re-exports VirtualTable class
 //
 
-export { VirtualTable, placeRows } from './virtual-table.js?v=12'
+export { VirtualTable, placeRows } from './virtual-table.js?v=13'
 import { store } from './store.js?v=31'
 import { sortDashboardDevices } from './dashboard-sort.js?v=8'
 

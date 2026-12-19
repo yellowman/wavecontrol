@@ -395,3 +395,59 @@ test('shared addresses never choose a station for a live update', () => {
     store.set({ devices: before })
   }
 })
+
+test('scroll windows cover the viewport and limit row creation on long jumps',()=>{
+  const table = new VirtualTable({rowHeight:40})
+  table.data = new Array(6500)
+  table.viewportHeight = 735
+  const range = (first,jump=false)=>{
+    table.scrollTop = first*40
+    table._calculateBufferRange(jump)
+    assert.ok(table.bufferStart <= first)
+    assert.ok(table.bufferEnd >= Math.min(6500,Math.ceil(first+735/40)))
+    return [table.bufferStart,table.bufferEnd]
+  }
+  assert.deepEqual(range(161),range(162))
+  const [start,end]=range(3800.9,true)
+  assert.ok(end-start<55)
+  range(6499.5,true)
+})
+
+test('virtual refreshes retain unchanged rows, stripe parity and current click data',t=>{
+  let y=4000, clicked, writes=0
+  const nodes=[]
+  globalThis.window={innerHeight:720}
+  globalThis.document={activeElement:null,createElement:()=>({
+    dataset:{},style:{},classList:{contains:()=>false},
+    toggleAttribute(name,value){this[name]=value},
+    addEventListener(name,fn){this[name]=fn},
+    get nextElementSibling(){return nodes[nodes.indexOf(this)+1]},
+    set innerHTML(html){writes++},
+    remove(){nodes.splice(nodes.indexOf(this),1)}
+  })}
+  t.after(()=>{delete globalThis.window;delete globalThis.document})
+  const table=new VirtualTable({rowHeight:40,renderRow:d=>d.label,onRowClick:d=>{clicked=d}})
+  table.thead={getBoundingClientRect:()=>({bottom:120})}
+  table.tbody={
+    style:{},getBoundingClientRect:()=>({top:120-y}),
+    get firstElementChild(){return nodes[0]},
+    insertBefore(row,next){nodes.splice(next ? nodes.indexOf(next) : nodes.length,0,row)}
+  }
+  const devices=Array.from({length:600},(_,id)=>({id,label:String(id)}))
+  table.setData(devices)
+  const original=table.rowCache.get(101).element
+  y+=9*40
+  table._onScroll()
+  assert.equal(table.rowCache.get(101).element,original)
+  assert.equal(original['data-alt'],true)
+  const before=writes
+  const refreshed=devices.map(d=>({...d}))
+  table.setData(refreshed)
+  assert.equal(writes,before)
+  original.click({})
+  assert.equal(clicked,refreshed[101])
+  table.updateById(101,{label:'updated'})
+  clearTimeout(table.updateTimer)
+  table._flushUpdates()
+  assert.equal(writes,before+1)
+})
