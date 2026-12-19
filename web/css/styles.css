@@ -9050,3 +9050,39 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
     min-width: 760px;
   }
 }
+
+/* Read-only Tarana measurements */
+.tarana-results { padding: 1rem; }
+.tarana-details { overflow-wrap: anywhere; }
+.tarana-details h4, .tarana-details summary {
+  background: var(--bg-3);
+  color: var(--text-0);
+  margin: 0.8rem 0 0.45rem;
+  padding: 0.55rem;
+  font-weight: 650;
+}
+.tarana-details summary, .tarana-link { cursor: pointer; }
+.tarana-link { color: var(--text-0); font-weight: 650; overflow-wrap: anywhere; }
+.tarana-link:hover { text-decoration: underline; }
+.tarana-details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 0.32rem 0.75rem;
+  margin: 0;
+}
+.tarana-details dd { margin: 0; color: var(--text-0); }
+.tarana-table th:last-child { text-align: left; }
+.tarana-table .tarana-ap td { background: var(--bg-3); color: var(--text-0); }
+#taranaReport .interference-summary { padding: 0.8rem; margin-bottom: 0.7rem; }
+@container admin (max-width: 820px) {
+  .tarana-table tbody tr { grid-template-columns: minmax(0,1fr); }
+  .tarana-table td { display: grid; grid-template-columns: 9rem minmax(0,1fr); }
+  .tarana-table td::before { content: attr(data-label); font-weight: 650; }
+}
+.collector-editor { padding: 1rem; background: var(--bg-secondary); margin-bottom: 1rem; }
+.collector-actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.collector-actions label { display: inline-flex; align-items: center; gap: .35rem; }
+.collector-actions input[type=checkbox] { width: auto; margin: 0; }
+.collector-actions [role=status] { font-size: .875rem; overflow-wrap: anywhere; }
+.settings-layout[data-view="telemetryd"] { grid-template-columns: minmax(0, 1fr); }
+.collector-editor .credentials-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .8rem; margin-bottom: .8rem; }

@@ -2,6 +2,14 @@
 
 Device management and monitoring system for Ubiquiti Wave (60GHz, 5GHz/6GHz MLO), LTU, and airMAX (M/AC) wireless devices. Provides real-time visibility into device stats only available through the Ubiquiti HTTP API, with a focus on radio-specific metrics like per-chain signal levels. Includes a Zabbix bridge to retrieve these statistics since they are not available from the Ubiquiti device SNMP server.
 
+## Tarana through telemetryd
+
+In **Settings → Telemetryd**, choose **Add collector**, give it a unique name, enter its HTTP API base URL and bearer token, then choose **Save collector**. A trailing `/ui/` is accepted. Use HTTPS where available. HTTP exposes the token and readings in transit. The WaveControl process needs network access to each endpoint, including name resolution and trusted CA certificates inside any chroot.
+
+Administrators can add multiple collectors, disable one temporarily, replace or clear its token, or remove it. Edits take effect immediately. An empty token field preserves the saved token. When changing URLs, supply a replacement or explicitly clear the old token. WaveControl encrypts saved tokens with its existing data key and never returns them to the browser.
+
+Browse base nodes and remote nodes in Dashboard, the device tree and Map. Use **Quality → Tarana** for link measurements, open a node to inspect carrier and system details, or download the current fleet from **Reports → Tarana live**. These nodes are read-only. They do not participate in native polling, device jobs, alerts, firmware operations or saved report history.
+
 ## Screenshots
 
 These sample views use fictional rural Washington tower sites, customer stations, placeholder metrics, and documentation-only IP addresses. Map lines represent only known parent-AP-to-STA associations. Click any image to open the full-size PNG.

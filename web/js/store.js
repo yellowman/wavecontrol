@@ -3,6 +3,7 @@
 const listeners = []
 
 // Indexes for O(1) updates on large datasets (avoid O(n) array scans per WebSocket message)
+let telemetryById = new Map()
 let deviceByIp = new Map()   // ip_address -> device object (fallback only)
 let deviceById = new Map()   // id -> device object (preferred)
 let deviceByMac = new Map()  // mac (lowercase) -> device object (preferred when id missing)
@@ -74,7 +75,7 @@ export const RADIO_BAND_LABELS = {
 export const DASHBOARD_OPTIONS = {
   types: {
     airmax: 'airMAX', airfiber: 'airFiber', ltu: 'LTU', wave60: 'Wave 60',
-    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', other: 'Other'
+    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', tarana: 'Tarana', other: 'Other'
   },
   bands: { ...RADIO_BAND_LABELS, unknown: 'Unknown' }
 }
@@ -165,6 +166,7 @@ export function getLinkRadio(device) {
 }
 
 function detectDeviceType(device) {
+  if (device.telemetryd) return 'tarana'
   const product = String(device?.product || '').toLowerCase()
   const model = String(device?.model || '').toLowerCase()
   const platform = String(device?.platform || '').toLowerCase()
@@ -183,6 +185,13 @@ function detectDeviceType(device) {
 
 function getDeviceBands(device) {
   const set = new Set()
+  if (device.telemetryd) {
+    for (const radio of device.tarana_radios || []) {
+      const band = getRadioBandKey(radio)
+      if (band) set.add(band)
+    }
+    return set
+  }
   for (const radio of [device?.radio_60ghz, device?.radio_6ghz, getLinkRadio(device), device?.radio_ltu]) {
     const key = getRadioBandKey(radio)
     if (key) set.add(key)
@@ -266,6 +275,7 @@ let state = {
   user: null,
   settings: {},
   devices: [],
+  telemetry: { enabled: false, devices: [] },
   devicesVersion: 0, // Increments when devices array changes
   selectedDevice: null,
   bulkSelected: new Set(), // Persists across virtual row recycling/live updates
@@ -365,7 +375,12 @@ export function liveStatusPatch(stats, timestamp) {
 
 export const store = {
   get user() { return state.user },
+  // Native targets and collector nodes never share the mutation or polling indexes.
   get devices() { return state.devices },
+  get telemetry() { return state.telemetry },
+  get browseDevices() {
+    return state.telemetry.devices.length ? state.devices.concat(state.telemetry.devices) : state.devices
+  },
   get devicesVersion() { return state.devicesVersion },
   get selectedDevice() { return state.selectedDevice },
   get bulkSelectedDeviceIds() { return Array.from(state.bulkSelected) },
@@ -397,7 +412,7 @@ export const store = {
 
   // Fast lookup helpers (used by WebSocket handlers)
   getDeviceByIp(ip) { return deviceByIp.get(ip) },
-  getDeviceById(id) { return deviceById.get(id) },
+  getDeviceById(id) { return id < 0 ? telemetryById.get(id) : deviceById.get(id) },
   getDeviceByMac(mac) { return deviceByMac.get(String(mac || '').toLowerCase()) },
   statsTarget(id, mac, ip, previousMac) {
     const row = id ? this.getDeviceById(id) : undefined
@@ -413,6 +428,11 @@ export const store = {
   
   set(updates) {
     const next = { ...state, ...updates }
+    if (updates.user === null) next.telemetry = { enabled: false, devices: [] }
+    if (next.telemetry !== state.telemetry) {
+      telemetryById = new Map(next.telemetry.devices.map(d => [d.id, d]))
+      if (next.selectedDevice < 0 && !telemetryById.has(next.selectedDevice)) next.selectedDevice = null
+    }
     if (updates.user !== undefined) {
       next.hiddenRadioIds = loadHiddenRadioIds(next.user)
       next.reviewingHiddenRadios = false
@@ -453,7 +473,7 @@ export const store = {
       // Avoid keeping an invisible target checked for a later bulk operation.
       const matches = dashboardFilter()
       const inScope = id => {
-        const device = deviceById.get(id)
+        const device = this.getDeviceById(id)
         return device && state.filters[getStatus(device)] !== false && (!matches || matches(device))
       }
       if (state.selectedDevice && !inScope(state.selectedDevice)) state.selectedDevice = null
@@ -478,7 +498,7 @@ export const store = {
 
   setBulkSelected(id, selected) {
     const deviceID = Number(id)
-    if (!Number.isFinite(deviceID)) return
+    if (!Number.isSafeInteger(deviceID) || deviceID <= 0) return
     const bulkSelected = new Set(state.bulkSelected)
     if (selected) bulkSelected.add(deviceID)
     else bulkSelected.delete(deviceID)
@@ -575,12 +595,13 @@ export const store = {
   },
 
   getSTAs(apId) {
+    if (apId < 0) return getDashboardScopedDevices(state.telemetry.devices.filter(d => d.parent_id === apId))
     return getDashboardScopedDevices(this.getInventorySTAs(apId))
   },
 
   // Helper: Get filtered devices based on status filters
   get filteredDevices() {
-    const scoped = getDashboardScopedDevices(state.devices)
+    const scoped = getDashboardScopedDevices(this.browseDevices)
     return scoped.filter(d => {
       const status = getStatus(d)
       if (status === 'online' && !state.filters.online) return false
@@ -598,13 +619,13 @@ export const store = {
   get statusSummary() {
     const counts = { online: 0, offline: 0, unknown: 0 }
     const reasons = new Map()
-    for (const device of state.devices || []) {
+    for (const device of this.browseDevices) {
       const status = getStatus(device)
       if (status === 'online') counts.online++
       else if (status === 'offline') counts.offline++
       else {
         counts.unknown++
-        const label = statusReasons.get(device.status_reason ?? device.db_status_reason) ||
+        const label = (device.telemetryd && ('Tarana · ' + (device.collector_error || device.telemetryd.status))) || statusReasons.get(device.status_reason ?? device.db_status_reason) ||
           (status === 'upgrading' ? 'Upgrading' : 'No confirmed reading')
         reasons.set(label, (reasons.get(label) || 0) + 1)
       }

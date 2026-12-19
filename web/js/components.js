@@ -1,5 +1,6 @@
-import { interferenceLevel, interferenceThresholds } from './interference.js?v=1'
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=26'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=1'
+import { interferenceLevel, interferenceThresholds } from './interference.js?v=2'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=27'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
@@ -13,7 +14,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=26'
+} from './virtual-integration.js?v=27'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -80,6 +81,7 @@ function buildDashboardScopeFooter(visibleCount, totalCount) {
   const label = reviewing ? `Hidden radios · ${summary}` : summary
   return `<div class="dashboard-status-foot">
     <span title="${visible} visible, ${filtered} filtered out">${label}</span>
+    ${store.telemetry.problem ? `<span class="text-warning">${escapeHTML(store.telemetry.problem)}</span>` : ''}
     ${store.hiddenRadioCount ? hiddenRadiosButton() : ''}
   </div>`
 }
@@ -324,12 +326,12 @@ export function renderTree(filter = store.treeFilter) {
   if (!container) return
   
   const startTime = performance.now()
-  const isLargeDataset = store.devices.length > VIRTUAL_TABLE_THRESHOLD
+  const isLargeDataset = store.browseDevices.length > VIRTUAL_TABLE_THRESHOLD
   
   const { roots, children, ungrouped } = groupDashboardDevices(store.filteredDevices)
   const structured = store.structuredSort && ['dashboard', 'devices'].includes(store.currentPage)
   const compareStations = structured ? dashboardComparator(store) : null
-  const matches = d => (d.hostname || '').toLowerCase().includes(filter) || (d.ip_address || '').includes(filter)
+  const matches = d => (d.telemetryd && taranaMatches(d, filter)) || (d.hostname || '').toLowerCase().includes(filter) || (d.ip_address || '').includes(filter)
   roots.sort(compareDashboardNames)
   ungrouped.sort(compareStations || compareDashboardNames)
   const aps = roots.concat(ungrouped).filter(d => !filter || matches(d) || children.get(d.id)?.some(matches))
@@ -630,7 +632,7 @@ function renderDevicesRegular(container, sorted) {
             ${sorted.length === 0 ? `<tr><td class="empty-state">No devices found</td></tr>` : ''}
           </tbody>
         </table>
-        ${buildDashboardScopeFooter(sorted.length, store.devices.length)}
+        ${buildDashboardScopeFooter(sorted.length, store.browseDevices.length)}
       </div>
     </div>
   `
@@ -679,7 +681,7 @@ let virtualTableInstance = null
 function renderDevicesVirtual(container, sorted) {
   try {
     const header = renderDeviceHeader()
-    const footer = buildDashboardScopeFooter(sorted.length, store.devices.length)
+    const footer = buildDashboardScopeFooter(sorted.length, store.browseDevices.length)
     // Build or reuse virtual table
     if (!virtualTableInstance) {
       container.innerHTML = `
@@ -768,7 +770,7 @@ function renderDeviceHeader() {
       ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
       ${signalColumns.filter(col => cols[col.key]).map(col => {
         const direction = col.downlink ? 'Downlink (AP → STA)' : 'Uplink (STA → AP)'
-        const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz'
+        const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz or Tarana RN RX'
         return `<th class="cell-signal sortable" data-sort="${col.sort}" title="${direction} · ${band}" aria-label="${col.label}, ${direction}">${col.label}${sortIcon(col.sort)}</th>`
       }).join('')}
       ${cols.product ? `<th class="cell-product sortable" data-sort="product">Product${sortIcon('product')}</th>` : ''}
@@ -799,10 +801,10 @@ function renderSignalCells(device, cols) {
   for (const col of signalColumns) {
     if (!cols[col.key]) continue
     const signal = col.read(device)
-    const quality = signal ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
-    const band = col.band === '60ghz' ? '60 GHz Radio' : linkLabel
+    const quality = signal && !device.telemetryd ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
+    const band = device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
     const direction = col.downlink ? 'Downlink' : 'Uplink'
-    const value = signal ? signal + (col.chain ? '' : ' dBm') : '-'
+    const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) + (col.chain ? '' : ' dBm') : '-'
     const css = col.key === 'signal60' ? 'cell-signal-60' : col.key === 'signal5' ? 'cell-signal-5ghz' : ''
     cells += `<td class="cell-signal ${css} ${quality}" title="${direction} · ${band}">${value}</td>`
   }
@@ -810,6 +812,7 @@ function renderSignalCells(device, cols) {
 }
 
 function renderSignalHealth(device) {
+  if (device.telemetryd) return '<td class="cell-health">—</td>'
   const { signal, band, label } = preferredSignal(device)
   const title = signal ? `${label} · ${signal} dBm` : 'No signal reported'
   return `<td class="cell-health" title="${title}">${getSignalBars(signal, band)}</td>`
@@ -845,7 +848,7 @@ function renderDeviceRowContent(device, cols) {
   const escapedProduct = escapeHTML(device.product || device.model || '-')
   
   return `
-    <td class="cell-checkbox"><input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} /></td>
+    <td class="cell-checkbox">${device.telemetryd ? '' : `<input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} />`}</td>
     ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.statusExplanation(device))}"></span></td>` : ''}
     ${cols.name !== false ? `
       <td class="cell-name" title="${deviceName}">
@@ -868,6 +871,7 @@ function renderDeviceRowContent(device, cols) {
 }
 
 function renderDeviceActions(device, deviceName) {
+  if (device.telemetryd) return '<span title="Read only · telemetryd">Tarana</span>'
   if (store.reviewingHiddenRadios) {
     return `<button class="btn btn-xs btn-secondary btn-restore-radio" type="button" data-id="${device.id}"
       aria-label="Restore ${deviceName} to dashboard">Restore</button>`
@@ -1263,6 +1267,10 @@ function renderDirBadgeSolo(quality, badgeText, title) {
 }
 
 export function renderDirectionalCell(device) {
+  if (device?.telemetryd) {
+    const snr = value => Number.isFinite(value) ? value.toFixed(1) : '—'
+    return `<span title="Downlink / uplink SNR (dB)">${snr(device.dl_snr)} / ${snr(device.ul_snr)}</span>`
+  }
   if (!device) return '-'
 
   // AP summary
@@ -1424,9 +1432,38 @@ function renderDirectionalDetailSection(device) {
 }
 
 // Render device detail panel
+function renderTaranaPanel(panel, device) {
+  const previous = panel.querySelector('.tarana-metrics')
+  const sameNode = panel.querySelector('.tarana-details')?.dataset.id === String(device.id)
+  if (sameNode && panel._taranaRow === device) return
+  const scroll = sameNode ? panel.scrollTop : 0
+  panel._taranaRow = device
+  panel.innerHTML = taranaDetails(device, store.telemetry)
+  panel.querySelector('.tarana-details').dataset.id = device.id
+  const details = panel.querySelector('.tarana-metrics')
+  if (details) {
+    details.addEventListener('toggle', async () => {
+      if (!details.open || details.dataset.loaded) return
+      const list = details.querySelector('div')
+      list.textContent = 'Loading measurements…'
+      try {
+        const data = await api.get('/telemetryd/' + device.id)
+        list.innerHTML = measurementList(data)
+        details.dataset.loaded = 'true'
+        if (sameNode && previous?.open) panel.scrollTop = scroll
+      } catch {
+        list.textContent = 'Measurements unavailable. Reopen to retry.'
+      }
+    })
+    if (sameNode && previous?.open) details.open = true
+  }
+  panel.scrollTop = scroll
+}
+
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
-  
+  if (device.telemetryd) return renderTaranaPanel(panel, device)
+
   const linkRadio = getLinkRadio(device)
   const role = String(device.role || (!device.parent_id ? 'ap' : 'sta')).toLowerCase()
   const isAP = role === 'ap'

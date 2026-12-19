@@ -5517,3 +5517,20 @@ Windows packaging is implemented by `windows/build.ps1`. The optional `windows/W
 Windows is a supported WaveControl server host, not a monitored endpoint type. `GOOS=windows` builds must use `CGO_ENABLED=0` and include the same Ubiquiti poller, PostgreSQL storage, web UI, alert engine, and report implementation as Unix builds.
 
 The Windows executable runs in the foreground. It must not change to a user-profile directory implicitly. When no explicit `-workdir` is provided and a relative web root is used, it may prefer the executable directory if the current directory lacks `web/index.html`. Release packaging must include `wavecontrol.exe`, `web/`, `schema.sql`, migrations, run/environment examples, and writable firmware/backup directories. PowerShell launch scripts must pass explicit executable-relative `-workdir` and `-webroot` values.
+
+## telemetryd mapping
+
+Each enabled collector has one server-side poller. It requests `GET /v1/snapshot?metrics=true` every 30 seconds, with a 20 second timeout, no redirects and a 128 MiB decompressed limit. The authenticated fleet view at `/api/wavecontrol/telemetryd` combines independent in-memory snapshots. Append a negative node ID for allowlisted measurement paths, keys, values, receipt times and clock quality. Only administrators can use `/api/wavecontrol/collectors`. Only configuration changes write to `telemetryd_sources`.
+
+| Source | WaveControl |
+| --- | --- |
+| Collector ID, kind and node ID | Stable negative ID within this installation. Overlapping collectors show separate rows. |
+| `bns`, `rns`, `parent_bn_id`, `parent_candidates` | AP and station roles. Conflicting claims and missing parents leave the RN unassigned. |
+| `online_observed`, `offline_reported`, other states | Online, offline, unknown. Details include the original state and reason. |
+| Active streams, reported connections, fresh RNs and delta | Stream totals and BN reconciliation details |
+| Platform, backhaul address, installation and SLA paths | Model, serial, firmware, IP, coordinates, orientation, network and plan |
+| Keyed connection state | Downlink and uplink SNR, path loss, RF range, rate, latency |
+| Radio state keyed by radio ID | Frequency in MHz from kHz, channel width, RX, capacity, interference and loss. Dashboard station RX uses the weakest valid carrier. |
+| System, component, interface and radio leaves | CPU, memory, temperature, uptime and additional fields listed in `internal/telemetryd/paths.go`. Unspecified units retain collector values. |
+
+The newest sample for each path and resource wins. Live measurements require an online node and an age of at most 120 seconds. RN metrics from other parents are ignored. Inventory and installation fields can survive stale samples. Incomplete, out-of-time or failed snapshots mark that collector's cached nodes unknown and clear live measurements until recovery. A process restart discards the cache.

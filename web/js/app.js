@@ -1,6 +1,7 @@
+import { taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=1'
 import { api, auth, ws, sync } from './api.js?v=29'
-import { store, liveStatusPatch } from './store.js?v=26'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=1'
+import { store, liveStatusPatch } from './store.js?v=27'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=2'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
 import { preferredSignal } from './dashboard-sort.js?v=2'
@@ -8,10 +9,10 @@ import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=83'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=84'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=26'
+} from './virtual-integration.js?v=27'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -606,16 +607,19 @@ async function init() {
   try {
     // The server-side HttpOnly cookie is the sole source of session truth.
     const me = await api.me({ handleAuthFailure: false })
-    const [devices, settings] = await Promise.all([
+    const [devices, settings, telemetry] = await Promise.all([
       api.devices(),
-      api.get('/quality/thresholds').catch(() => ({}))
+      api.get('/quality/thresholds').catch(() => ({})),
+      api.get('/telemetryd').catch(() => null)
     ])
     store.set({
       user: me,
+      telemetry: { ...telemetry, devices: telemetry?.devices || [] },
       settings: settings || {},
       devices: Array.isArray(devices) ? devices : [],
       currentPage: 'dashboard'
     })
+    scheduleTelemetryRefresh(me)
     updateNavVisibility()
     updateCounts()
     renderTree()
@@ -641,6 +645,54 @@ async function init() {
   }
   updateAuthClass()
 }
+
+// Poll the WaveControl memory cache independently of native radio updates.
+let telemetryTimer
+function scheduleTelemetryRefresh(user, delay = 30000) {
+  clearTimeout(telemetryTimer)
+  telemetryTimer = setTimeout(async () => {
+    if (store.user !== user) return
+    let feed
+    try {
+      feed = await api.get('/telemetryd')
+    } catch {
+      // A timed-out browser request must not leave radios green indefinitely.
+      feed = { ...store.telemetry, problem: 'WaveControl telemetry unavailable', streams: 0,
+        devices: store.telemetry.devices.map(d => ({
+          id: d.id, parent_id: d.parent_id, hostname: d.hostname, platform: d.platform, product: d.product,
+          mac: d.mac, ip_address: d.ip_address, role: d.role, gps_lat: d.gps_lat, gps_lon: d.gps_lon,
+          collector: d.collector, collector_error: 'Telemetry unavailable', telemetryd: d.telemetryd, last_seen: d.last_seen, status: 'unknown', status_reason: 'Telemetry unavailable'
+        })) }
+    }
+    if (store.user !== user) return
+    scheduleTelemetryRefresh(user, feed.problem?.includes("Waiting for telemetryd") ? 3000 : 30000)
+    if (feed.revision === store.telemetry.revision && feed.enabled === store.telemetry.enabled && feed.problem === store.telemetry.problem) return
+    const previous = store.telemetry.devices
+    const devices = feed.devices || []
+    const changed = previous.length !== devices.length || devices.some((d,i) =>
+      ['id','parent_id','hostname','status'].some(k => d[k] !== previous[i][k]))
+    store.set({ telemetry: { ...feed, devices } })
+    if (changed) { renderTree(store.treeFilter); updateCounts() }
+    if (store.selectedDevice < 0) renderDeviceDetail(document.getElementById('detailPanel'), store.getDeviceById(store.selectedDevice))
+    if (['dashboard','devices'].includes(store.currentPage)) {
+      if (changed || store.dashboardFiltered) renderDevices(document.getElementById('app'))
+      else {
+        for (const d of devices) refreshDeviceTableRow(d.id)
+        scheduleDashboardOrderUpdate()
+      }
+    }
+    if (store.currentPage === 'associations' && window.assocCurrentTab === 'tarana') renderAssociationsContent()
+    if (store.currentPage === 'reports') renderTaranaReport()
+    if (store.currentPage === 'map') initMap(true)
+  }, delay)
+}
+
+document.addEventListener('click', event => {
+  const link = event.target.closest('[data-tarana-id]')
+  if (!link) return
+  const id = Number(link.dataset.taranaId)
+  if (id < 0 && store.getDeviceById(id)?.telemetryd) window.selectDevice(id)
+}, true)
 
 // Refresh device list from API
 async function refreshDevices() {
@@ -701,7 +753,7 @@ async function reconcileSelectedDevice(force = false) {
   const detailPanel = document.getElementById('detailPanel')
   if (!detailPanel || detailPanel.classList.contains('hidden')) return
   const selectedId = store.selectedDevice
-  if (!selectedId) return
+  if (!selectedId || selectedId < 0) return
 
   const lastForDevice = deviceRealtimeAt.get(selectedId) || 0
   if (!force && lastForDevice && (Date.now() - lastForDevice) < SELECTED_DEVICE_SYNC_MS) return
@@ -3512,7 +3564,7 @@ function renderFirmwarePage(container) {
 // Keep navigation and the shared save action in view on long forms.
 // Sections with independent save buttons keep their own handlers.
 const SETTINGS_GROUPS = [
-  ['all', 'All'], ['devices', 'Devices'], ['access', 'Users & TLS'],
+  ['all', 'All'], ['devices', 'Devices'], ['telemetryd', 'Telemetryd'], ['access', 'Users & TLS'],
   ['network', 'Sites & IPs'], ['monitoring', 'Alerts & reports'], ['server', 'Server']
 ]
 
@@ -3526,6 +3578,7 @@ function setupSettingsToolbar(content, initialGroup) {
   // Keep all inputs mounted. Users often edit several groups before saving.
   function selectGroup(group) {
     layout.dataset.view = group
+    toolbar.querySelector("#saveSettings").hidden = group === "telemetryd"
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.settingsView === group))
     for (const section of sections) {
       section.classList.toggle('hidden', group !== 'all' && section.dataset.settingsGroup !== group)
@@ -3601,6 +3654,11 @@ async function renderSettingsPage(container, group = 'all') {
       </div>
       <div class="settings-layout">
         <div class="settings-main">
+          <div class="settings-section" data-settings-group="telemetryd" data-save-separately>
+            <h4>Telemetryd collectors</h4>
+            <p class="settings-note">Read-only Tarana inventory and live measurements. Use HTTPS where possible. HTTP sends the token unencrypted. Changing the URL requires a new token or clearing the saved one.</p>
+            <div id="collectors">Loading…</div>
+          </div>
           <div class="settings-section" data-settings-group="devices">
             <h4>AP Credentials</h4>
             <p class="settings-note">WaveControl tries these in order when adding or polling an AP.</p>
@@ -3886,6 +3944,7 @@ async function renderSettingsPage(container, group = 'all') {
     const revealSection = setupSettingsToolbar(content, group)
     content.querySelector('#manageAlertRules').addEventListener('click', () => navigateToPage('alerts', 'rules'))
     // Load dynamic config sections
+    loadCollectors()
     loadPollerSettings()
     loadBulkOpsSettings()
     loadTLSSettings()
@@ -4038,6 +4097,92 @@ async function renderSettingsPage(container, group = 'all') {
 }
 
 // Load poller settings section
+async function loadCollectors() {
+  const panel = document.getElementById('collectors')
+  if (!panel) return
+  try {
+    const sources = await api.get('/collectors')
+    if (!panel.isConnected) return
+    panel.innerHTML = '<div class="collector-list"></div><button type="button" class="btn btn-secondary" id="addCollector">Add collector</button>'
+    const list = panel.querySelector('.collector-list')
+    const updates = new Map()
+    function editor(source, replace) {
+      const form = document.createElement('form')
+      form.className = 'collector-editor'
+      form.innerHTML = `<div class="credentials-grid">
+        <label class="form-group">Name<input name="label" required maxlength="100" value="${escapeAttr(source.name || '')}" placeholder="North network"></label>
+        <label class="form-group">Server URL<input name="endpoint" required type="url" placeholder="https://collector.example.org" value="${escapeAttr(source.endpoint || '')}"></label>
+        <label class="form-group">API token<input name="secret" type="password" autocomplete="new-password" placeholder="${source.has_token ? 'Saved · leave blank to keep' : 'Optional'}"></label>
+      </div>
+      <div class="collector-actions">
+        <label><input type="checkbox" name="enabled" ${source.enabled ? 'checked' : ''}> Enabled</label>
+        ${source.has_token ? '<label><input type="checkbox" name="clear"> Clear saved token</label>' : ''}
+        <button type="submit" class="btn btn-primary">Save collector</button>
+        <button type="button" class="btn btn-secondary">${source.id ? 'Remove' : 'Cancel'}</button>
+        <span role="status"></span>
+      </div>`
+      const status = form.querySelector('[role=status]')
+      function show(s) {
+        status.textContent = !s.enabled ? 'Disabled' : s.problem || (s.updated && !s.updated.startsWith('0001')
+          ? `${s.nodes} nodes · ${new Date(s.updated).toLocaleTimeString()}` : s.id ? 'Connecting…' : '')
+        status.classList.toggle('text-warning', Boolean(s.problem))
+      }
+      show(source)
+      const path = '/collectors/' + source.id
+      async function change(save) {
+        const buttons = form.querySelectorAll('button')
+        buttons.forEach(b => b.disabled = true)
+        try {
+          const result = await save()
+          updates.delete(source.id)
+          if (result.id) editor(result, form)
+          else form.remove()
+          if (!source.id) panel.querySelector('#addCollector').hidden = false
+          setTimeout(checkOnce, 3000)
+          scheduleTelemetryRefresh(store.user, 0)
+        } catch (error) {
+          status.textContent = error.message
+          buttons.forEach(b => b.disabled = false)
+        }
+      }
+      form.onsubmit = event => {
+        event.preventDefault()
+        const fields = new FormData(form)
+        const payload = { name: fields.get('label'), endpoint: fields.get('endpoint'), token: fields.get('secret'),
+          enabled: fields.has('enabled'), clear: fields.has('clear') }
+        change(() => source.id ? api.patch(path, payload) : api.post('/collectors', payload))
+      }
+      form.querySelector('[type=button]').onclick = () => {
+        if (!source.id) { form.remove(); panel.querySelector('#addCollector').hidden = false; return }
+        if (confirm(`Remove ${source.name} and its saved token from WaveControl?`)) change(() => api.delete(path))
+      }
+      if (replace) replace.replaceWith(form)
+      else list.append(form)
+      if (source.id) updates.set(source.id, show)
+    }
+    for (const source of sources) editor(source)
+    panel.querySelector('#addCollector').onclick = event => {
+      event.currentTarget.hidden = true
+      editor({ enabled: true })
+      list.lastElementChild.querySelector('input').focus()
+    }
+    async function checkOnce() {
+      if (!list.isConnected || !updates.size) return
+      try {
+        const current = await api.get('/collectors')
+        for (const s of current) updates.get(s.id)?.(s)
+        if (current.some(s => s.enabled && !s.problem) && store.telemetry.problem) scheduleTelemetryRefresh(store.user, 0)
+      } catch { return }
+    }
+    async function check() {
+      if (!list.isConnected) return
+      await checkOnce()
+      setTimeout(check, 30000)
+    }
+    setTimeout(check, 30000)
+  } catch (error) { panel.textContent = error.message }
+}
+
 async function loadPollerSettings() {
   const container = document.getElementById('pollerSettings')
   if (!container) return
@@ -5426,18 +5571,18 @@ function setMapFilter(mode) {
 
 function getMapFilteredDevices() {
   const filter = (store.treeFilter || '').trim().toLowerCase()
-  const devices = Array.isArray(store.devices) ? store.devices : []
+  const devices = store.browseDevices
   const directMatches = new Set()
   if (filter) {
     devices.forEach(d => {
-      const matches = (d.hostname || '').toLowerCase().includes(filter) ||
+      const matches = (d.telemetryd && taranaMatches(d, filter)) || (d.hostname || '').toLowerCase().includes(filter) ||
                       (d.ip_address || '').toLowerCase().includes(filter) ||
                       (d.site_name || '').toLowerCase().includes(filter)
       if (matches) directMatches.add(d.id)
     })
   }
   return devices.filter(d => {
-    const isAP = !d.parent_id
+    const isAP = d.telemetryd ? d.role === 'ap' : !d.parent_id
     if (mapFilterMode === 'aps' && !isAP) return false
     if (mapFilterMode === 'stas' && isAP) return false
     const status = store.getStatus(d)
@@ -5478,7 +5623,7 @@ function mapDeviceStatus(device) {
   return { label: status === 'upgrading' ? 'Upgrading' : 'Unknown', color: '#ffcc00' }
 }
 
-function initMap() {
+function initMap(refresh = false) {
   const container = document.getElementById('mapContainer')
   if (!container) {
     console.error('Map: container not found')
@@ -5490,19 +5635,21 @@ function initMap() {
     return
   }
   
-  // Destroy existing map
-  if (mapInstance) {
+  const filter = store.treeFilter || ''
+  const filteredDevices = getMapFilteredDevices()
+  const reuse = refresh && mapInstance && filteredDevices.some(d => d.gps_lat && d.gps_lon)
+  const opened = reuse && Array.from(mapMarkerByDeviceID).find(([, marker]) => marker.isPopupOpen())?.[0]
+  if (reuse) {
+    mapInstance.removeLayer(mapMarkersLayer)
+    mapInstance.removeLayer(mapLinksLayer)
+  } else if (mapInstance) {
     mapInstance.remove()
     mapInstance = null
     mapLinksLayer = null
     mapMarkersLayer = null
   }
   mapMarkerByDeviceID.clear()
-  
-  const filter = store.treeFilter || ''
-  const filteredDevices = getMapFilteredDevices()
-  
-  console.log('Map: filtered devices =', filteredDevices.length, 'of', store.devices.length)
+  window._mapFilteredDevices = filteredDevices
   
   if (filteredDevices.length === 0) {
     container.innerHTML = `
@@ -5514,8 +5661,6 @@ function initMap() {
     return
   }
   
-  // Store filtered devices for export
-  window._mapFilteredDevices = filteredDevices
   
   // Create map centered on first device with GPS or default
   const devicesWithGPS = filteredDevices.filter(d => d.gps_lat && d.gps_lon)
@@ -5535,21 +5680,23 @@ function initMap() {
   const center = [devicesWithGPS[0].gps_lat, devicesWithGPS[0].gps_lon]
   
   try {
-    mapInstance = L.map('mapContainer').setView(center, 10)
+    if (!reuse) {
+      container.replaceChildren()
+      mapInstance = L.map('mapContainer').setView(center, 10)
 
-    // Keep marker dots scaled relative to zoom level (smaller when zoomed out).
-    mapInstance.on('zoom', updateMapMarkerSizing)
-    mapInstance.on('zoomend', updateMapMarkerSizing)
-    updateMapMarkerSizing()
-    
-    // Use Leaflet's standard OpenStreetMap raster endpoint. Keep the tile
-    // layer separate so dark-theme styling never alters markers or AP-to-STA links.
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      className: 'wavecontrol-map-tiles',
-      maxZoom: 19
-    }).addTo(mapInstance)
-    
+      // Keep marker dots scaled relative to zoom level (smaller when zoomed out).
+      mapInstance.on('zoom', updateMapMarkerSizing)
+      mapInstance.on('zoomend', updateMapMarkerSizing)
+      updateMapMarkerSizing()
+
+      // Use Leaflet's standard OpenStreetMap raster endpoint. Keep the tile
+      // layer separate so dark-theme styling never alters markers or AP-to-STA links.
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        className: 'wavecontrol-map-tiles',
+        maxZoom: 19
+      }).addTo(mapInstance)
+    }
     // Create layer groups
     mapMarkersLayer = L.layerGroup().addTo(mapInstance)
     mapLinksLayer = L.layerGroup().addTo(mapInstance)
@@ -5578,8 +5725,9 @@ function initMap() {
         .addTo(mapMarkersLayer)
         .bindPopup(`
           <strong>${escapeHTML(device.hostname || device.ip_address)}</strong> · ${label}<br>
-          ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}IP: ${escapeHTML(device.ip_address)}<br>
-          ${reading.label} · ${reading.signal ? `${reading.signal} dBm` : 'N/A'}
+          ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}${device.ip_address ? 'IP: ' + escapeHTML(device.ip_address) + '<br>' : ''}
+          ${device.telemetryd ? `<button type="button" data-tarana-id="${device.id}">View Tarana details</button><br>` : ''}
+          ${device.telemetryd ? escapeHTML(device.collector) : reading.label} · ${reading.signal ? `${Number(reading.signal).toFixed(1)} dBm` : 'N/A'}
         `)
       
       markers.push(marker)
@@ -5587,7 +5735,7 @@ function initMap() {
       if (!device.parent_id) apMarkers[device.id] = marker
     })
     
-    console.log('Map: markers added =', markers.length)
+    if (opened) mapMarkerByDeviceID.get(opened)?.openPopup()
     
     // Draw links between APs and STAs (into links layer) - only for filtered devices
     filteredDevices.forEach(device => {
@@ -5602,7 +5750,7 @@ function initMap() {
       const parentLatLng = parentMarker.getLatLng()
       const { signal, band, quality: serverQuality } = preferredSignal(device)
       const quality = serverQuality || getSignalQuality(signal || -70, band)
-      const color = quality === 'excellent' || quality === 'good' ? '#00c853' : quality === 'fair' ? '#ffc107' : '#f44336'
+      const color = device.telemetryd ? mapDeviceStatus(device).color : quality === 'excellent' || quality === 'good' ? '#00c853' : quality === 'fair' ? '#ffc107' : '#f44336'
       
       L.polyline(
         [[parentLatLng.lat, parentLatLng.lng], [device.gps_lat, device.gps_lon]],
@@ -5617,22 +5765,22 @@ function initMap() {
     }
     
     // Center all button
-    document.getElementById('mapCenterAll')?.addEventListener('click', () => {
+    document.getElementById('mapCenterAll').onclick = () => {
       if (markers.length > 0) {
         const group = L.featureGroup(markers)
         mapInstance.fitBounds(group.getBounds().pad(0.1))
       }
-    })
+    }
     
     // Toggle links - just show/hide the layer, don't reinit
-    document.getElementById('mapShowLinks')?.addEventListener('change', (e) => {
+    document.getElementById('mapShowLinks').onchange = (e) => {
       if (!mapInstance || !mapLinksLayer) return
       if (e.target.checked) {
         mapLinksLayer.addTo(mapInstance)
       } else {
         mapInstance.removeLayer(mapLinksLayer)
       }
-    })
+    }
     
     // Force resize after a moment
     setTimeout(() => {
@@ -5640,7 +5788,7 @@ function initMap() {
     }, 200)
     
     // KMZ Export button handlers
-    document.getElementById('mapExportKMZ')?.addEventListener('click', () => exportMapKMZ())
+    document.getElementById('mapExportKMZ').onclick = exportMapKMZ
     
   } catch (e) {
     console.error('Map error:', e)
@@ -5803,6 +5951,7 @@ function renderAssociationsPage(container) {
           <button class="assoc-tab ${currentTab === 'modulation' ? 'active' : ''}" data-tab="modulation">Modulation Rates</button>
           <button class="assoc-tab ${currentTab === 'issues' ? 'active' : ''}" data-tab="issues">Issues Queue</button>
           <button class="assoc-tab ${currentTab === 'interference' ? 'active' : ''}" data-tab="interference">Interference <span id="interferenceCount"></span></button>
+          ${store.telemetry.enabled ? `<button class="assoc-tab ${currentTab === 'tarana' ? 'active' : ''}" data-tab="tarana">Tarana</button>` : ''}
           <div class="assoc-tabs-spacer"></div>
           <button class="assoc-tab ${currentTab === 'mismatches' ? 'active' : ''}" data-tab="mismatches">Mismatches</button>
         </div>
@@ -6687,10 +6836,10 @@ function renderAssociationsContent() {
   const searchEl = document.getElementById('assocSearch')
   const sortSel = document.getElementById('assocSort')
 
-  if (siteSel) siteSel.hidden = currentTab === 'mismatches'
+  if (siteSel) siteSel.hidden = ['mismatches','tarana'].includes(currentTab)
   if (sortSel) sortSel.hidden = !['signal', 'modulation'].includes(currentTab)
   const interferenceCount = document.getElementById('interferenceCount')
-  interferenceCount.hidden = currentTab === 'mismatches'
+  interferenceCount.hidden = ['mismatches','tarana'].includes(currentTab)
 
   const siteFilter = siteSel?.value || ''
   const filter = (searchEl?.value || '').toLowerCase()
@@ -6700,6 +6849,13 @@ function renderAssociationsContent() {
   tabContent.closest('.page-associations').classList.toggle('show-mismatches', mismatches)
   searchEl.placeholder = mismatches ? 'Search name, IP, MAC or SSID' : 'Search...'
   searchEl.setAttribute('aria-label', mismatches ? 'Search mismatches by name, IP, MAC or SSID' : 'Search access points and stations')
+  if (currentTab === 'tarana') {
+    searchEl.placeholder = 'Search nodes or carriers'
+    searchEl.setAttribute('aria-label', 'Search Tarana nodes or carriers')
+    summaryEl.innerHTML = taranaSummary(store.telemetry)
+    tabContent.innerHTML = `<div class="admin-content tarana-results">${taranaTable(store.telemetry.devices, filter)}</div>`
+    return
+  }
   if (mismatches) {
     renderMismatchesTab(tabContent, summaryEl, filter)
     return
@@ -9646,6 +9802,12 @@ function reportSiteSummaryTable(rows, options = {}) {
   return reportTableWrap(table)
 }
 
+function renderTaranaReport() {
+  const target = document.getElementById('taranaReport')
+  if (!target) return
+  target.innerHTML = taranaSummary(store.telemetry) + taranaTable(store.telemetry.devices, '', false)
+}
+
 function renderReportsPage(container) {
   reportPageState.compareMode = false
   reportPageState.selectedIds.clear()
@@ -9656,11 +9818,16 @@ function renderReportsPage(container) {
         <h3>Reports</h3>
         <nav class="section-menu" aria-label="Report sections">
           <button type="button" data-admin-view="history">Saved reports</button>
+          ${store.telemetry.enabled ? '<button type="button" data-admin-view="tarana">Tarana live</button>' : ''}
           <button type="button" data-admin-view="compare" id="btnToggleCompare">Compare</button>
           ${canEdit ? '<button type="button" data-admin-view="create">New report</button>' : ''}
         </nav>
         <button type="button" class="btn btn-primary hidden" data-admin-panel="compare" id="btnCompareSelected" disabled>Compare selected</button>
       </div>
+      ${store.telemetry.enabled ? `<section class="admin-content hidden" data-admin-panel="tarana">
+        <div class="admin-subhead"><h4>Tarana fleet</h4><button type="button" class="btn btn-secondary" id="taranaExport">Download JSON</button></div>
+        <div id="taranaReport"></div>
+      </section>` : ''}
       <section class="admin-content" data-admin-panel="history compare">
         <div class="admin-subhead">
           <h4>Report history <small id="reportHistoryCount" role="status">Loading…</small></h4>
@@ -9717,10 +9884,13 @@ function renderReportsPage(container) {
 
   const page = container.querySelector('.page-reports')
   const selectView = setupAdminViews(page, (view, previous) => {
+    if (view === 'tarana') renderTaranaReport()
     reportPageState.compareMode = view === 'compare'
     reportPageState.selectedIds.clear()
     if (previous && view !== 'create') renderReportsHistory()
   })
+  page.querySelector('#taranaExport')?.addEventListener('click', () =>
+    downloadFile(JSON.stringify(store.telemetry, null, 2), 'tarana-fleet.json', 'application/json'))
   updateReportSelectionUI(reportPageState.selectedType)
   setReportGenerationBusy(reportPageState.loading)
 
@@ -10929,6 +11099,7 @@ let currentMatchIndex = -1
 let hiddenSearchMatchCount = 0
 
 function deviceMatchesHeaderSearch(device, query) {
+  if (device.telemetryd) return taranaMatches(device, query)
   const hostname = (device.hostname || '').toLowerCase()
   const ip = (device.ip_address || '').toLowerCase()
   const mac = (device.mac || '').toLowerCase()
@@ -10971,7 +11142,7 @@ function performSearch() {
         searchMatches.push({ type: 'device', id: d.id, device: d })
       }
     })
-    store.devices.forEach(d => {
+    store.browseDevices.forEach(d => {
       if (!candidateIds.has(d.id) && deviceMatchesHeaderSearch(d, query)) {
         hiddenSearchMatchCount++
       }
@@ -11694,7 +11865,7 @@ window.editDeviceAlertNotes = async function(deviceId) {
 }
 
 window.selectDevice = function(deviceId) {
-  const device = store.devices.find(d => d.id === deviceId)
+  const device = store.getDeviceById(deviceId)
   if (!device) return
   
   // If it's a STA and we're not on the right page, switch to dashboard
@@ -12066,7 +12237,7 @@ function clearContextTarget() {
 
 document.addEventListener('contextmenu', e => {
   const row = e.target.closest('tr[data-id]')
-  if (!row || !contextMenu) return
+  if (!row || !contextMenu || Number(row.dataset.id) < 0) return
   
   // Don't show context menu on drilldown page
   if (store.currentPage === 'drilldown') return

@@ -1,3 +1,4 @@
+import { taranaMatches } from './tarana.js?v=1'
 // =============================================================================
 // Virtual Table Integration for WaveControl
 // =============================================================================
@@ -10,7 +11,7 @@
 //
 
 export { VirtualTable, placeRows } from './virtual-table.js?v=12'
-import { store } from './store.js?v=26'
+import { store } from './store.js?v=27'
 import { sortDashboardDevices } from './dashboard-sort.js?v=2'
 
 // =============================================================================
@@ -25,7 +26,7 @@ export const VIRTUAL_THRESHOLD = 500
 // =============================================================================
 
 export function shouldUseVirtualTable() {
-  const count = store.devices?.length || 0
+  const count = store.browseDevices.length || 0
   return count > VIRTUAL_THRESHOLD
 }
 
@@ -184,7 +185,8 @@ export function getSortedFilteredDevices() {
     filtered = []
     for (let i = 0; i < devices.length; i++) {
       const d = devices[i]
-      if ((d.hostname && d.hostname.toLowerCase().indexOf(query) !== -1) ||
+      if ((d.telemetryd && taranaMatches(d, query)) ||
+          (d.hostname && d.hostname.toLowerCase().indexOf(query) !== -1) ||
           (d.ip_address && d.ip_address.toLowerCase().indexOf(query) !== -1) ||
           (d.product && d.product.toLowerCase().indexOf(query) !== -1) ||
           (d.mac && d.mac.toLowerCase().indexOf(query) !== -1) ||
