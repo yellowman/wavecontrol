@@ -17,18 +17,17 @@ import (
 )
 
 type collector struct {
-	OperatorID string    `json:"operator_id"`
-	ID         int       `json:"id"`
-	Name       string    `json:"name"`
-	Endpoint   string    `json:"endpoint"`
-	Enabled    bool      `json:"enabled"`
-	HasToken   bool      `json:"has_token"`
-	Problem    string    `json:"problem,omitempty"`
-	Updated    time.Time `json:"updated"`
-	Nodes      int       `json:"nodes"`
-	cipher     string
-	feed       *telemetryd.Feed
-	cancel     context.CancelFunc
+	ID       int       `json:"id"`
+	Name     string    `json:"name"`
+	Endpoint string    `json:"endpoint"`
+	Enabled  bool      `json:"enabled"`
+	HasToken bool      `json:"has_token"`
+	Problem  string    `json:"problem,omitempty"`
+	Updated  time.Time `json:"updated"`
+	Nodes    int       `json:"nodes"`
+	cipher   string
+	feed     *telemetryd.Feed
+	cancel   context.CancelFunc
 }
 
 type collectors struct {
@@ -41,14 +40,14 @@ type collectors struct {
 
 func newCollectors(ctx context.Context, db *sql.DB, keys *secrets.Manager) (*collectors, error) {
 	c := &collectors{ctx: ctx, db: db, keys: keys}
-	rows, err := db.QueryContext(ctx, `SELECT id,name,endpoint,enabled,token,operator_id FROM telemetryd_sources ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT id,name,endpoint,enabled,token FROM telemetryd_sources ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s collector
-		if err := rows.Scan(&s.ID, &s.Name, &s.Endpoint, &s.Enabled, &s.cipher, &s.OperatorID); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Endpoint, &s.Enabled, &s.cipher); err != nil {
 			return nil, err
 		}
 		c.sources = append(c.sources, s)
@@ -103,13 +102,9 @@ func (c *collectors) View() telemetryd.View {
 		if v.Updated.After(out.Updated) {
 			out.Updated = v.Updated
 		}
-		out.Revision += fmt.Sprintf("%d/%d/%s,", s.ID, v.Updated.UnixNano(), s.OperatorID)
+		out.Revision += fmt.Sprintf("%d/%d,", s.ID, v.Updated.UnixNano())
 		for _, d := range v.Devices {
 			d.CollectorError = v.Problem
-			if d.OperatorID == "" && s.OperatorID != "" {
-				d.OperatorID = s.OperatorID
-				d.OperatorFallback = true
-			}
 			out.Devices = append(out.Devices, d)
 		}
 	}
@@ -139,12 +134,11 @@ func (c *collectors) handler(a *API) http.HandlerFunc {
 			return
 		}
 		var req struct {
-			OperatorID *string `json:"operator_id"`
-			Name       string  `json:"name"`
-			Endpoint   string  `json:"endpoint"`
-			Enabled    bool    `json:"enabled"`
-			Token      string  `json:"token"`
-			Clear      bool    `json:"clear"`
+			Name     string `json:"name"`
+			Endpoint string `json:"endpoint"`
+			Enabled  bool   `json:"enabled"`
+			Token    string `json:"token"`
+			Clear    bool   `json:"clear"`
 		}
 		if r.Method != http.MethodDelete {
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
@@ -197,15 +191,6 @@ func (c *collectors) handler(a *API) http.HandlerFunc {
 			return
 		}
 		s.Endpoint = base
-		if req.OperatorID != nil {
-			s.OperatorID = strings.TrimSpace(*req.OperatorID)
-			if s.OperatorID != "" && !telemetryd.ValidOperatorID(s.OperatorID) {
-				http.Error(w, "Operator ID must contain only digits (up to 32)", 400)
-				return
-			}
-		} else if old.Endpoint == base {
-			s.OperatorID = old.OperatorID
-		}
 		if req.Clear {
 			s.cipher = ""
 		} else if token != "" {
@@ -219,9 +204,9 @@ func (c *collectors) handler(a *API) http.HandlerFunc {
 			return
 		}
 		if idx < 0 {
-			err = c.db.QueryRowContext(ctx, `INSERT INTO telemetryd_sources(name,endpoint,enabled,token,operator_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, s.Name, s.Endpoint, s.Enabled, s.cipher, s.OperatorID).Scan(&s.ID)
+			err = c.db.QueryRowContext(ctx, `INSERT INTO telemetryd_sources(name,endpoint,enabled,token) VALUES($1,$2,$3,$4) RETURNING id`, s.Name, s.Endpoint, s.Enabled, s.cipher).Scan(&s.ID)
 		} else {
-			_, err = c.db.ExecContext(ctx, `UPDATE telemetryd_sources SET name=$1,endpoint=$2,enabled=$3,token=$4,operator_id=$5 WHERE id=$6`, s.Name, s.Endpoint, s.Enabled, s.cipher, s.OperatorID, s.ID)
+			_, err = c.db.ExecContext(ctx, `UPDATE telemetryd_sources SET name=$1,endpoint=$2,enabled=$3,token=$4 WHERE id=$5`, s.Name, s.Endpoint, s.Enabled, s.cipher, s.ID)
 		}
 		if err != nil {
 			http.Error(w, "Cannot save collector. Check for duplicate names or URLs.", 409)

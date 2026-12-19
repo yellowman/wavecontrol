@@ -30,8 +30,7 @@ test('color code occupies the network column once, including zero',()=>{
     assert.deepEqual(data.features,['30 dBm'])
   }
   assert.equal(externalData({platform:'cambium'}).ssid,'')
-  assert.equal(externalData({telemetryd:{},network_id:'1.2.3'}).ssid,'')
-  assert.equal(externalData({telemetryd:{},network_id:'1.2.3',operator_id:'0123'}).ssid,'0123')
+  assert.equal(externalData({telemetryd:{},network_id:'1.2.3'}).ssid,'1.2.3')
 })
 
 test('Cambium uses common fixed frame and receiving sync values',()=>{

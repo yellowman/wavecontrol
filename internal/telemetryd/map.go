@@ -97,22 +97,15 @@ type Reading struct {
 	RX     *float64 `json:"remote_signal,omitempty"`
 	Radios []Radio  `json:"tarana_radios,omitempty"`
 }
-
-func ValidOperatorID(value string) bool {
-	return len(value) > 0 && len(value) <= 32 && strings.Trim(value, "0123456789") == ""
-}
-
 type Device struct {
-	OperatorID       string   `json:"operator_id,omitempty"`
-	OperatorFallback bool     `json:"operator_fallback,omitempty"`
-	Part             string   `json:"part_number,omitempty"`
-	Collector        string   `json:"collector"`
-	CollectorError   string   `json:"collector_error,omitempty"`
-	SLA              string   `json:"sla,omitempty"`
-	Network          string   `json:"network_id,omitempty"`
-	Azimuth          *float64 `json:"azimuth,omitempty"`
-	Tilt             *float64 `json:"tilt,omitempty"`
-	Height           *float64 `json:"height_agl,omitempty"`
+	Part           string   `json:"part_number,omitempty"`
+	Collector      string   `json:"collector"`
+	CollectorError string   `json:"collector_error,omitempty"`
+	SLA            string   `json:"sla,omitempty"`
+	Network        string   `json:"network_id,omitempty"`
+	Azimuth        *float64 `json:"azimuth,omitempty"`
+	Tilt           *float64 `json:"tilt,omitempty"`
+	Height         *float64 `json:"height_agl,omitempty"`
 
 	ID       int64    `json:"id"`
 	Parent   int64    `json:"parent_id,omitempty"`
@@ -252,10 +245,6 @@ func (d *Device) mapMetrics(metrics []metric) {
 			d.Serial = m.Text
 		case "/sla/state/name", "/state/sla-profile":
 			d.SLA = m.Text
-		case "/radios/global/state/operator-id":
-			if ValidOperatorID(m.Text) {
-				d.OperatorID = m.Text
-			}
 		case "/radios/global/state/network-id", "/radios/global/state/preferred-network-id":
 			d.Network = m.Text
 		case "/interfaces/interface/subinterfaces/subinterface/ipv4/addresses/address/state/prefix-length":

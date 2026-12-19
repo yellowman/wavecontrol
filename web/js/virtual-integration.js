@@ -1,4 +1,4 @@
-import { taranaMatches } from './tarana.js?v=8'
+import { taranaMatches } from './tarana.js?v=9'
 // =============================================================================
 // Virtual Table Integration for WaveControl
 // =============================================================================

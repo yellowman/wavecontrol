@@ -1,7 +1,7 @@
 import {dashboardBudget,linkBudget} from './path-loss.js?v=4'
 import {lossText,lossSection,fmt} from './radio-display.js?v=4'
 import { pmpDetails } from './cambium.js?v=6'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=8'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=9'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
 import { api } from './api.js?v=29'
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=35'
+} from './virtual-integration.js?v=36'
 
 
 async function requestConfirmation(message, options = {}) {
