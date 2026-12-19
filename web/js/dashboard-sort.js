@@ -1,4 +1,4 @@
-import {dashboardBudget} from './path-loss.js?v=1'
+import {dashboardBudget} from './path-loss.js?v=2'
 // Both table renderers and both sort modes use these same readings. Always
 // prefer combined signal values calculated by the server when available.
 export function dashboardName(d) {
@@ -216,8 +216,10 @@ export function dashboardComparator(state) {
   const direction = sortDirection === 'desc' ? -1 : 1
   const values = new Map()
   function key(device) {
-    if (!values.has(device)) values.set(device, sortColumn === 'excessLoss'
-      ? dashboardBudget(device,state)?.excess ?? null : valueFor(device, sortColumn))
+    if (!values.has(device)) {
+      const field = sortColumn === 'fspl' ? 'expected' : sortColumn === 'excessLoss' ? 'excess' : null
+      values.set(device,field ? dashboardBudget(device,state)?.[field] ?? null : valueFor(device,sortColumn))
+    }
     return values.get(device)
   }
   return (a, b) => compareValues(key(a), key(b), sortColumn, direction) || compareDashboardNames(a, b)

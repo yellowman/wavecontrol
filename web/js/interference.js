@@ -1,4 +1,4 @@
-import { getRadioBandKey, RADIO_BAND_LABELS, store } from './store.js?v=29'
+import { getRadioBandKey, RADIO_BAND_LABELS, store } from './store.js?v=30'
 
 export const DEFAULT_INTERFERENCE_THRESHOLDS = { warning: 10, critical: 25 }
 

@@ -18,7 +18,7 @@ test('P.525 uses metres and MHz and preserves negative and zero excess',()=>{
   assert.deepEqual(sortDashboardDevices([{},rn,far],{sortColumn:'excessLoss',sortDirection:'asc'}),[far,rn,{}])
   const view = taranaDetails(rn,{})
   assert.doesNotMatch(view,/<test>/)
-  assert.ok(view.indexOf('Free space')<view.indexOf('max INR'))
+  assert.ok(view.indexOf('Modeled FSPL')<view.indexOf('max INR'))
 })
 test('match DL EIRP to fixed STA gain, same frequency and band only',()=>{
   const ap={id:1,status:'online',model:'Wave-AP',radio_60ghz:{tx_power:20,tx_power_eirp:44,frequency:68040}}
@@ -32,11 +32,27 @@ test('match DL EIRP to fixed STA gain, same frequency and band only',()=>{
   assert.equal(linkBudget(sm,rocket),undefined)
   assert.equal(linkBudget(sm,rocket,true).loss,125)
 })
-test('Cambium SAS estimate is optional and uses AP receive gain only',()=>{
+test('Cambium SAS estimate is marked uncertain and uses AP receive gain only',()=>{
   const ap={id:-1,status:'online',model:'PMP 450m'}
   const sm={role:'sta',parent_id:-1,platform:'cambium',model:'PMP 450b',frequency:3650,distance:1200,ap_rx:-60,sas_eirp:49,channel_width:40}
-  assert.equal(linkBudget(sm,ap),undefined)
+  assert.equal(linkBudget(sm,ap).uncertain,true)
+  assert.equal(linkBudget({...sm,sas_eirp:null},ap).expected,freeSpace(3650,1200))
   assert.equal(linkBudget(sm,ap,true).loss,125)
-  assert.equal(linkBudget({...sm,model:'PMP 100'},ap,true),undefined)
-  assert.match(pmpDetails(sm,[ap],false,true),/40 MHz/)
+  assert.equal(linkBudget({...sm,model:'PMP 100'},ap,true).loss,undefined)
+  assert.match(pmpDetails(sm,[ap],false),/40 MHz/)
+})
+
+test('FSPL sorts without power and bars stay in the detail panel', async()=>{
+  const {lossText,lossSection} = await import('../web/js/radio-display.js')
+  const ap={id:-1,status:'online',model:'PMP 450m'}
+  const near={id:-2,role:'sta',parent_id:-1,platform:'cambium',model:'PMP 450b',frequency:3650,distance:1200}
+  const far={...near,id:-3,distance:2400}
+  const state={getDeviceById:()=>ap,sortColumn:'fspl',sortDirection:'asc'}
+  assert.deepEqual(sortDashboardDevices([ap,far,near],state),[near,far,ap])
+  assert.match(lossSection(linkBudget(near,ap)),/Modeled FSPL/)
+  const b=linkBudget({...near,sas_eirp:49,ap_rx:-55},ap)
+  assert.match(lossText(b),/≈/)
+  assert.doesNotMatch(lossText(b),/signal-bar/)
+  assert.match(lossSection(b),/signal-bar/)
+  assert.match(lossSection(b),/Estimated path loss/)
 })

@@ -1,5 +1,5 @@
-import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=1'
-import {linkBudget,freeSpace} from './path-loss.js?v=1'
+import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=2'
+import {linkBudget} from './path-loss.js?v=2'
 const pct = v => number(v,'%')
 const power = v => number(v,' dBm')
 const link = d => `<button type="button" class="detail-link-button tarana-link" data-pmp-id="${d.id}">${escape(d.hostname)}</button>`
@@ -23,17 +23,17 @@ export function pmpTable(devices,filter='') {
     rows.push(`<tr class="tarana-ap"><td colspan="8">${link(ap)} · ${escape(ap.ip_address)} · ${number(ap.frequency,' MHz')} / ${number(ap.channel_width,' MHz')} · ${status(ap)} · ${all.filter(d=>d.status==='online').length}/${all.length} in session</td></tr>`)
     selected.sort((a,b)=>(a.dl_quality??101)-(b.dl_quality??101)||a.hostname.localeCompare(b.hostname))
     for (const d of selected) {
-      const values = [link(d),status(d),meter(d.dl_quality),meter(d.ul_quality),number(d.dl_mod,'×'),number(d.ul_mod,'×'),power(d.ap_rx),distance(d)]
+      const values = [link(d),status(d),pct(d.dl_quality),pct(d.ul_quality),number(d.dl_mod,'×'),number(d.ul_mod,'×'),power(d.ap_rx),distance(d)]
       rows.push(`<tr>${values.map((v,i)=>`<td data-label="${columns[i]}">${v}</td>`).join('')}</tr>`)
     }
   }
   return rows.length ? `<table class="admin-table tarana-table"><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p>No matching Cambium radios.</p>'
 }
 
-export function pmpDetails(d,devices,edit,allowUncertain = false) {
+export function pmpDetails(d,devices,edit) {
   const parent = devices.find(p=>p.id===d.parent_id)
   const children = devices.filter(p=>p.parent_id===d.id)
-  const budget = linkBudget(d,parent,allowUncertain)
+  const budget = linkBudget(d,parent)
   const direction = (title,quality,mod,limit,extra) => section(title,[
     ...extra,['Quality',pct(quality)],['Modulation',number(mod,'×')],['Session limit',number(limit,' Mbps')]
   ],Number.isFinite(quality) ? meter(quality,'quality',true) : '')
@@ -46,7 +46,7 @@ export function pmpDetails(d,devices,edit,allowUncertain = false) {
       ['Signal',power(d.ap_rx)],['Horizontal',power(d.rx_h)],['Vertical',power(d.rx_v)],
       ['SNR horizontal',number(d.snr_h,' dB')],['SNR vertical',number(d.snr_v,' dB')],['Frame use · 1 min',pct(d.ul_util)]])}
     ${section('Radio',[['Frequency',number(d.frequency,' MHz')],['Channel width',number(d.channel_width,' MHz')],
-      ['Distance',distance(d)],['Free space',budget ? null : number(freeSpace(d.frequency,d.distance),' dB')],['EIRP',power(d.eirp)]])}
+      ['Distance',distance(d)],['EIRP',power(d.eirp)]])}
     ${lossSection(budget)}
     ${children.length ? `<h4>Subscribers · ${children.length}</h4>${children.sort((a,b)=>(a.dl_quality??101)-(b.dl_quality??101)).map(c=>`<div class="radio-child">${link(c)} ${c.dl_quality != null ? meter(c.dl_quality) : status(c)}</div>`).join('')}` : ''}
     ${section('Cambium diagnostics',[['Link quality',pct(d.lqi)],['Beacons',pct(d.beacon)],['Session ID',d.luid],

@@ -29,12 +29,15 @@ export function linkBudget(d, ap, allowUncertain = false, band) {
     const worst = carriers.filter(c => c.excess != null).sort((a,b) => b.excess-a.excess)[0]
     if (worst) return worst
     if (positive(d.path_loss)) return budget(d.path_loss, carriers.length === 1 ? carriers[0].frequency : undefined, d.rf_range, 'Reported path loss')
-    return carriers.find(c => c.loss)
+    return carriers.find(c => c.loss) || carriers.find(c => c.expected != null)
   }
   if (!ap || ap.id !== d.parent_id || ap.status !== 'online') return
   if (d.platform === 'cambium') {
-    if (!allowUncertain || ap.model !== 'PMP 450m' || d.model !== 'PMP 450b' ||
-        !(d.frequency >= 3550 && d.frequency <= 3700) || !positive(d.sas_eirp) || !(d.ap_rx < 0)) return
+    if (ap.model !== 'PMP 450m' || d.model !== 'PMP 450b' ||
+        !(d.frequency >= 3550 && d.frequency <= 3700) || !positive(d.sas_eirp) || !(d.ap_rx < 0)) {
+      if (positive(d.distance) && positive(d.frequency)) return budget(undefined,d.frequency,d.distance,'Frequency and range')
+      return
+    }
     // 3 GHz PMP 450m nominal array gain. SAS EIRP already includes SM gain.
     return budget(d.sas_eirp + 16 - d.ap_rx, d.frequency, d.distance,
       `UL · SAS EIRP ${d.sas_eirp} dBm + 16 dBi AP gain − AP RX ${d.ap_rx} dBm · power control may reduce TX`,true)

@@ -1,22 +1,22 @@
 import {views,drilldownDevices,externalData} from './drilldown.js?v=1'
-import {linkBudget} from './path-loss.js?v=1'
-import {lossMeter} from './radio-display.js?v=1'
-import { pmpTable, pmpTargets } from './cambium.js?v=2'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=3'
+import {linkBudget} from './path-loss.js?v=2'
+import {lossText} from './radio-display.js?v=2'
+import { pmpTable, pmpTargets } from './cambium.js?v=3'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=4'
 import { api, auth, ws, sync } from './api.js?v=29'
-import { store, liveStatusPatch } from './store.js?v=29'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=4'
+import { store, liveStatusPatch } from './store.js?v=30'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=5'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=5'
+import { preferredSignal } from './dashboard-sort.js?v=6'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=88'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=89'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=30'
+} from './virtual-integration.js?v=31'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -5733,7 +5733,7 @@ function initMap(refresh = false) {
           ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}${device.ip_address ? 'IP: ' + escapeHTML(device.ip_address) + '<br>' : ''}
           ${device.telemetryd ? `<button type="button" data-tarana-id="${device.id}">View Tarana details</button><br>` : ''}
           ${device.platform === 'cambium' ? `<button type="button" data-pmp-id="${device.id}">View Cambium details</button>` :
-            device.telemetryd ? escapeHTML(device.collector) + (device.role === 'sta' ? ' · Excess loss ' + lossMeter(linkBudget(device)) : '') :
+            device.telemetryd ? escapeHTML(device.collector) + (device.role === 'sta' ? ' · Excess loss ' + lossText(linkBudget(device)) : '') :
             reading.label + ' · ' + (reading.signal ? `${Number(reading.signal).toFixed(1)} dBm` : 'N/A')}
         `)
       

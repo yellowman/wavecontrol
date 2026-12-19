@@ -9094,8 +9094,10 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 
 .radio-reading { display: inline-flex; gap: .55rem; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .signal-bars.radio-meter .signal-bar.active { background: var(--cyan); }
-.device-table .cell-loss { flex: 0 0 126px; }
-.cell-loss .signal-bar { width: 4px; }
+.device-table .cell-loss, .device-table .cell-fspl {
+  flex: 0 0 84px; text-align: right; font-variant-numeric: tabular-nums; padding-inline: 3px;
+}
+.device-table th:is(.cell-loss,.cell-fspl) { white-space: normal; line-height: 1.1; }
 .detail-body .radio-card { margin: .75rem 0; background: var(--bg-2); }
 .detail-body .radio-card h4 { background: var(--bg-3); color: var(--text-0); }
 .detail-body .radio-card h4, .radio-child {
