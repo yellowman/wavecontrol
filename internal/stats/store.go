@@ -1366,6 +1366,7 @@ func (s *Store) RemoveByMAC(mac string) {
 	delete(s.byMAC, mac)
 	delete(s.devices, mac)
 	delete(s.expiredLastSeen, mac)
+	delete(s.stability, mac)
 }
 
 // Remove removes a device from the in-memory store by IP (legacy helper).
@@ -1385,10 +1386,12 @@ func (s *Store) Remove(ip string) {
 		}
 		delete(s.devices, mac)
 		delete(s.expiredLastSeen, mac)
+		delete(s.stability, mac)
 		return
 	}
 	// IP-only device
 	delete(s.devices, ipKey(ip))
+	delete(s.stability, ipKey(ip))
 }
 
 func (s *Store) GetLastPoll() time.Time {
@@ -1496,7 +1499,18 @@ func (s *Store) CleanStale() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	cutoff := time.Now().Add(-s.staleTimeout)
+	now := time.Now()
+	cutoff := now.Add(-s.staleTimeout)
+	// Keep inactive radios through the longest stability report window.
+	for key, st := range s.stability {
+		if s.devices[key] != nil || now.Sub(st.LastSeen) < 24*time.Hour {
+			continue
+		}
+		st.refreshCounts(now)
+		if st.Flaps24h == 0 && st.Reboots24h == 0 {
+			delete(s.stability, key)
+		}
+	}
 	removed := 0
 
 	for key, stats := range s.devices {

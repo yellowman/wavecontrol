@@ -41,3 +41,16 @@ func TestStabilityEventsExpireWithoutNewSamples(t *testing.T) {
 		t.Fatal("stale stability event in current window")
 	}
 }
+
+func TestPruneOnlyExpiredStabilityHistory(t *testing.T) {
+	s := NewStore()
+	old := time.Now().Add(-48 * time.Hour)
+	s.stability["old"] = &StabilityStats{LastSeen: old, FlapTimes: []time.Time{old}}
+	s.stability["recent"] = &StabilityStats{LastSeen: old, FlapTimes: []time.Time{time.Now()}}
+	s.stability["active"] = &StabilityStats{LastSeen: old}
+	s.devices["active"] = &DeviceStats{}
+	s.CleanStale()
+	if s.stability["old"] != nil || s.stability["recent"] == nil || s.stability["active"] == nil {
+		t.Fatal(s.stability)
+	}
+}

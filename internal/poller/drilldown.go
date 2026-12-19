@@ -64,7 +64,24 @@ func (p *Poller) pollDrilldownLists(lastPoll map[int]time.Time) {
 		}
 	}
 
-	if len(lists) == 0 {
+	if rows.Err() != nil {
+		return
+	}
+	now := time.Now()
+	active := make(map[int]bool, len(lists))
+	due := lists[:0]
+	for _, list := range lists {
+		active[list.ID] = true
+		if now.Sub(lastPoll[list.ID]) >= time.Duration(list.PollInterval)*time.Second {
+			due = append(due, list)
+		}
+	}
+	for id := range lastPoll {
+		if !active[id] {
+			delete(lastPoll, id)
+		}
+	}
+	if len(due) == 0 {
 		return
 	}
 
@@ -81,14 +98,7 @@ func (p *Poller) pollDrilldownLists(lastPoll map[int]time.Time) {
 		}
 	}
 
-	now := time.Now()
-
-	for _, list := range lists {
-		// Check if enough time has passed since last poll
-		interval := time.Duration(list.PollInterval) * time.Second
-		if now.Sub(lastPoll[list.ID]) < interval {
-			continue
-		}
+	for _, list := range due {
 		lastPoll[list.ID] = now
 
 		// Get hosts for this list

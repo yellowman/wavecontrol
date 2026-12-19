@@ -198,6 +198,11 @@ func (h *Hub) Run(ctx context.Context) {
 
 // Broadcast sends a message to all connected clients
 func (h *Hub) Broadcast(msg Message) {
+	// New clients load the current snapshot over HTTP. Avoid encoding
+	// entire AP peer lists when there are no live subscribers.
+	if h.ClientCount() == 0 {
+		return
+	}
 	msg.Timestamp = time.Now().Unix()
 	data, err := json.Marshal(msg)
 	if err != nil {
