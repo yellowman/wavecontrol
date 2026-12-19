@@ -84,7 +84,7 @@ test('dashboard excess loss only prefixes negative readings',async()=>{
   for (const [excess,label] of [[3.2,'3.2'],[-3.2,'-3.2'],[0,'0.0'],[-0.01,'0.0']]) {
     const cell = lossText({excess,uncertain:true},true)
     assert.match(cell,/title="Unverified estimate/)
-    assert.equal(cell.split('>')[1],label+' dB</span')
+    assert.equal(cell.split('>')[1],label+'</span')
   }
   assert.equal(lossText(null,true),'—')
 })

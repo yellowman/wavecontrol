@@ -1,7 +1,7 @@
 import {dashboardBudget} from './path-loss.js?v=5'
-import {deviceRates,rateTable,lossText,lossSection,fmt} from './radio-display.js?v=6'
-import { pmpDetails } from './cambium.js?v=9'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=12'
+import {deviceRates,rateTable,lossText,lossSection,fmt} from './radio-display.js?v=7'
+import { pmpDetails } from './cambium.js?v=10'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=13'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
 import { api } from './api.js?v=29'
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=40'
+} from './virtual-integration.js?v=41'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -149,7 +149,7 @@ function buildDashboardHeaderTools(cols) {
                 title="${store.structuredSort ? 'Sort all radios together' : 'Structured sort keeps APs A–Z and sorts stations within each AP'}">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <path d="M3 2v11h4M3 5h4M8 5h6M8 13h6" />
-          </svg>By AP
+          </svg><span>By AP</span>
         </button>
         ${buildDashboardScopeControl()}
         ${buildColumnMenu(cols)}
@@ -763,6 +763,7 @@ function renderDeviceHeader() {
   const cols = store.columns
   const sortCol = store.sortColumn
   const sortDir = store.sortDirection || 'asc'
+  const metric = (name, unit) => `<b>${name}</b><small>${unit}</small>`
   const sortIcon = col => sortCol === col ? `<span aria-hidden="true">${sortDir === 'asc' ? '▲' : '▼'}</span>` : ''
   
   return `
@@ -772,19 +773,19 @@ function renderDeviceHeader() {
       ${cols.name ? `<th class="cell-name sortable" data-sort="hostname">Name${sortIcon('hostname')}</th>` : ''}
       ${cols.ip ? `<th class="cell-ip sortable" data-sort="ip">IP${sortIcon('ip')}</th>` : ''}
       ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
-      ${cols.fspl ? `<th class="cell-fspl sortable" data-sort="fspl" title="Modeled free-space path loss from frequency and distance · 60 GHz uses Ubiquiti expected RX instead">Modeled FSPL${sortIcon('fspl')}</th>` : ''}
-      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="60 GHz uses Ubiquiti expected RX minus measured RX · other links use path loss minus modeled FSPL · lower is better · worst Tarana carrier">Excess loss${sortIcon('excessLoss')}</th>` : ''}
+      ${cols.fspl ? `<th class="cell-fspl sortable" data-sort="fspl" title="Modeled free-space path loss from frequency and distance · 60 GHz uses Ubiquiti expected RX instead">${metric('FSPL','dB')}${sortIcon('fspl')}</th>` : ''}
+      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="60 GHz uses Ubiquiti expected RX minus measured RX · other links use path loss minus modeled FSPL · lower is better · worst Tarana carrier">${metric('Excess','dB')}${sortIcon('excessLoss')}</th>` : ''}
       ${signalColumns.filter(col => cols[col.key]).map(col => {
         const direction = col.downlink ? 'Downlink (AP → STA)' : 'Uplink (STA → AP)'
         const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz or Tarana RN RX'
-        return `<th class="cell-signal sortable" data-sort="${col.sort}" title="${direction} · ${band}" aria-label="${col.label}, ${direction}">${col.label}${sortIcon(col.sort)}</th>`
+        return `<th class="cell-signal sortable" data-sort="${col.sort}" title="${direction} · ${band}" aria-label="${col.label}, ${direction}">${metric(col.label,'dBm')}${sortIcon(col.sort)}</th>`
       }).join('')}
       ${cols.product ? `<th class="cell-product sortable" data-sort="product">Product${sortIcon('product')}</th>` : ''}
       ${cols.site ? `<th class="cell-site sortable" data-sort="site">Site${sortIcon('site')}</th>` : ''}
       ${cols.dir ? '<th class="cell-dir">Dir</th>' : ''}
       ${cols.health ? '<th class="cell-health">Health</th>' : ''}
-      ${cols.distance ? `<th class="cell-distance sortable" data-sort="distance">Dist${sortIcon('distance')}</th>` : ''}
-      ${cols.capacity ? `<th class="cell-capacity sortable" data-sort="capacity">Capacity${sortIcon('capacity')}</th>` : ''}
+      ${cols.distance ? `<th class="cell-distance sortable" data-sort="distance">${metric('Dist','km')}${sortIcon('distance')}</th>` : ''}
+      ${cols.capacity ? `<th class="cell-capacity sortable" data-sort="capacity">${metric('Capacity','Mbps')}${sortIcon('capacity')}</th>` : ''}
       ${cols.firmware ? `<th class="cell-firmware sortable" data-sort="firmware">Firmware${sortIcon('firmware')}</th>` : ''}
       <th class="cell-actions cell-header-tools">${buildDashboardHeaderTools(cols)}</th>
     </tr>
@@ -814,7 +815,7 @@ function renderSignalCells(device, cols) {
     const quality = signal && device.id > 0 ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
     const band = device.platform === 'cambium' ? 'Cambium · AP receive power' : device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
     const direction = col.downlink ? 'Downlink' : 'Uplink'
-    const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) + (col.chain ? '' : ' dBm') : ''
+    const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) : ''
     const css = col.key === 'signal60' ? 'cell-signal-60' : col.key === 'signal5' ? 'cell-signal-5ghz' : ''
     cells += `<td class="cell-signal ${css} ${quality}" title="${direction} · ${band}">${value}</td>`
   }
@@ -852,9 +853,9 @@ function renderDeviceRowContent(device, cols) {
   const siteName = dashboardText(device.site_name)
   const budget = cols.fspl || cols.loss ? dashboardBudget(device,store) : null
   const metres = device.distance ?? device.rf_range
-  const distanceStr = metres ? `${(metres / 1000).toFixed(2)} km` : ''
+  const distanceStr = metres ? `${(metres / 1000).toFixed(2)}` : ''
   const capacity = getCapacity(device)
-  const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)} Mbps` : ''
+  const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)}` : ''
   const firmware = dashboardText(getDisplayFirmware(device))
   const escapedMAC = dashboardText(device.mac)
   const escapedProduct = dashboardText(device.product || device.model)
@@ -870,7 +871,7 @@ function renderDeviceRowContent(device, cols) {
     ` : ''}
     ${cols.ip !== false ? `<td class="cell-ip">${dashboardText(device.ip_address)}</td>` : ''}
     ${cols.mac ? `<td class="cell-mac">${escapedMAC}</td>` : ''}
-    ${cols.fspl ? `<td class="cell-fspl">${budget?.expected == null ? '' : fmt(budget.expected,' dB')}</td>` : ''}
+    ${cols.fspl ? `<td class="cell-fspl">${budget?.expected == null ? '' : budget.expected.toFixed(1)}</td>` : ''}
     ${cols.loss ? `<td class="cell-loss">${budget?.excess == null ? '' : lossText(budget,true)}</td>` : ''}
     ${renderSignalCells(device, cols)}
     ${cols.product !== false ? `<td class="cell-product" title="${escapedProduct}">${escapedProduct}</td>` : ''}

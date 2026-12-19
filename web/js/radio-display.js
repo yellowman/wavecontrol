@@ -21,7 +21,7 @@ export function lossText(b, compact = false) {
   const value = b.excess.toFixed(1).replace(/^-0\.0$/, '0.0')
   if (compact) {
     const note = b.uncertain ? 'Unverified estimate · ' : ''
-    return `<span title="${note}${html(tip)}">${value} dB</span>`
+    return `<span title="${note}${html(tip)}">${value}</span>`
   }
   return `<span title="${html(tip)}">${b.uncertain ? '≈' : ''}${Number(value)>0 ? '+' : ''}${value} dB</span>`
 }

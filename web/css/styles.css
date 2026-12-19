@@ -952,7 +952,8 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 /* Use the same line sizes and column widths for headers and rows. Additional
    columns wrap as a group of cells instead of creating a horizontal scroller. */
 .device-table {
-  --line-height: 32px;
+  --line-height: 36px;
+  container: devices / inline-size;
   --actions-width: 108px;
   display: block;
   width: 100%;
@@ -984,7 +985,7 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
   align-items: center;
   position: relative;
   padding-right: var(--actions-width);
-  box-shadow: inset 0 -1px var(--border);
+  box-shadow: inset 0 -1px rgba(135, 183, 226, .12);
 }
 
 .device-table th,
@@ -1083,6 +1084,81 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 .device-table .empty-state {
   flex: 1;
 }
+
+/* Give each reading a distinct track even when the entire column is empty. */
+.device-table :is(th,td):not(.cell-actions) {
+  text-align: center;
+}
+.device-table :is(th,td):not(.cell-checkbox,.cell-status,.cell-name,.cell-actions) {
+  box-shadow: inset 1px 0 rgba(135,183,226,.085);
+}
+.device-table :is(.cell-loss,.cell-fspl) { flex: .6 0 68px; }
+.device-table th:not(.cell-actions) {
+  font-family: inherit;
+  font-size: .76rem;
+  font-weight: 700;
+  color: var(--text-1);
+  letter-spacing: .025em;
+}
+.device-table thead { background: var(--bg-2); box-shadow: inset 0 -2px var(--border-light); }
+.device-table th:has(small) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.08;
+  gap: 2px;
+}
+.device-table th small {
+  font-size: .69rem;
+  text-transform: none;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.device-table th[aria-sort] { padding-inline: 3px; color: var(--cyan); }
+.device-table th[aria-sort]:not(:has(small)) span { top: 80%; right: 50%; transform: translate(50%,-50%); }
+.device-table th[aria-sort] span { top: 50%; transform: translateY(-50%); }
+.device-table td:is(.cell-product,.cell-distance,.cell-site,.cell-ip) { color: var(--text-1); }
+.device-table td.cell-signal { font-size: .94rem; }
+.device-table td:is(.cell-loss,.cell-fspl,.cell-distance,.cell-capacity) { font-size: .89rem; }
+.device-table .cell-actions .btn-icon-xs {
+  background: transparent;
+  color: var(--text-2);
+  border: 0;
+  width: 22px;
+  height: 24px;
+  cursor: pointer;
+}
+.device-table tr:is(:hover,:focus-within) .btn-icon-xs { color: var(--text-0); }
+.device-table .cell-actions .btn-icon-xs:is(:hover,:focus-visible) { background: var(--bg-3); color: var(--cyan); }
+.device-table .cell-actions .btn-delete:is(:hover,:focus-visible) { color: var(--red); }
+.device-table .cell-checkbox input { accent-color: var(--cyan); }
+.device-table .cell-checkbox input:not(:checked,:hover,:focus-visible) { opacity: .6; }
+
+@container devices (max-width: 1100px) {
+  .device-table tr { --actions-width: 78px; }
+  .device-table .js-structured-sort span { display: none; }
+  .device-table .cell-checkbox { flex-basis: 22px; }
+  .device-table .cell-status { flex-basis: 16px; }
+  .device-table .cell-name { flex-basis: 102px; }
+  .device-table .cell-ip { flex-basis: 94px; font-size: .78rem; }
+  .device-table :is(.cell-loss,.cell-fspl) { flex-basis: 60px; }
+  .device-table .cell-signal { flex-basis: 47px; }
+  .device-table .cell-product { flex-basis: 75px; }
+  .device-table .cell-site { flex-basis: 46px; }
+  .device-table .cell-distance { flex-basis: 45px; }
+  .device-table .cell-capacity { flex-basis: 56px; }
+  .device-table .cell-firmware { flex-basis: 58px; }
+  .device-table th:not(.cell-actions) { font-size: .68rem; letter-spacing: 0; padding-inline: 1px; }
+  .device-table th[aria-sort] span { right: 1px; top: 73%; }
+}
+
+html[data-theme="dark"] .device-table {
+  --green: #50e4af;
+  --yellow: #ffd36b;
+  --red: #ff818a;
+}
+html[data-theme="dark"] .device-table .signal-good { color: #addc86; }
 
 /* Signal level colors */
 .cell-signal.signal-excellent {
@@ -1187,7 +1263,7 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 /* Keep column guides aligned across the separate virtual header and body.
    Translucent fills preserve row stripes, selection and signal colors. */
 .device-table :is(th, td):nth-child(even):not(.cell-status, .cell-actions, [aria-sort], th:hover) {
-  background-color: rgba(135, 183, 226, .045);
+  background-color: rgba(135, 183, 226, .075);
 }
 .device-table td {
   font-variant-numeric: tabular-nums;
@@ -6877,10 +6953,6 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 
 /* The virtual tbody reserves the entire list height in the document.
    Only visible rows and their buffer are positioned inside it. */
-.virtual-body-table {
-  --line-height: 40px;
-}
-
 .virtual-body-table tbody tr {
   position: absolute;
   inset: 0 0 auto;
@@ -6889,7 +6961,7 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
 
 @media (max-width: 1200px) {
   .device-table {
-    --line-height: 28px;
+    --line-height: 34px;
   }
 }
 
@@ -9089,16 +9161,6 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 
 .radio-reading { display: inline-flex; gap: .55rem; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .signal-bars.radio-meter .signal-bar.active { background: var(--cyan); }
-.device-table .cell-loss, .device-table .cell-fspl {
-  flex: 0 0 84px; text-align: right; font-variant-numeric: tabular-nums; padding-inline: 3px;
-}
-.device-table th:is(.cell-loss,.cell-fspl) {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  white-space: normal;
-  line-height: 1.1;
-}
 .detail-body .radio-card { margin: .75rem 0; background: var(--bg-2); }
 .detail-body .radio-card h4 { background: var(--bg-3); color: var(--text-0); }
 .detail-body .radio-card h4, .radio-child {
