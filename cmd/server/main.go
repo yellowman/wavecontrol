@@ -284,7 +284,11 @@ func main() {
 	if err != nil {
 		logFatal("load telemetryd sources: %v", err)
 	}
-	r := buildRouter(feed, db, []byte(jwtSecret), statsStore, fwService, devicePoller, wsHub, jobScheduler, jobRunner, ultraDebug, tlsManager, bulkOps, alertManager, secretStore, *flagWebRoot, debugMode)
+	pmp, err := newPMP(ctx, db, secretStore)
+	if err != nil {
+		logFatal("load Cambium APs: %v", err)
+	}
+	r := buildRouter(pmp, feed, db, []byte(jwtSecret), statsStore, fwService, devicePoller, wsHub, jobScheduler, jobRunner, ultraDebug, tlsManager, bulkOps, alertManager, secretStore, *flagWebRoot, debugMode)
 
 	// Create server
 	srv := &http.Server{
@@ -820,7 +824,7 @@ func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
-func buildRouter(feed *collectors, db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwService *firmware.Service, devicePoller *poller.Poller, wsHub *websocket.Hub, jobScheduler *scheduler.Scheduler, jobRunner *jobs.Runner, ultraDebug *udebug.Manager, tlsManager *tlsutil.Manager, bulkOps *bulkops.Controller, alertManager *alerting.Manager, secretStore *secrets.Manager, webRoot string, verbose bool) *chi.Mux {
+func buildRouter(pmp *pmpFleet, feed *collectors, db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwService *firmware.Service, devicePoller *poller.Poller, wsHub *websocket.Hub, jobScheduler *scheduler.Scheduler, jobRunner *jobs.Runner, ultraDebug *udebug.Manager, tlsManager *tlsutil.Manager, bulkOps *bulkops.Controller, alertManager *alerting.Manager, secretStore *secrets.Manager, webRoot string, verbose bool) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Middleware (applied globally)
@@ -971,6 +975,10 @@ func buildRouter(feed *collectors, db *sql.DB, jwtSecret []byte, statsStore *sta
 			priv.Use(chimw.Timeout(60 * time.Second))
 
 			priv.Get("/me", api.Me)
+			priv.Get("/cambium", pmp.handler(api))
+			priv.Post("/cambium", pmp.handler(api))
+			priv.Patch("/cambium/{id}", pmp.handler(api))
+			priv.Delete("/cambium/{id}", pmp.handler(api))
 			priv.Get("/collectors", feed.handler(api))
 			priv.Post("/collectors", feed.handler(api))
 			priv.Patch("/collectors/{id}", feed.handler(api))

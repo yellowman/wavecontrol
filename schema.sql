@@ -394,6 +394,12 @@ CREATE INDEX IF NOT EXISTS idx_alert_notification_outbox_due
     ON alert_notification_outbox(status, next_attempt_at, id);
 
 -- Collector configuration only. Snapshots stay in RAM.
+CREATE TABLE IF NOT EXISTS cambium_aps (
+    id SERIAL PRIMARY KEY,
+    ip INET NOT NULL UNIQUE,
+    community TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS telemetryd_sources (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,

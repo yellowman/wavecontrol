@@ -17,6 +17,11 @@ func ensureRuntimeSchema(db *sql.DB) error {
 	defer tx.Rollback()
 
 	statements := []string{
+		`CREATE TABLE IF NOT EXISTS cambium_aps (
+    id SERIAL PRIMARY KEY,
+    ip INET NOT NULL UNIQUE,
+    community TEXT NOT NULL
+)`,
 		`CREATE TABLE IF NOT EXISTS telemetryd_sources (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
