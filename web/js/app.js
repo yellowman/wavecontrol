@@ -1,18 +1,19 @@
+import { pmpTable, pmpTargets } from './cambium.js?v=1'
 import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=2'
 import { api, auth, ws, sync } from './api.js?v=29'
-import { store, liveStatusPatch } from './store.js?v=27'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=2'
+import { store, liveStatusPatch } from './store.js?v=28'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=3'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=3'
+import { preferredSignal } from './dashboard-sort.js?v=4'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=85'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=86'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=28'
+} from './virtual-integration.js?v=29'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -620,6 +621,7 @@ async function init() {
       currentPage: 'dashboard'
     })
     scheduleTelemetryRefresh(me)
+    refreshPMP(me)
     updateNavVisibility()
     updateCounts()
     renderTree()
@@ -5939,7 +5941,7 @@ function renderAssociationsPage(container) {
   
   // Preserve tab state (legacy: "aps" -> "signal")
   let currentTab = window.assocCurrentTab || 'signal'
-  if (currentTab === 'aps') currentTab = 'signal'
+  if (currentTab === 'aps' || (currentTab === 'cambium' && !store.pmp.devices.length)) currentTab = 'signal'
   window.assocCurrentTab = currentTab
   
   container.innerHTML = `
@@ -5951,6 +5953,7 @@ function renderAssociationsPage(container) {
           <button class="assoc-tab ${currentTab === 'issues' ? 'active' : ''}" data-tab="issues">Issues Queue</button>
           <button class="assoc-tab ${currentTab === 'interference' ? 'active' : ''}" data-tab="interference">Interference <span id="interferenceCount"></span></button>
           ${store.telemetry.enabled ? `<button class="assoc-tab ${currentTab === 'tarana' ? 'active' : ''}" data-tab="tarana">Tarana</button>` : ''}
+          ${store.pmp.devices.length ? `<button class="assoc-tab ${currentTab === 'cambium' ? 'active' : ''}" data-tab="cambium">Cambium</button>` : ''}
           <div class="assoc-tabs-spacer"></div>
           <button class="assoc-tab ${currentTab === 'mismatches' ? 'active' : ''}" data-tab="mismatches">Mismatches</button>
         </div>
@@ -6835,10 +6838,10 @@ function renderAssociationsContent() {
   const searchEl = document.getElementById('assocSearch')
   const sortSel = document.getElementById('assocSort')
 
-  if (siteSel) siteSel.hidden = ['mismatches','tarana'].includes(currentTab)
+  if (siteSel) siteSel.hidden = ['mismatches','tarana','cambium'].includes(currentTab)
   if (sortSel) sortSel.hidden = !['signal', 'modulation'].includes(currentTab)
   const interferenceCount = document.getElementById('interferenceCount')
-  interferenceCount.hidden = ['mismatches','tarana'].includes(currentTab)
+  interferenceCount.hidden = ['mismatches','tarana','cambium'].includes(currentTab)
 
   const siteFilter = siteSel?.value || ''
   const filter = (searchEl?.value || '').toLowerCase()
@@ -6848,6 +6851,14 @@ function renderAssociationsContent() {
   tabContent.closest('.page-associations').classList.toggle('show-mismatches', mismatches)
   searchEl.placeholder = mismatches ? 'Search name, IP, MAC or SSID' : 'Search...'
   searchEl.setAttribute('aria-label', mismatches ? 'Search mismatches by name, IP, MAC or SSID' : 'Search access points and stations')
+  if (currentTab === 'cambium') {
+    const rows = store.pmp.devices
+    const aps = rows.filter(d=>d.role==='ap').length
+    const active = rows.filter(d=>d.role==='sta' && d.status==='online').length
+    summaryEl.innerHTML = `<div class="interference-summary"><strong>${aps} APs · ${rows.length-aps} subscribers</strong><span>${active} in session</span><span>Lowest downlink quality first within each AP</span></div>`
+    tabContent.innerHTML = `<div class="admin-content tarana-results">${pmpTable(rows,filter)}</div>`
+    return
+  }
   if (currentTab === 'tarana') {
     searchEl.placeholder = 'Search nodes or carriers'
     searchEl.setAttribute('aria-label', 'Search Tarana nodes or carriers')
@@ -11383,8 +11394,172 @@ treeSearch?.addEventListener('input', () => {
 })
 
 // Add device modal
+let pmpTimer
+let pmpRequest = 0
+async function refreshPMP(user = store.user) {
+  if (!user || store.user !== user) return
+  clearTimeout(pmpTimer)
+  const request = ++pmpRequest
+  let feed
+  try {
+    feed = await api.get('/cambium')
+  } catch {
+    feed = { revision: 'unavailable', devices: store.pmp.devices.map(d => ({
+      id:d.id, ap_id:d.ap_id, parent_id:d.parent_id, role:d.role, platform:d.platform,
+      hostname:d.hostname, product:d.product, ip_address:d.ip_address, mac:d.mac, last_seen:d.last_seen,
+      status:'unknown', status_reason:'WaveControl unavailable'
+    })) }
+  }
+  if (!user || store.user !== user || request !== pmpRequest) return
+  pmpTimer = setTimeout(() => refreshPMP(user), 30000)
+  const previous = store.pmp.devices
+  if (JSON.stringify(previous) === JSON.stringify(feed.devices)) return
+  const changed = previous.length !== feed.devices.length || feed.devices.some((d,i) =>
+    ['id','hostname','status','frequency','ip_address','parent_id'].some(k=>d[k]!==previous[i][k]))
+  const selected = store.selectedDevice
+  store.set({pmp: {...feed,devices:refreshTaranaRows(previous,feed.devices)}})
+  if (selected < 0 && !store.getDeviceById(selected)) document.getElementById('detailPanel')?.classList.add('hidden')
+  if (changed) renderTree(store.treeFilter)
+  if (['dashboard','devices'].includes(store.currentPage)) {
+    if (changed) renderDevices(document.getElementById('app'))
+    else {
+      for (const d of feed.devices) refreshDeviceTableRow(d.id)
+      scheduleDashboardOrderUpdate()
+    }
+  }
+  if (store.currentPage === 'associations') {
+    if (Boolean(previous.length) !== Boolean(feed.devices.length)) renderCurrentPage()
+    else if (window.assocCurrentTab === 'cambium') renderAssociationsContent()
+  }
+}
+
+function setupDiscovery(modal,bulk) {
+  const prefix = bulk ? 'bulkAdd' : 'addDevice'
+  const platform = modal.querySelector('.discovery-platform')
+  const secret = modal.querySelector('.pmp-community')
+  const button = modal.querySelector('.btn-primary')
+  const title = modal.querySelector('h3')
+  const subtitle = modal.querySelector('.modal-subtitle')
+  const original = {title:title.textContent,subtitle:subtitle.textContent,button:button.textContent}
+  const user = document.getElementById(prefix+'User')
+  const pass = document.getElementById(prefix+'Pass')
+  const fields = bulk ? [user.closest('.modal-section')] : [user.parentElement,pass.parentElement,modal.querySelector('.modal-callout')]
+  function select(edit) {
+    const pmp = platform.querySelector(':checked').value === 'cambium'
+    for (const field of fields) field.classList.toggle('hidden',pmp)
+    secret.parentElement.classList.toggle('hidden',!pmp)
+    platform.classList.toggle('hidden',Boolean(edit))
+    if (!pmp) secret.value = ''
+    else { user.value = ''; pass.value = '' }
+    secret.placeholder = edit ? 'Leave blank to keep the saved community' : 'Read-only SNMPv2c community'
+    title.textContent = edit ? 'Edit Cambium AP' : original.title
+    subtitle.textContent = edit ? 'Changing the IP requires the community for the new address.'
+      : pmp ? 'Only APs are polled. Subscribers appear automatically from the AP session table.' : original.subtitle
+    button.textContent = edit ? 'Verify & Save' : pmp ? (bulk ? 'Add APs' : 'Add AP') : original.button
+    modal.querySelector('.bulk-results')?.classList.add('hidden')
+  }
+  platform.onchange = () => select(null)
+  secret.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); button.click() } }
+  new MutationObserver(() => {
+    if (modal.classList.contains('hidden')) {
+      secret.value = ''
+      if (modal.dataset.edit) document.getElementById('addDeviceIP').value = ''
+      delete modal.dataset.edit
+    }
+  }).observe(modal,{attributes:true,attributeFilter:['class']})
+  return (edit=null) => {
+    if (button.disabled) return
+    if (edit) modal.dataset.edit = edit.ap_id
+    platform.querySelector(edit ? '[value=cambium]' : '[value=ubiquiti]').checked = true
+    select(edit)
+  }
+}
+
+async function addPMP(modal,ips,bulk) {
+  const edit = modal.dataset.edit
+  const secret = modal.querySelector('.pmp-community')
+  const community = secret.value
+  if (!edit && !community.trim()) {
+    secret.focus()
+    showToast('Enter the SNMP community','error')
+    return
+  }
+  const button = modal.querySelector('.btn-primary')
+  const label = button.textContent
+  const results = modal.querySelector('.bulk-results')
+  const target = modal.querySelector(bulk ? 'textarea' : '#addDeviceIP')
+  const controls = modal.querySelectorAll('input,textarea,.btn-primary')
+  controls.forEach(c=>c.disabled=true)
+  if (results) { results.replaceChildren(); results.classList.remove('hidden') }
+  const user = store.user
+  let next=0, done=0, count=0
+  const failed = []
+  async function worker() {
+    while (next<ips.length && user===store.user) {
+      const ip = ips[next++]
+      const line = document.createElement('p')
+      try {
+        const payload = {ip,community}
+        const data = edit ? await api.patch('/cambium/'+edit,payload) : await api.post('/cambium',payload)
+        count += data.subscribers
+        line.textContent = `${ip} · ${data.hostname} · ${data.subscribers} subscribers`
+      } catch(error) {
+        failed.push(ip)
+        line.className = 'error'
+        line.textContent = `${ip} · ${error.message}`
+        if (!bulk) showToast(error.message,'error')
+      }
+      results?.append(line)
+      button.textContent = `Checking ${++done} / ${ips.length}`
+    }
+  }
+  try {
+    button.textContent = 'Checking APs…'
+    await Promise.all(Array.from({length:Math.min(4,ips.length)},worker))
+    if (user!==store.user) return
+    target.value = failed.join('\n')
+    if (failed.length!==ips.length) {
+      await refreshPMP(user)
+      showToast(`${edit?'Updated':'Added'} ${ips.length-failed.length} AP(s) · ${count} subscribers`,'success')
+    }
+    if (!failed.length) {
+      secret.value=''
+      if (!bulk) modal.classList.add('hidden')
+    } else if (bulk) showToast(`${failed.length} failed. Only failed addresses remain for retry.`,'warning')
+  } finally {
+    controls.forEach(c=>c.disabled=false)
+    button.textContent=label
+  }
+}
+
+document.addEventListener('click',async event=>{
+  const link=event.target.closest('[data-pmp-id],[data-pmp-edit],[data-pmp-remove]')
+  if (!link) return
+  const d=store.getDeviceById(Number(link.dataset.pmpId || link.dataset.pmpEdit || link.dataset.pmpRemove))
+  if (d?.platform!=='cambium') return
+  if (link.dataset.pmpId) return window.selectDevice(d.id)
+  if (!canEditFleet() || d.role!=='ap') return
+  if (link.dataset.pmpEdit) {
+    if (document.getElementById('confirmAddDevice').disabled) return
+    openSingleDiscovery(d)
+    document.getElementById('addDeviceIP').value=d.ip_address
+    addDeviceModal.classList.remove('hidden')
+    return
+  }
+  if (await showConfirmDialog(`Stop monitoring ${d.hostname} and remove its saved community and subscriber list from WaveControl?`, {title:'Remove Cambium AP',confirmText:'Remove AP',calloutTitle:'Radio configuration will stay unchanged.'})) {
+    try {
+      await api.delete('/cambium/'+d.ap_id)
+      await refreshPMP()
+      showToast('AP removed','success')
+    } catch(error) { showToast(error.message,'error') }
+  }
+})
+
 const addDeviceModal = document.getElementById('addDeviceModal')
+const openSingleDiscovery = setupDiscovery(addDeviceModal,false)
 document.getElementById('btnAddDevice')?.addEventListener('click', () => {
+  if (document.getElementById('confirmAddDevice').disabled) return
+  openSingleDiscovery()
   addDeviceModal?.classList.remove('hidden')
   document.getElementById('addDeviceIP')?.focus()
 })
@@ -11415,6 +11590,7 @@ document.getElementById('confirmAddDevice')?.addEventListener('click', async () 
     return
   }
   
+  if (addDeviceModal.querySelector('[value=cambium]:checked')) return addPMP(addDeviceModal,[ip],false)
   const btn = document.getElementById('confirmAddDevice')
   try {
     btn.disabled = true
@@ -11454,7 +11630,10 @@ addDeviceModal?.addEventListener('click', e => {
 
 // Bulk add modal
 const bulkAddModal = document.getElementById('bulkAddModal')
+const openBulkDiscovery = setupDiscovery(bulkAddModal,true)
 document.getElementById('btnBulkAdd')?.addEventListener('click', () => {
+  if (document.getElementById('confirmBulkAdd').disabled) return
+  openBulkDiscovery()
   bulkAddModal?.classList.remove('hidden')
   document.getElementById('bulkAddIPs')?.focus()
   document.getElementById('bulkAddResults')?.classList.add('hidden')
@@ -11476,6 +11655,7 @@ document.getElementById('confirmBulkAdd')?.addEventListener('click', async () =>
     return
   }
   
+  if (bulkAddModal.querySelector('[value=cambium]:checked')) return addPMP(bulkAddModal,pmpTargets(ipsText),true)
   const btn = document.getElementById('confirmBulkAdd')
   const results = document.getElementById('bulkAddResults')
   const ipsTextarea = document.getElementById('bulkAddIPs')

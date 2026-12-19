@@ -1,11 +1,12 @@
+import { pmpDetails } from './cambium.js?v=1'
 import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=2'
-import { interferenceLevel, interferenceThresholds } from './interference.js?v=2'
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=27'
+import { interferenceLevel, interferenceThresholds } from './interference.js?v=3'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=28'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=3'
+} from './dashboard-sort.js?v=4'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -14,7 +15,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=28'
+} from './virtual-integration.js?v=29'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -711,7 +712,7 @@ function renderDevicesVirtual(container, sorted) {
         emptyMessage: 'No devices found',
         onRowClick: handleVirtualRowClick,
         getRowId: d => d.id,
-        getRowIp: d => d.telemetryd ? null : d.ip_address
+        getRowIp: d => d.id < 0 ? null : d.ip_address
       })
       
       virtualTableInstance.mount()
@@ -801,8 +802,8 @@ function renderSignalCells(device, cols) {
   for (const col of signalColumns) {
     if (!cols[col.key]) continue
     const signal = col.read(device)
-    const quality = signal && !device.telemetryd ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
-    const band = device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
+    const quality = signal && device.id > 0 ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
+    const band = device.platform === 'cambium' ? 'Cambium · AP receive power' : device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
     const direction = col.downlink ? 'Downlink' : 'Uplink'
     const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) + (col.chain ? '' : ' dBm') : '-'
     const css = col.key === 'signal60' ? 'cell-signal-60' : col.key === 'signal5' ? 'cell-signal-5ghz' : ''
@@ -812,7 +813,7 @@ function renderSignalCells(device, cols) {
 }
 
 function renderSignalHealth(device) {
-  if (device.telemetryd) return '<td class="cell-health">—</td>'
+  if (device.id < 0) return '<td class="cell-health">—</td>'
   const { signal, band, label } = preferredSignal(device)
   const title = signal ? `${label} · ${signal} dBm` : 'No signal reported'
   return `<td class="cell-health" title="${title}">${getSignalBars(signal, band)}</td>`
@@ -848,7 +849,7 @@ function renderDeviceRowContent(device, cols) {
   const escapedProduct = escapeHTML(device.product || device.model || '-')
   
   return `
-    <td class="cell-checkbox">${device.telemetryd ? '' : `<input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} />`}</td>
+    <td class="cell-checkbox">${device.id < 0 ? '' : `<input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} />`}</td>
     ${cols.status !== false ? `<td class="cell-status"><span class="status-dot ${status}" title="${escapeAttr(store.statusExplanation(device))}"></span></td>` : ''}
     ${cols.name !== false ? `
       <td class="cell-name" title="${deviceName}">
@@ -871,6 +872,7 @@ function renderDeviceRowContent(device, cols) {
 }
 
 function renderDeviceActions(device, deviceName) {
+  if (device.platform === 'cambium') return '<span title="Read only · SNMP">PMP</span>'
   if (device.telemetryd) return '<span title="Read only · telemetryd">Tarana</span>'
   if (store.reviewingHiddenRadios) {
     return `<button class="btn btn-xs btn-secondary btn-restore-radio" type="button" data-id="${device.id}"
@@ -1267,6 +1269,10 @@ function renderDirBadgeSolo(quality, badgeText, title) {
 }
 
 export function renderDirectionalCell(device) {
+  if (device?.platform === 'cambium') {
+    const pct = v => Number.isFinite(v) ? v + '%' : '—'
+    return `<span title="Downlink / uplink quality">${pct(device.dl_quality)} / ${pct(device.ul_quality)}</span>`
+  }
   if (device?.telemetryd) {
     const snr = value => Number.isFinite(value) ? value.toFixed(1) : '—'
     return `<span title="Downlink / uplink SNR (dB)">${snr(device.dl_snr)} / ${snr(device.ul_snr)}</span>`
@@ -1463,6 +1469,17 @@ function renderTaranaPanel(panel, device) {
 
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
+  if (device.platform === 'cambium') {
+    const key = device.id + '/' + store.pmp.revision
+    if (panel._pmpKey === key && panel.querySelector('[data-pmp-details]')) return
+    const scroll = panel._pmpID === device.id ? panel.scrollTop : 0
+    panel._pmpID = device.id
+    panel._pmpKey = key
+    panel.innerHTML = pmpDetails(device, store.pmp.devices, store.user?.roles?.some(r=>['administrator','editor'].includes(r)))
+    panel.querySelector('.detail-body').dataset.pmpDetails = 'true'
+    panel.scrollTop = scroll
+    return
+  }
   if (device.telemetryd) return renderTaranaPanel(panel, device)
 
   const linkRadio = getLinkRadio(device)

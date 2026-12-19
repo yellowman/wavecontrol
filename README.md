@@ -2,6 +2,14 @@
 
 Device management and monitoring system for Ubiquiti Wave (60GHz, 5GHz/6GHz MLO), LTU, and airMAX (M/AC) wireless devices. Provides real-time visibility into device stats only available through the Ubiquiti HTTP API, with a focus on radio-specific metrics like per-chain signal levels. Includes a Zabbix bridge to retrieve these statistics since they are not available from the Ubiquiti device SNMP server.
 
+## Cambium PMP through AP polling
+
+Choose **+ ADD → Cambium PMP** and enter the AP management IPv4 address and read-only SNMPv2c community. For **+ BULK**, paste one AP address per line or separate addresses with commas. One community applies to that batch. Only failed addresses remain in the retry list. WaveControl verifies each AP before saving it. Select the AP on the dashboard to edit its address or community, or remove it. Editing the address requires re-entering the community.
+
+WaveControl polls only the AP over UDP 161. Keep this traffic on a trusted management network because SNMPv2c sends the community in clear text. Only AP addresses and encrypted communities persist. Subscriber rows follow the session table. They disappear when the AP no longer lists them. Cambium devices are excluded from native polling, device operations and alert rules.
+
+**Quality → Cambium** groups subscribers by AP with lowest downlink quality first. Downlink and uplink quality are percentages from the one-minute link quality table. **AP RX** is the uplink signal measured at the AP. Subscriber details include horizontal and vertical power and SNR, session rates, modulation, session duration and estimated distance. Missing measurements are blank.
+
 ## Tarana through telemetryd
 
 In **Settings → Telemetryd**, choose **Add collector**, give it a unique name, enter its HTTP API base URL and bearer token, then choose **Save collector**. A trailing `/ui/` is accepted. Use HTTPS where available. HTTP exposes the token and readings in transit. The WaveControl process needs network access to each endpoint, including name resolution and trusted CA certificates inside any chroot.

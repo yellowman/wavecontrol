@@ -75,7 +75,7 @@ export const RADIO_BAND_LABELS = {
 export const DASHBOARD_OPTIONS = {
   types: {
     airmax: 'airMAX', airfiber: 'airFiber', ltu: 'LTU', wave60: 'Wave 60',
-    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', tarana: 'Tarana', other: 'Other'
+    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', tarana: 'Tarana', cambium: 'Cambium PMP', other: 'Other'
   },
   bands: { ...RADIO_BAND_LABELS, unknown: 'Unknown' }
 }
@@ -166,6 +166,7 @@ export function getLinkRadio(device) {
 }
 
 function detectDeviceType(device) {
+  if (device.platform === 'cambium') return 'cambium'
   if (device.telemetryd) return 'tarana'
   const product = String(device?.product || '').toLowerCase()
   const model = String(device?.model || '').toLowerCase()
@@ -185,6 +186,11 @@ function detectDeviceType(device) {
 
 function getDeviceBands(device) {
   const set = new Set()
+  if (device.platform === 'cambium') {
+    const band = getRadioBandKey(device)
+    if (band) set.add(band)
+    return set
+  }
   if (device.telemetryd) {
     for (const radio of device.tarana_radios || []) {
       const band = getRadioBandKey(radio)
@@ -275,6 +281,7 @@ let state = {
   user: null,
   settings: {},
   devices: [],
+  pmp: { devices: [] },
   telemetry: { enabled: false, devices: [] },
   devicesVersion: 0, // Increments when devices array changes
   selectedDevice: null,
@@ -377,9 +384,10 @@ export const store = {
   get user() { return state.user },
   // Native targets and collector nodes never share the mutation or polling indexes.
   get devices() { return state.devices },
+  get pmp() { return state.pmp },
   get telemetry() { return state.telemetry },
   get browseDevices() {
-    return state.telemetry.devices.length ? state.devices.concat(state.telemetry.devices) : state.devices
+    return state.telemetry.devices.length || state.pmp.devices.length ? state.devices.concat(state.telemetry.devices, state.pmp.devices) : state.devices
   },
   get devicesVersion() { return state.devicesVersion },
   get selectedDevice() { return state.selectedDevice },
@@ -429,8 +437,9 @@ export const store = {
   set(updates) {
     const next = { ...state, ...updates }
     if (updates.user === null) next.telemetry = { enabled: false, devices: [] }
-    if (next.telemetry !== state.telemetry) {
-      telemetryById = new Map(next.telemetry.devices.map(d => [d.id, d]))
+    if (updates.user === null) next.pmp = { devices: [] }
+    if (next.telemetry !== state.telemetry || next.pmp !== state.pmp) {
+      telemetryById = new Map(next.telemetry.devices.concat(next.pmp.devices).map(d => [d.id, d]))
       if (next.selectedDevice < 0 && !telemetryById.has(next.selectedDevice)) next.selectedDevice = null
     }
     if (updates.user !== undefined) {
@@ -595,7 +604,7 @@ export const store = {
   },
 
   getSTAs(apId) {
-    if (apId < 0) return getDashboardScopedDevices(state.telemetry.devices.filter(d => d.parent_id === apId))
+    if (apId < 0) return getDashboardScopedDevices(state.telemetry.devices.concat(state.pmp.devices).filter(d => d.parent_id === apId))
     return getDashboardScopedDevices(this.getInventorySTAs(apId))
   },
 
@@ -625,7 +634,7 @@ export const store = {
       else if (status === 'offline') counts.offline++
       else {
         counts.unknown++
-        const label = (device.telemetryd && ('Tarana · ' + (device.collector_error || device.telemetryd.status))) || statusReasons.get(device.status_reason ?? device.db_status_reason) ||
+        const label = (device.platform === "cambium" && "Cambium · " + device.status_reason) || (device.telemetryd && ('Tarana · ' + (device.collector_error || device.telemetryd.status))) || statusReasons.get(device.status_reason ?? device.db_status_reason) ||
           (status === 'upgrading' ? 'Upgrading' : 'No confirmed reading')
         reasons.set(label, (reasons.get(label) || 0) + 1)
       }

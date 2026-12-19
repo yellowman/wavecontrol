@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
   <link rel="stylesheet" href="/vendor/leaflet-1.9.4/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
-  <link rel="stylesheet" href="css/styles.css?v=82"/>
+  <link rel="stylesheet" href="css/styles.css?v=83"/>
 </head>
 <body class="not-authed">
   <div id="networkBanner" class="network-banner hidden">Checking connection...</div>
@@ -99,6 +99,10 @@
         <button type="button" class="modal-close" id="closeAddDevice" aria-label="Close dialog">&times;</button>
       </div>
       <div class="modal-body">
+        <div class="discovery-platform" role="radiogroup" aria-label="Device platform">
+          <label><input type="radio" name="addDevicePlatform" value="ubiquiti" checked> Ubiquiti</label>
+          <label><input type="radio" name="addDevicePlatform" value="cambium"> Cambium PMP</label>
+        </div>
         <div class="modal-callout">
           <span class="modal-callout-icon">i</span>
           <div>WaveControl identifies the platform, model, MAC address, and role during discovery. Device-specific credentials override configured defaults.</div>
@@ -110,6 +114,11 @@
               <label for="addDeviceIP">IP address</label>
               <input type="text" id="addDeviceIP" placeholder="192.168.1.1" inputmode="decimal" autocomplete="off" data-modal-initial-focus />
               <small class="form-hint">Enter a reachable management IP, not a customer-facing address.</small>
+            </div>
+            <div class="form-group field-span-2 hidden">
+              <label for="addDeviceCommunity">SNMP community</label>
+              <input class="pmp-community" id="addDeviceCommunity" type="password" autocomplete="new-password" maxlength="255">
+              <small class="form-hint">Encrypted in storage. SNMPv2c sends it in clear text.</small>
             </div>
             <div class="form-group">
               <label for="addDeviceUser">Username <small>(optional)</small></label>
@@ -141,6 +150,10 @@
         <button type="button" class="modal-close" id="closeBulkAdd" aria-label="Close dialog">&times;</button>
       </div>
       <div class="modal-body">
+        <div class="discovery-platform" role="radiogroup" aria-label="Device platform">
+          <label><input type="radio" name="bulkAddPlatform" value="ubiquiti" checked> Ubiquiti</label>
+          <label><input type="radio" name="bulkAddPlatform" value="cambium"> Cambium PMP</label>
+        </div>
         <div class="modal-section">
           <div class="modal-section-title">Discovery targets</div>
           <div class="form-group">
@@ -149,7 +162,12 @@
             <small class="form-hint">Use one address per line or separate addresses with commas. Duplicates are ignored.</small>
           </div>
         </div>
-        <div class="modal-section">
+        <div class="form-group field-span-2 hidden">
+              <label for="bulkAddCommunity">SNMP community</label>
+              <input class="pmp-community" id="bulkAddCommunity" type="password" autocomplete="new-password" maxlength="255">
+              <small class="form-hint">One community applies to this batch. Encrypted in storage. SNMPv2c sends it in clear text.</small>
+            </div>
+            <div class="modal-section">
           <div class="modal-section-title">Credential override <span class="text-muted">Optional</span></div>
           <div class="modal-field-grid">
             <div class="form-group">
@@ -473,6 +491,6 @@
   <script src="/vendor/leaflet-1.9.4/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
   <script src="js/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=156"></script>
+  <script type="module" src="js/app.js?v=157"></script>
 </body>
 </html>

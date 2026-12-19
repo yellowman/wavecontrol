@@ -16,6 +16,7 @@ export function getSTASignal60GHz(d) {
 
 // The AP RX and STA RX columns also carry airMAX, airFiber and LTU readings.
 export function getSignal5GHz(d) {
+  if (d.platform === "cambium") return d.ap_rx || 0
   return d.radio_5ghz?.signal_combined || d.radio_ltu?.signal_combined ||
     d.signal_5ghz || d.signal_ltu || d.signal_airmax ||
     d.radio_5ghz?.signal || d.radio_ltu?.signal || 0
@@ -42,6 +43,7 @@ export function getSTASignal5GHz(d) {
 }
 
 export function getSignal5GHzChains(d) {
+  if (d.platform === "cambium") return [d.rx_h,d.rx_v]
   if (d.radio_5ghz?.signal_per_chain?.length) return d.radio_5ghz.signal_per_chain
   if (d.radio_ltu?.signal_per_chain?.length) return d.radio_ltu.signal_per_chain
   if (d.signal_per_chain?.length) return d.signal_per_chain
