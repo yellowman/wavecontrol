@@ -75,6 +75,8 @@ test('FSPL sorts without power and bars stay in the detail panel', async()=>{
   assert.doesNotMatch(lossText(b),/signal-bar/)
   assert.match(lossSection(b),/signal-bar/)
   assert.match(lossSection(b),/Estimated path loss/)
+  assert.match(lossSection(b),/≈ 120 dB/)
+  assert.equal(lossSection(b).split('≈').length,2)
 })
 
 test('dashboard excess loss only prefixes negative readings',async()=>{

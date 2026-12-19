@@ -1,6 +1,6 @@
 // Read-only views. The only upstream identifier used in a WaveControl URL
 // is the local, negative numeric ID returned by the snapshot.
-import {html,fmt,section,lossText,lossMeter,lossSection} from './radio-display.js?v=4'
+import {html,fmt,section,lossText,lossMeter,lossSection} from './radio-display.js?v=5'
 import {linkBudget,carrierBudget} from './path-loss.js?v=5'
 
 const worstFirst = (a,b) => (linkBudget(b)?.excess ?? -Infinity) - (linkBudget(a)?.excess ?? -Infinity)

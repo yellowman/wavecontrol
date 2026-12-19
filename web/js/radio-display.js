@@ -30,7 +30,7 @@ export function lossMeter(b) {
   if (!b?.loss) return '—'
   const tip = [b.source,fmt(b.frequency,' MHz'),'Loss '+fmt(b.loss,' dB'),'Modeled FSPL '+fmt(b.expected,' dB')].join(' · ')
   const value = b.excess == null ? '—' : meter(b.excess,'loss')
-  return `<span title="${html(tip)}">${b.uncertain ? '≈ ' : ''}${value}</span>`
+  return `<span title="${html(tip)}">${value}</span>`
 }
 
 export function lossSection(b, reported = false) {
@@ -43,7 +43,7 @@ export function lossSection(b, reported = false) {
   if (!b?.loss && b?.expected == null) return ''
   return section('Path loss',[
     ['Modeled FSPL',fmt(b.expected,' dB')],
-    [reported ? 'Reported path loss' : 'Estimated path loss',fmt(b.loss,' dB')],
+    [reported ? 'Reported path loss' : 'Estimated path loss',(b.uncertain && b.loss ? '≈ ' : '') + fmt(b.loss,' dB')],
     ['Excess loss',fmt(b.excess,' dB')],['Frequency',fmt(b.frequency,' MHz')],
     [b.uncertain ? 'Unverified estimate' : 'Source',b.source]
   ],b.excess == null ? '' : lossMeter(b))
