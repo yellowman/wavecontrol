@@ -63,6 +63,7 @@ type Sample struct {
 	Clock    string `json:"clock"`
 }
 type Radio struct {
+	Utilization  *float64 `json:"utilization,omitempty"`
 	ID           string   `json:"id"`
 	Frequency    float64  `json:"frequency,omitempty"`
 	Width        *float64 `json:"width,omitempty"`
@@ -73,14 +74,21 @@ type Radio struct {
 	Loss         *float64 `json:"loss,omitempty"`
 }
 type Reading struct {
-	Samples     []Sample `json:"-"`
-	Latency     *float64 `json:"latency,omitempty"`
-	DLRate      *float64 `json:"dl_rate,omitempty"`
-	ULRate      *float64 `json:"ul_rate,omitempty"`
-	Temperature *float64 `json:"temperature,omitempty"`
-	CPU         *float64 `json:"cpu,omitempty"`
-	Memory      *float64 `json:"ram,omitempty"`
-	Uptime      *float64 `json:"uptime,omitempty"`
+	Satellites  *float64          `json:"gps_satellites,omitempty"`
+	ClockStatus string            `json:"clock_status,omitempty"`
+	GPSLock     string            `json:"gps_lock,omitempty"`
+	Ports       map[string]string `json:"port_speeds,omitempty"`
+	DLPER       *float64          `json:"dl_per,omitempty"`
+	ULPER       *float64          `json:"ul_per,omitempty"`
+	Utilization *float64          `json:"utilization,omitempty"`
+	Samples     []Sample          `json:"-"`
+	Latency     *float64          `json:"latency,omitempty"`
+	DLRate      *float64          `json:"dl_rate,omitempty"`
+	ULRate      *float64          `json:"ul_rate,omitempty"`
+	Temperature *float64          `json:"temperature,omitempty"`
+	CPU         *float64          `json:"cpu,omitempty"`
+	Memory      *float64          `json:"ram,omitempty"`
+	Uptime      *float64          `json:"uptime,omitempty"`
 
 	DL     *float64 `json:"dl_snr,omitempty"`
 	UL     *float64 `json:"ul_snr,omitempty"`
@@ -90,6 +98,7 @@ type Reading struct {
 	Radios []Radio  `json:"tarana_radios,omitempty"`
 }
 type Device struct {
+	Part           string   `json:"part_number,omitempty"`
 	Collector      string   `json:"collector"`
 	CollectorError string   `json:"collector_error,omitempty"`
 	SLA            string   `json:"sla,omitempty"`
@@ -165,6 +174,8 @@ func project(s snapshot, namespace, name string) (View, error) {
 			d.mapMetrics(n.Metrics)
 			if d.Model != "" {
 				d.Product += " · " + d.Model
+			} else if d.Part != "" {
+				d.Product += " · " + d.Part
 			}
 			if d.Lat == nil || d.Lon == nil || (*d.Lat == 0 && *d.Lon == 0) {
 				d.Lat = nil
@@ -226,6 +237,8 @@ func (d *Device) mapMetrics(metrics []metric) {
 		switch field {
 		case "/platform/state/software-version":
 			d.Firmware = m.Text
+		case "/platform/state/part-no":
+			d.Part = m.Text
 		case "/platform/state/model-name":
 			d.Model = m.Text
 		case "/platform/state/serial-no":
@@ -267,10 +280,31 @@ func (d *Device) mapMetrics(metrics []metric) {
 		if visible[p] {
 			d.Samples = append(d.Samples, Sample{p, id, m.Text, m.Received, m.Clock})
 		}
+		switch field {
+		case "/system/clock/state/gps/lock-status":
+			d.GPSLock = m.Text
+		case "/system/clock/state/status":
+			d.ClockStatus = m.Text
+		case "/interfaces/interface/ethernet/state/negotiated-port-speed":
+			if id != "" && m.Text != "SPEED_UNKNOWN" {
+				if d.Ports == nil {
+					d.Ports = make(map[string]string)
+				}
+				d.Ports[id] = strings.TrimPrefix(m.Text, "SPEED_")
+			}
+		}
 		if !numeric {
 			continue
 		}
 		switch field {
+		case "/state/counters/dl-packet-error-rate":
+			d.DLPER = &x
+		case "/state/counters/ul-packet-error-rate":
+			d.ULPER = &x
+		case "/system/clock/state/gps/number-of-satellites":
+			d.Satellites = &x
+		case "/connections/global/state/resource-utilization/total/avg":
+			d.Utilization = &x
 		case "/state/dl-snr":
 			d.DL = &x
 		case "/state/ul-snr":
@@ -309,6 +343,8 @@ func (d *Device) mapMetrics(metrics []metric) {
 		}
 		r := &d.Radios[idx]
 		switch strings.TrimPrefix(p, "/radios/radio/state/") {
+		case "resource-utilization/total/avg":
+			r.Utilization = &x
 		case "operating-frequency":
 			if x > 0 {
 				r.Frequency = x / 1000

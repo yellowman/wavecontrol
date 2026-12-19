@@ -70,3 +70,16 @@ func TestSnapshot(t *testing.T) {
 		t.Fatal("source collision")
 	}
 }
+
+func TestRadioResources(t *testing.T) {
+	d := Device{Online: true, Role: "ap"}
+	d.mapMetrics([]metric{
+		{Path: "/platform/state/part-no", Text: "P1"},
+		{Path: "/interfaces/interface/ethernet/state/negotiated-port-speed", Keys: map[string]string{"interface_name": "ex1"}, Text: "SPEED_10GB"},
+		{Path: "/connections/global/state/resource-utilization/total/avg", Text: "0"},
+		{Path: "/system/clock/state/gps/lock-status", Text: "3", Age: 130},
+	})
+	if d.Part != "P1" || d.Ports["ex1"] != "10GB" || *d.Utilization != 0 || d.GPSLock != "" {
+		t.Fatal(d)
+	}
+}
