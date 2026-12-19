@@ -46,3 +46,22 @@ func TestSessionIdentityAndSparseQuality(t *testing.T) {
 		t.Fatal("accepted reassigned LUID")
 	}
 }
+
+func TestRadioAndSubscriberModel(t *testing.T) {
+	ap := AP(0, "192.0.2.1")
+	ap.radioInfo([]gosnmp.SnmpPDU{
+		{Name: box + "1.3.0", Value: "02:00:00:00:00:01"},
+		{Name: box + "2.83.0", Value: []byte("40.0")},
+		{Name: aps + "12.1.29.0", Value: 0},
+		{Name: sysUptime, Value: uint32(150)},
+	})
+	rows := table{2: {20: {Value: []byte{2, 0, 0, 0, 0, 2}}, 19: {Value: 1}, 90: {Value: 7}}}
+	ds, err := project(ap, rows, nil, rows)
+	if err != nil || len(ds) != 2 {
+		t.Fatal(err)
+	}
+	Bind(ds, 42)
+	if ap.MAC == "" || ds[0].ID != AP(42, ap.IP).ID || *ds[1].Width != 40 || ds[1].Model != "PMP 450b" || *ap.DLUtil != 0 || *ap.Uptime != 1.5 {
+		t.Fatal(ds)
+	}
+}

@@ -29,23 +29,28 @@ const (
 )
 
 type Device struct {
-	ID        int64   `json:"id"`
-	AP        int     `json:"ap_id"`
-	Parent    int64   `json:"parent_id,omitempty"`
-	Role      string  `json:"role"`
-	Platform  string  `json:"platform"`
-	Product   string  `json:"product"`
-	Host      string  `json:"hostname"`
-	IP        string  `json:"ip_address"`
-	MAC       string  `json:"mac"`
-	Version   string  `json:"firmware_version"`
-	Status    string  `json:"status"`
-	Reason    string  `json:"status_reason,omitempty"`
-	Last      string  `json:"last_seen,omitempty"`
-	Frequency float64 `json:"frequency,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	Width     *float64 `json:"channel_width,omitempty"`
+	Lat       *float64 `json:"gps_lat,omitempty"`
+	Lon       *float64 `json:"gps_lon,omitempty"`
+	ID        int64    `json:"id"`
+	AP        int      `json:"ap_id"`
+	Parent    int64    `json:"parent_id,omitempty"`
+	Role      string   `json:"role"`
+	Platform  string   `json:"platform"`
+	Product   string   `json:"product"`
+	Host      string   `json:"hostname"`
+	IP        string   `json:"ip_address"`
+	MAC       string   `json:"mac"`
+	Version   string   `json:"firmware_version"`
+	Status    string   `json:"status"`
+	Reason    string   `json:"status_reason,omitempty"`
+	Last      string   `json:"last_seen,omitempty"`
+	Frequency float64  `json:"frequency,omitempty"`
 	Measurements
 }
 type Measurements struct {
+	Radio
 	Index      int      `json:"luid,omitempty"`
 	RX         *float64 `json:"ap_rx,omitempty"`
 	Horizontal *float64 `json:"rx_h,omitempty"`
@@ -162,9 +167,23 @@ func Poll(ctx context.Context, id int, ip, community string) ([]Device, error) {
 	if !strings.Contains(desc, " CANOPY ") || !strings.Contains(desc, " AP ") {
 		return nil, errors.New("This address did not report a Cambium Canopy AP")
 	}
+	// Keep optional radio fields independent of the required session table.
+	for _, oids := range radioOIDs {
+		if reply, e := c.Get(oids); e == nil && reply.Error == gosnmp.NoError {
+			ap.radioInfo(reply.Variables)
+		}
+	}
+	if ap.Lat == nil || ap.Lon == nil || (*ap.Lat == 0 && *ap.Lon == 0) {
+		ap.Lat = nil
+		ap.Lon = nil
+	}
 	rows, err := read(c, links, 20, 19, 33, 69, 30, 34, 87, 88, 84, 74, 66, 46, 26, 36, 38)
 	if err != nil {
 		return nil, err
+	}
+	models, _ := read(c, links, 90)
+	for idx, r := range rows {
+		r[90] = models[idx][90]
 	}
 	lqi, err := read(c, quality, 2, 3, 6, 4, 7, 10)
 	if err != nil {
@@ -197,6 +216,11 @@ func project(ap Device, rows, lqi, check table) ([]Device, error) {
 		}
 		seen[mac] = true
 		d := Device{ID: identity(ap.AP, mac), AP: ap.AP, Parent: ap.ID, Role: "sta", Platform: ap.Platform, Product: "Cambium PMP SM", Host: text(r[33]), MAC: mac, Version: text(r[30]), Status: "online", Last: ap.Last, Frequency: ap.Frequency}
+		d.Width = ap.Width
+		if model := subscriberModels[text(r[90])]; model != "" {
+			d.Model = model
+			d.Product = "Cambium " + model + " SM"
+		}
 		if d.Host == "" {
 			d.Host = mac
 		}
@@ -239,8 +263,9 @@ func Bind(rows []Device, id int) {
 	for i := range rows {
 		d := &rows[i]
 		d.AP = id
-		d.ID = identity(id, d.MAC)
+		d.ID = identity(id, "")
 		if d.Role == "sta" {
+			d.ID = identity(id, d.MAC)
 			d.Parent = rows[0].ID
 		}
 	}
