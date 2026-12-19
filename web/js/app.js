@@ -9378,8 +9378,9 @@ function renderDrilldownBody() {
       // Search across all fields including features array and pill text
       const d = r.data
       const syncText = d.sync ? 'sync' : ''
-      const searchStr = [d.host, d.radio_name, d.radio_type, d.ssid, d.mode, d.frame, 
-                        d.freq, d.freq2, d.ch_width,d.sync,d.firmware, syncText, ...d.features].join(' ').toLowerCase()
+      const frameText = d.frame?.includes('/') ? 'fixed ' + d.frame : d.frame
+      const searchStr = [d.host, d.radio_name, d.radio_type, d.ssid, d.mode, frameText,
+                        d.freq, d.freq2, d.ch_width,d.firmware, syncText, ...d.features].join(' ').toLowerCase()
       return searchStr.includes(f)
     })
   }
@@ -9396,7 +9397,7 @@ function renderDrilldownBody() {
 
       // Boolean columns
       if (col === 'sync') {
-        return String(va || '').localeCompare(String(vb || '')) * dir
+        return (Number(Boolean(va)) - Number(Boolean(vb))) * dir
       }
       
       // Array columns (features)
@@ -9443,8 +9444,7 @@ function renderDrilldownBody() {
     // Frame pill (fixed/flex with params) - different colors for variations
     let framePill = ''
     if (d.frame) {
-      if (r.device.id < 0) framePill = escapeHTML(d.frame)
-      else if (d.frame.includes('/')) {
+      if (d.frame.includes('/')) {
         // Parse ratio to pick color shade
         const parts = d.frame.split('/')
         const ratio = parseInt(parts[1]) || 50
@@ -9461,7 +9461,7 @@ function renderDrilldownBody() {
     }
     
     // Sync pill
-    const syncPill = r.device.id < 0 ? escapeHTML(d.sync) : d.sync ? pill('SYNC', 'green') : ''
+    const syncPill = d.sync ? pill('SYNC', 'green') : ''
     
     // Feature pills
     const featurePills = d.features.map(f => {

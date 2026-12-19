@@ -38,8 +38,8 @@ export function externalData(d, active) {
     host:d.ip_address, radio_name:d.hostname, radio_type:d.product || d.model,
     ssid, user_count:d.role==='ap' && d.status==='online' ? users : null,
     ...channelColumns(d), mode:d.telemetryd ? (d.role==='ap'?'BN':'RN') : (d.role==='ap'?'AP':'SM'),
-    frame:d.frame_ms ? d.frame_ms+' ms'+(d.dl_ratio ? ' / '+d.dl_ratio+'%' : '') : '',
-    sync:d.sync_status || '', features,
+    frame:d.frame_ms && d.dl_ratio ? d.frame_ms+'/'+d.dl_ratio : '',
+    sync:/^receiving sync\b/i.test(d.sync_status?.trim() || ''), features,
     firmware:d.firmware_version
   }
 }

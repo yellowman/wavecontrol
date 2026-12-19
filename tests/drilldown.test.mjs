@@ -32,3 +32,13 @@ test('color code occupies the network column once, including zero',()=>{
   assert.equal(externalData({platform:'cambium'}).ssid,'')
   assert.equal(externalData({telemetryd:{},network_id:'East'}).ssid,'East')
 })
+
+test('Cambium uses common fixed frame and receiving sync values',()=>{
+  const ap={frame_ms:5,dl_ratio:75,sync_status:'Receiving Sync (100.0% Sync pulses received)'}
+  assert.equal(externalData(ap).sync,true)
+  assert.equal(externalData(ap).frame,'5/75')
+  assert.equal(externalData({...ap,frame_ms:2.5,dl_ratio:60}).frame,'2.5/60')
+  for (const sync_status of ['Generating Sync - Free Run','Not Receiving Sync',undefined]) {
+    assert.equal(externalData({sync_status}).sync,false)
+  }
+})
