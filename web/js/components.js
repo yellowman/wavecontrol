@@ -434,18 +434,17 @@ export function scrollToDevice(id) {
 }
 
 // The wrapping app header determines the space available on every page.
-// The tree and host details can change height during live updates.
+// The header and host details can change height during live updates.
 const appBody = document.querySelector('.app-body')
 const dashboardHeader = document.querySelector('.app-header')
 const bulkToolbar = document.getElementById('bulkToolbar')
 const dashboardSizes = new Map([
   [dashboardHeader, '--header-height'],
-  [document.getElementById('sidebar'), '--tree-height'],
   [document.getElementById('detailPanel'), '--detail-height'],
   [bulkToolbar, '--bulk-height']
 ])
 const dashboardObserver = new ResizeObserver(entries => {
-  // The sidebar's minimum height depends on the header. Apply the dimensions
+  // Apply header, toolbar and panel dimensions
   // together on the next frame, outside the resize notification cycle.
   requestAnimationFrame(() => {
     for (const { target, borderBoxSize } of entries) {

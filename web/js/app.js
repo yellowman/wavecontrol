@@ -13,7 +13,7 @@ import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=91'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=92'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
 } from './virtual-integration.js?v=33'
@@ -11261,6 +11261,14 @@ function highlightCurrentMatch() {
         const content = treeNode.querySelector('.tree-node-content')
         content?.classList.add('search-highlight')
         content?.classList.add('search-current')
+        const tree = treeNode.closest('.sidebar-tree')
+        if (tree && content) {
+          const bounds = tree.getBoundingClientRect()
+          const row = content.getBoundingClientRect()
+          if (row.top < bounds.top || row.bottom > bounds.bottom) {
+            tree.scrollTop += row.top - bounds.top - (tree.clientHeight - row.height) / 2
+          }
+        }
       }
       
       scrollToDevice(deviceId)

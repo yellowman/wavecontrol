@@ -663,35 +663,26 @@ body:is(.page-dashboard, .page-devices) .main-content {
   overflow: visible;
 }
 
-/* A tall side column moves with the rows until its bottom is in view.
-   A shorter one stays directly under the navigation. */
+/* The tree scrolls between its controls and footer, independently of the page. */
 body:is(.page-dashboard, .page-devices) .sidebar {
   position: sticky;
   align-self: flex-start;
   flex: none;
   width: clamp(170px, 13.5vw, var(--sidebar-width));
-  min-height: calc(var(--dashboard-bottom) - var(--dashboard-top));
-  top: min(var(--dashboard-top), calc(var(--dashboard-bottom) - var(--tree-height, 0px)));
+  height: calc(var(--dashboard-bottom) - var(--dashboard-top));
+  top: var(--dashboard-top);
   bottom: auto;
 }
 
-body:is(.page-dashboard, .page-devices) .sidebar-controls {
+body:is(.page-dashboard, .page-devices) :is(.sidebar-controls, .sidebar-footer) {
   display: block;
-  position: sticky;
-  top: var(--dashboard-top);
-  background: var(--bg-sidebar);
-  z-index: 1;
+  flex: none;
 }
 
 body:is(.page-dashboard, .page-devices) .sidebar-tree {
-  overflow: visible;
-  flex: 1 0 auto;
-}
-
-body:is(.page-dashboard, .page-devices) .sidebar-footer {
-  position: sticky;
-  bottom: var(--bulk-height, 0px);
-  background: var(--bg-sidebar);
+  min-height: 0;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
 }
 
 body:is(.page-dashboard, .page-devices) .detail-column:has(> .detail-panel:not(.hidden)) {
