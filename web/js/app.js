@@ -1,8 +1,8 @@
 import {views,drilldownDevices,externalData} from './drilldown.js?v=1'
 import {linkBudget} from './path-loss.js?v=3'
-import {lossText} from './radio-display.js?v=3'
-import { pmpTable, pmpTargets } from './cambium.js?v=4'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=5'
+import {lossText} from './radio-display.js?v=4'
+import { pmpTable, pmpTargets } from './cambium.js?v=5'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=6'
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=30'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=5'
@@ -13,10 +13,10 @@ import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=90'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=91'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=32'
+} from './virtual-integration.js?v=33'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'

@@ -1,7 +1,7 @@
 import {dashboardBudget,linkBudget} from './path-loss.js?v=3'
-import {lossText,lossSection,fmt} from './radio-display.js?v=3'
-import { pmpDetails } from './cambium.js?v=4'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=5'
+import {lossText,lossSection,fmt} from './radio-display.js?v=4'
+import { pmpDetails } from './cambium.js?v=5'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=6'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=5'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=30'
 import { api } from './api.js?v=29'
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=32'
+} from './virtual-integration.js?v=33'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -744,7 +744,7 @@ function buildColumnMenu(cols) {
         <label><input type="checkbox" data-col="mac" ${cols.mac ? 'checked' : ''}/> MAC Address</label>
         <label><input type="checkbox" data-col="fspl" ${cols.fspl ? 'checked' : ''}/> Modeled FSPL</label>
         <label><input type="checkbox" data-col="loss" ${cols.loss ? 'checked' : ''}/> Excess path loss</label>
-        <label title="Include estimates from configurable AP antennas. Estimates are marked ≈."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include configurable antennas</label>
+        <label title="Include estimates from configurable AP antennas. Hover over a value to see the estimate details."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include configurable antennas</label>
         ${signalColumns.map(col => `
           <label><input type="checkbox" data-col="${col.key}" ${cols[col.key] ? 'checked' : ''}/> ${col.downlink ? 'Downlink' : 'Uplink'} · ${col.label}</label>
         `).join('')}
@@ -775,7 +775,7 @@ function renderDeviceHeader() {
       ${cols.ip ? `<th class="cell-ip sortable" data-sort="ip">IP${sortIcon('ip')}</th>` : ''}
       ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
       ${cols.fspl ? `<th class="cell-fspl sortable" data-sort="fspl" title="Modeled free-space path loss from frequency and distance · 60 GHz uses Ubiquiti expected RX instead">Modeled FSPL${sortIcon('fspl')}</th>` : ''}
-      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="60 GHz uses Ubiquiti expected RX minus measured RX · other links use path loss minus modeled FSPL · lower is better · worst Tarana carrier · ≈ uncertain">Excess loss${sortIcon('excessLoss')}</th>` : ''}
+      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="60 GHz uses Ubiquiti expected RX minus measured RX · other links use path loss minus modeled FSPL · lower is better · worst Tarana carrier">Excess loss${sortIcon('excessLoss')}</th>` : ''}
       ${signalColumns.filter(col => cols[col.key]).map(col => {
         const direction = col.downlink ? 'Downlink (AP → STA)' : 'Uplink (STA → AP)'
         const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz or Tarana RN RX'
@@ -869,7 +869,7 @@ function renderDeviceRowContent(device, cols) {
     ${cols.ip !== false ? `<td class="cell-ip">${escapeHTML(device.ip_address || '-')}</td>` : ''}
     ${cols.mac ? `<td class="cell-mac">${escapedMAC}</td>` : ''}
     ${cols.fspl ? `<td class="cell-fspl">${fmt(budget?.expected,' dB')}</td>` : ''}
-    ${cols.loss ? `<td class="cell-loss">${lossText(budget)}</td>` : ''}
+    ${cols.loss ? `<td class="cell-loss">${lossText(budget,true)}</td>` : ''}
     ${renderSignalCells(device, cols)}
     ${cols.product !== false ? `<td class="cell-product" title="${escapedProduct}">${escapedProduct}</td>` : ''}
     ${cols.site !== false ? `<td class="cell-site" title="${siteName}">${siteName}</td>` : ''}

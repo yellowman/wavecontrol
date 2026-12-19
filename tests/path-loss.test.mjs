@@ -74,3 +74,13 @@ test('FSPL sorts without power and bars stay in the detail panel', async()=>{
   assert.match(lossSection(b),/signal-bar/)
   assert.match(lossSection(b),/Estimated path loss/)
 })
+
+test('dashboard excess loss only prefixes negative readings',async()=>{
+  const {lossText} = await import('../web/js/radio-display.js')
+  for (const [excess,label] of [[3.2,'3.2'],[-3.2,'-3.2'],[0,'0.0'],[-0.01,'0.0']]) {
+    const cell = lossText({excess,uncertain:true},true)
+    assert.match(cell,/title="Unverified estimate/)
+    assert.equal(cell.split('>')[1],label+' dB</span')
+  }
+  assert.equal(lossText(null,true),'—')
+})

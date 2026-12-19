@@ -15,10 +15,14 @@ export function meter(value, kind = 'quality', compact = false) {
   }</span>${compact ? '' : label}</span>`
 }
 
-export function lossText(b) {
+export function lossText(b, compact = false) {
   if (b?.excess == null) return '—'
   const tip = b.expectedRX != null ? b.source : [b.source,fmt(b.frequency,' MHz'),'Path loss '+fmt(b.loss,' dB'),'Modeled FSPL '+fmt(b.expected,' dB')].join(' · ')
-  const value = b.excess.toFixed(1)
+  const value = b.excess.toFixed(1).replace(/^-0\.0$/, '0.0')
+  if (compact) {
+    const note = b.uncertain ? 'Unverified estimate · ' : ''
+    return `<span title="${note}${html(tip)}">${value} dB</span>`
+  }
   return `<span title="${html(tip)}">${b.uncertain ? '≈' : ''}${Number(value)>0 ? '+' : ''}${value} dB</span>`
 }
 

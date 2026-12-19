@@ -1,4 +1,4 @@
-import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=3'
+import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=4'
 import {linkBudget} from './path-loss.js?v=3'
 const pct = v => number(v,'%')
 const power = v => number(v,' dBm')
