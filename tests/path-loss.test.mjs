@@ -20,12 +20,30 @@ test('P.525 uses metres and MHz and preserves negative and zero excess',()=>{
   assert.doesNotMatch(view,/<test>/)
   assert.ok(view.indexOf('Modeled FSPL')<view.indexOf('max INR'))
 })
+test('60 GHz compares matching vendor RX pairs without using geometry, antenna gain or backup radio',async()=>{
+  const {lossText,lossSection} = await import('../web/js/radio-display.js')
+  const r={remote_signal:-58,remote_ideal_signal:-52,ideal_signal:-60,signal:-59}
+  const sta={role:'sta',radio_60ghz:r,distance:5000}
+  const b=linkBudget(sta)
+  assert.equal(b.excess,6)
+  assert.equal(b.expected,undefined)
+  assert.match(lossText(b),/expected -52 dBm/)
+  assert.doesNotMatch(lossSection(b),/FSPL/)
+  r.remote_ideal_signal=0
+  assert.equal(linkBudget(sta).excess,-1)
+  delete r.signal
+  assert.equal(linkBudget(sta),undefined)
+  r.remote_ideal_signal=-58
+  assert.equal(linkBudget(sta).excess,0)
+  r.connected=false
+  assert.equal(linkBudget(sta),undefined)
+})
 test('match DL EIRP to fixed STA gain, same frequency and band only',()=>{
-  const ap={id:1,status:'online',model:'Wave-AP',radio_60ghz:{tx_power:20,tx_power_eirp:44,frequency:68040}}
-  const sta={role:'sta',parent_id:1,distance:3000,model:'Wave-LR',radio_60ghz:{frequency:68040,remote_signal:-58}}
-  assert.equal(linkBudget(sta,ap).loss,148)
+  const ap={id:1,status:'online',model:'Wave-AP',radio_5ghz:{tx_power:27,tx_power_eirp:39,frequency:5200}}
+  const sta={role:'sta',parent_id:1,distance:3000,model:'Wave-LR',radio_5ghz:{frequency:5200,remote_signal:-58}}
+  assert.equal(linkBudget(sta,ap).loss,119)
   assert.equal(linkBudget({...sta,model:'Rocket'},ap),undefined)
-  ap.radio_60ghz.frequency=69120
+  ap.radio_5ghz.frequency=5240
   assert.equal(linkBudget(sta,ap),undefined)
   const rocket={...ap,model:'Rocket',radio_5ghz:{frequency:5200,tx_power:23,antenna:{gain:15}}}
   const sm={...sta,model:'PowerBeam 5AC 500',radio_5ghz:{frequency:5200,remote_signal:-60}}

@@ -1,4 +1,4 @@
-import { taranaMatches } from './tarana.js?v=4'
+import { taranaMatches } from './tarana.js?v=5'
 // =============================================================================
 // Virtual Table Integration for WaveControl
 // =============================================================================
@@ -12,7 +12,7 @@ import { taranaMatches } from './tarana.js?v=4'
 
 export { VirtualTable, placeRows } from './virtual-table.js?v=12'
 import { store } from './store.js?v=30'
-import { sortDashboardDevices } from './dashboard-sort.js?v=6'
+import { sortDashboardDevices } from './dashboard-sort.js?v=7'
 
 // =============================================================================
 // CONFIGURATION

@@ -1,5 +1,5 @@
-import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=2'
-import {linkBudget} from './path-loss.js?v=2'
+import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=3'
+import {linkBudget} from './path-loss.js?v=3'
 const pct = v => number(v,'%')
 const power = v => number(v,' dBm')
 const link = d => `<button type="button" class="detail-link-button tarana-link" data-pmp-id="${d.id}">${escape(d.hostname)}</button>`

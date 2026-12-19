@@ -8,7 +8,7 @@ export function meter(value, kind = 'quality', compact = false) {
   const count = loss ? 1 + [3,6,10,15].filter(limit => value <= limit).length
     : Math.max(0, Math.min(5, Math.ceil(value / 20)))
   const label = (loss && value > 0 ? '+' : '') + fmt(value, loss ? ' dB' : '%')
-  const hint = loss ? 'Excess loss over free space · lower is better · 5/4/3/2 bars through 3/6/10/15 dB, 1 above'
+  const hint = loss ? 'Excess loss versus expected · lower is better · 5/4/3/2 bars through 3/6/10/15 dB, 1 above'
     : 'Quality · one bar per 20%'
   return `<span class="radio-reading" title="${hint} · ${label}"><span class="signal-bars radio-meter" aria-hidden="true">${
     Array.from({length:5}, (_,i) => `<span class="signal-bar${i<count?' active':''}"></span>`).join('')
@@ -17,7 +17,7 @@ export function meter(value, kind = 'quality', compact = false) {
 
 export function lossText(b) {
   if (b?.excess == null) return '—'
-  const tip = [b.source,fmt(b.frequency,' MHz'),'Path loss '+fmt(b.loss,' dB'),'Modeled FSPL '+fmt(b.expected,' dB')].join(' · ')
+  const tip = b.expectedRX != null ? b.source : [b.source,fmt(b.frequency,' MHz'),'Path loss '+fmt(b.loss,' dB'),'Modeled FSPL '+fmt(b.expected,' dB')].join(' · ')
   const value = b.excess.toFixed(1)
   return `<span title="${html(tip)}">${b.uncertain ? '≈' : ''}${Number(value)>0 ? '+' : ''}${value} dB</span>`
 }
@@ -30,6 +30,12 @@ export function lossMeter(b) {
 }
 
 export function lossSection(b, reported = false) {
+  if (b?.expectedRX != null) {
+    return section('Ubiquiti 60 GHz · '+b.direction,[
+      ['Expected RX',fmt(b.expectedRX,' dBm')],['Measured RX',fmt(b.measuredRX,' dBm')],
+      ['Excess loss',fmt(b.excess,' dB')]
+    ],meter(b.excess,'loss'))
+  }
   if (!b?.loss && b?.expected == null) return ''
   return section('Path loss',[
     ['Modeled FSPL',fmt(b.expected,' dB')],

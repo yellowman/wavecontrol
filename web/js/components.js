@@ -1,14 +1,14 @@
-import {dashboardBudget,linkBudget} from './path-loss.js?v=2'
-import {lossText,lossSection,fmt} from './radio-display.js?v=2'
-import { pmpDetails } from './cambium.js?v=3'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=4'
+import {dashboardBudget,linkBudget} from './path-loss.js?v=3'
+import {lossText,lossSection,fmt} from './radio-display.js?v=3'
+import { pmpDetails } from './cambium.js?v=4'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=5'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=5'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=30'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=6'
+} from './dashboard-sort.js?v=7'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=31'
+} from './virtual-integration.js?v=32'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -774,8 +774,8 @@ function renderDeviceHeader() {
       ${cols.name ? `<th class="cell-name sortable" data-sort="hostname">Name${sortIcon('hostname')}</th>` : ''}
       ${cols.ip ? `<th class="cell-ip sortable" data-sort="ip">IP${sortIcon('ip')}</th>` : ''}
       ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
-      ${cols.fspl ? `<th class="cell-fspl sortable" data-sort="fspl" title="Modeled free-space path loss from frequency and distance">Modeled FSPL${sortIcon('fspl')}</th>` : ''}
-      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="Path loss above free space · lower is better · worst Tarana carrier · ≈ uncertain">Excess loss${sortIcon('excessLoss')}</th>` : ''}
+      ${cols.fspl ? `<th class="cell-fspl sortable" data-sort="fspl" title="Modeled free-space path loss from frequency and distance · 60 GHz uses Ubiquiti expected RX instead">Modeled FSPL${sortIcon('fspl')}</th>` : ''}
+      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="60 GHz uses Ubiquiti expected RX minus measured RX · other links use path loss minus modeled FSPL · lower is better · worst Tarana carrier · ≈ uncertain">Excess loss${sortIcon('excessLoss')}</th>` : ''}
       ${signalColumns.filter(col => cols[col.key]).map(col => {
         const direction = col.downlink ? 'Downlink (AP → STA)' : 'Uplink (STA → AP)'
         const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz or Tarana RN RX'
