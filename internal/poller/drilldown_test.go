@@ -47,3 +47,19 @@ func TestDrilldownPollsLeaveMembershipUnchangedPostgres(t *testing.T) {
 		t.Fatalf("poll changed the saved membership: %v", err)
 	}
 }
+
+func TestDrilldownDropsInactiveSchedulesPostgres(t *testing.T) {
+	db := testdb.Open(t)
+	_, err := db.Exec(`CREATE TEMP TABLE drilldown_lists(id int,name text,enabled bool,poll_interval int);
+ INSERT INTO drilldown_lists VALUES(1,'active',true,300),(2,'paused',false,300)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Poller{db: db}
+	now := time.Now()
+	prev := map[int]time.Time{1: now, 2: now, 3: now}
+	p.pollDrilldownLists(prev)
+	if len(prev) != 1 || prev[1] != now {
+		t.Fatal(prev)
+	}
+}
