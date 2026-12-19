@@ -1,11 +1,13 @@
 package telemetryd
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,14 +48,27 @@ type candidate struct {
 	ID   string `json:"bn_id"`
 	Last string `json:"last_seen_at"`
 }
+
+// Decode only resource keys used by WaveControl. Arbitrary path keys can
+// be numerous and do not need a separate hash table per measurement.
+type metricKeys struct {
+	RadioID       string `json:"radio_id,omitempty"`
+	LegacyRadioID string `json:"radio-id,omitempty"`
+	ID            string `json:"id,omitempty"`
+	Interface     string `json:"interface_name,omitempty"`
+	Component     string `json:"component_name,omitempty"`
+	CPU           string `json:"cpu_index,omitempty"`
+	Address       string `json:"address_ip,omitempty"`
+}
+
 type metric struct {
-	Path     string            `json:"base_path"`
-	Text     string            `json:"value_text"`
-	Keys     map[string]string `json:"keys"`
-	Source   string            `json:"source_bn_id"`
-	Age      float64           `json:"age_seconds"`
-	Received string            `json:"received_at"`
-	Clock    string            `json:"timestamp_quality"`
+	Path     string     `json:"base_path"`
+	Text     string     `json:"value_text"`
+	Keys     metricKeys `json:"keys"`
+	Source   string     `json:"source_bn_id"`
+	Age      float64    `json:"age_seconds"`
+	Received string     `json:"received_at"`
+	Clock    string     `json:"timestamp_quality"`
 }
 type Sample struct {
 	Path     string `json:"path"`
@@ -190,37 +205,47 @@ func project(s snapshot, namespace, name string) (View, error) {
 // One node may retain several copies of a path after a reconnect or
 // frequency change. Prefer the newest observation for each resource.
 func (d *Device) mapMetrics(metrics []metric) {
-	sort.SliceStable(metrics, func(i, j int) bool { return metrics[i].Age < metrics[j].Age })
+	// Keep the full snapshot intact. Skip unused paths before ordering and
+	// move only pointers when ranking observations by age.
+	ordered := make([]*metric, 0, len(metrics))
+	for i := range metrics {
+		m := &metrics[i]
+		path := m.Path
+		if d.Role == "sta" {
+			if !strings.HasPrefix(path, "/connections/connection/") || (m.Source != "" && m.Source != d.Source.Parent) {
+				continue
+			}
+			path = strings.TrimPrefix(path, "/connections/connection")
+		}
+		if visible[path] && m.Text != "" && len(m.Text) <= 1024 {
+			ordered = append(ordered, m)
+		}
+	}
+	slices.SortStableFunc(ordered, func(a, b *metric) int { return cmp.Compare(a.Age, b.Age) })
 	type key struct{ path, resource string }
 	seen := map[key]bool{}
 	radios := map[string]int{}
-	for _, m := range metrics {
+	for _, m := range ordered {
 		p := m.Path
 		if d.Role == "sta" {
-			if !strings.HasPrefix(p, "/connections/connection/") || (m.Source != "" && m.Source != d.Source.Parent) {
-				continue
-			}
 			p = strings.TrimPrefix(p, "/connections/connection")
-		}
-		if m.Text == "" || len(m.Text) > 1024 {
-			continue
 		}
 		id := ""
 		switch {
 		case strings.HasPrefix(p, "/radios/radio/"):
-			id = m.Keys["radio_id"]
+			id = m.Keys.RadioID
 			if id == "" {
-				id = m.Keys["radio-id"]
+				id = m.Keys.LegacyRadioID
 			}
 			if id == "" {
-				id = m.Keys["id"]
+				id = m.Keys.ID
 			}
 		case strings.HasPrefix(p, "/interfaces/"):
-			id = m.Keys["interface_name"]
+			id = m.Keys.Interface
 		case strings.HasPrefix(p, "/platform/components/"):
-			id = m.Keys["component_name"]
+			id = m.Keys.Component
 		case strings.HasPrefix(p, "/system/cpus/"):
-			id = m.Keys["cpu_index"]
+			id = m.Keys.CPU
 		}
 		k := key{p, id}
 		if seen[k] {
@@ -249,7 +274,7 @@ func (d *Device) mapMetrics(metrics []metric) {
 			d.Network = m.Text
 		case "/interfaces/interface/subinterfaces/subinterface/ipv4/addresses/address/state/prefix-length":
 			if id == "in-backhaul" {
-				if ip, e := netip.ParseAddr(m.Keys["address_ip"]); e == nil && !ip.IsUnspecified() {
+				if ip, e := netip.ParseAddr(m.Keys.Address); e == nil && !ip.IsUnspecified() {
 					d.IP = ip.String()
 				}
 			}

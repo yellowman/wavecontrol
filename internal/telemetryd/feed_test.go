@@ -16,9 +16,9 @@ func TestSnapshot(t *testing.T) {
 		{Path: "/connections/connection/state/dl-snr", Source: "A", Text: "34", Age: 3},
 		{Path: "/connections/connection/state/dl-snr", Source: "A", Text: "32", Age: 1},
 		{Path: "/connections/connection/state/ul-snr", Text: "20", Age: 121},
-		{Path: "/connections/connection/radios/radio/state/rx-signal-level/avg", Keys: map[string]string{"radio_id": "1"}, Text: "-59"},
-		{Path: "/connections/connection/radios/radio/state/rx-signal-level/avg", Keys: map[string]string{"radio_id": "2"}, Text: "-65"},
-		{Path: "/connections/connection/radios/radio/state/operating-frequency", Keys: map[string]string{"radio_id": "2"}, Text: "3560000"},
+		{Path: "/connections/connection/radios/radio/state/rx-signal-level/avg", Keys: metricKeys{RadioID: "1"}, Text: "-59"},
+		{Path: "/connections/connection/radios/radio/state/rx-signal-level/avg", Keys: metricKeys{RadioID: "2"}, Text: "-65"},
+		{Path: "/connections/connection/radios/radio/state/operating-frequency", Keys: metricKeys{RadioID: "2"}, Text: "3560000"},
 		{Path: "/connections/connection/secret", Text: "redacted"},
 	}}}}
 	s.Summary.Generated = time.Now()
@@ -75,11 +75,29 @@ func TestRadioResources(t *testing.T) {
 	d := Device{Online: true, Role: "ap"}
 	d.mapMetrics([]metric{
 		{Path: "/platform/state/part-no", Text: "P1"},
-		{Path: "/interfaces/interface/ethernet/state/negotiated-port-speed", Keys: map[string]string{"interface_name": "ex1"}, Text: "SPEED_10GB"},
+		{Path: "/interfaces/interface/ethernet/state/negotiated-port-speed", Keys: metricKeys{Interface: "ex1"}, Text: "SPEED_10GB"},
 		{Path: "/connections/global/state/resource-utilization/total/avg", Text: "0"},
 		{Path: "/system/clock/state/gps/lock-status", Text: "3", Age: 130},
 	})
 	if d.Part != "P1" || d.Ports["ex1"] != "10GB" || *d.Utilization != 0 || d.GPSLock != "" {
+		t.Fatal(d)
+	}
+}
+
+func TestSnapshotResourceKeysAndOrdering(t *testing.T) {
+	var metrics []metric
+	if err := json.Unmarshal([]byte(`[
+ {"base_path":"/radios/radio/state/operating-frequency","keys":{"radio-id":"1","extra":"unused"},"value_text":"5140000","age_seconds":4},
+ {"base_path":"/radios/radio/state/operating-frequency","keys":{"id":"1"},"value_text":"5700000","age_seconds":1},
+ {"base_path":"/radios/radio/state/operating-frequency","keys":{"radio_id":"1"},"value_text":"5820000","age_seconds":1},
+ {"base_path":"/interfaces/interface/subinterfaces/subinterface/ipv4/addresses/address/state/prefix-length","keys":{"interface_name":"in-backhaul","address_ip":"192.0.2.42"},"value_text":"24"},
+ {"base_path":"/platform/components/component/state/model-name","keys":{"component_name":"sys"},"value_text":"Radio"}
+ ]`), &metrics); err != nil {
+		t.Fatal(err)
+	}
+	d := Device{Role: "ap", Online: true}
+	d.mapMetrics(metrics)
+	if len(d.Radios) != 1 || d.Radios[0].Frequency != 5700 || d.IP != "192.0.2.42" || d.Model != "Radio" || metrics[0].Age != 4 {
 		t.Fatal(d)
 	}
 }

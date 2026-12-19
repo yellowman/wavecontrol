@@ -3,6 +3,7 @@
 package telemetryd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ type Feed struct {
 	client                           *http.Client
 	mu                               sync.RWMutex
 	latest                           View
+	lastSize                         int64 // Used only by the single polling loop. Never retain the response body.
 }
 
 type View struct {
@@ -79,18 +81,36 @@ func (f *Feed) fetch(ctx context.Context) (View, error) {
 	}
 	// Bound the decompressed response. Never publish a partial inventory.
 	const maxSize = 128 << 20
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxSize+1))
-	if err != nil || len(body) > maxSize {
+	// Size the next whole-snapshot read from the previous successful one.
+	// Chunked responses lack a Content-Length. Cap speculative allocation
+	// and keep the independent limit on actual decompressed bytes.
+	if res.ContentLength > maxSize {
+		return View{}, errors.New("Oversized telemetryd snapshot")
+	}
+	size := res.ContentLength
+	if size <= 0 {
+		size = f.lastSize
+	}
+	var body bytes.Buffer
+	if size > 0 {
+		body.Grow(int(min(size+size/8+512, 16<<20)))
+	}
+	n, err := body.ReadFrom(io.LimitReader(res.Body, maxSize+1))
+	if err != nil || n > maxSize {
 		return View{}, errors.New("Incomplete or oversized telemetryd snapshot")
 	}
 	var s snapshot
-	if json.Unmarshal(body, &s) != nil || s.Summary.Generated.IsZero() || s.BNs == nil || s.RNs == nil || s.Summary.BNs != len(s.BNs) || s.Summary.RNs != len(s.RNs) {
+	if json.Unmarshal(body.Bytes(), &s) != nil || s.Summary.Generated.IsZero() || s.BNs == nil || s.RNs == nil || s.Summary.BNs != len(s.BNs) || s.Summary.RNs != len(s.RNs) {
 		return View{}, errors.New("Invalid telemetryd snapshot")
 	}
 	if age := time.Since(s.Summary.Generated); age > 2*time.Minute || age < -2*time.Minute {
 		return View{}, errors.New("Check telemetryd snapshot time and collector clock")
 	}
-	return project(s, f.namespace, f.name)
+	view, err := project(s, f.namespace, f.name)
+	if err == nil {
+		f.lastSize = n
+	}
+	return view, err
 }
 
 func (f *Feed) refresh(ctx context.Context) {
