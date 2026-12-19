@@ -1,3 +1,4 @@
+import {radioOverlay} from './map-radios.js?v=1'
 import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=5'
 import {linkBudget} from './path-loss.js?v=5'
 import {lossText} from './radio-display.js?v=7'
@@ -688,7 +689,7 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
     }
     if (store.currentPage === 'associations' && window.assocCurrentTab === 'tarana') renderAssociationsContent()
     if (store.currentPage === 'reports') renderTaranaReport()
-    if (store.currentPage === 'map') initMap(true)
+    if (store.currentPage === 'map') initMap()
   }, delay)
 }
 
@@ -1481,6 +1482,7 @@ function get5GHzCombined(device) {
 
 // Show login page
 function showLoginPage() {
+  disposeMap()
   cleanupVirtualTable()
   updateBodyPageClass(null)
   const main = document.getElementById('app')
@@ -3329,6 +3331,7 @@ function updateBodyPageClass(page) {
 }
 
 function renderCurrentPage(section) {
+  disposeMap()
   updateBodyPageClass(store.currentPage)
   const main = document.getElementById('app')
   const page = store.currentPage
@@ -5512,28 +5515,17 @@ function formatSize(bytes) {
 
 // ===== MAP PAGE =====
 let mapInstance = null
-let mapLinksLayer = null  // Layer group for links - can be toggled without reinit
-let mapMarkersLayer = null
-let mapMarkerByDeviceID = new Map()
-let mapFilterMode = 'all' // 'all', 'aps', 'stas'
+let mapRadios = null
+let mapFilterMode = 'all'
 
-function updateMapMarkerSizing() {
-  if (!mapInstance) return
-  const container = document.getElementById('mapContainer')
-  if (!container) return
-
-  const zoom = mapInstance.getZoom?.() ?? 0
-
-  // Scale dots down as you zoom out, but never too small to see.
-  // The current UI is tuned for typical Leaflet zoom ranges.
-  const size = Math.max(6, Math.min(16, (2 * zoom) - 4))
-  const border = size >= 12 ? 2 : 1
-
-  container.style.setProperty('--map-dot-size', `${size}px`)
-  container.style.setProperty('--map-dot-border', `${border}px`)
+function disposeMap() {
+  mapInstance?.remove()
+  mapInstance = mapRadios = null
+  window._mapFilteredDevices = null
 }
 
 function renderMapPage(container) {
+  mapFilterMode = 'all'
   container.innerHTML = `
     <div class="page page-map">
       <div class="map-toolbar">
@@ -5559,7 +5551,7 @@ function renderMapPage(container) {
   document.getElementById('mapShowSTAs')?.addEventListener('click', () => setMapFilter('stas'))
   
   // Initialize map
-  setTimeout(() => initMap(), 100)
+  initMap()
 }
 
 function setMapFilter(mode) {
@@ -5603,21 +5595,9 @@ function getMapFilteredDevices() {
 
 function focusMapDevice(deviceId, retry = 0) {
   if (store.currentPage !== 'map') return false
-  const marker = mapMarkerByDeviceID.get(Number(deviceId))
-  if (!mapInstance || !marker) {
-    if (retry < 4) setTimeout(() => focusMapDevice(deviceId, retry + 1), 100)
-    return false
-  }
-  const latLng = marker.getLatLng()
-  const zoom = Math.max(mapInstance.getZoom?.() || 0, 15)
-  mapInstance.setView(latLng, zoom, { animate: true })
-  marker.openPopup()
-  const element = marker.getElement?.()
-  if (element) {
-    element.classList.add('search-current')
-    setTimeout(() => element.classList.remove('search-current'), 2000)
-  }
-  return true
+  if (mapRadios?.focus(deviceId)) return true
+  if (retry < 4) setTimeout(() => focusMapDevice(deviceId, retry + 1), 100)
+  return false
 }
 
 function mapDeviceStatus(device) {
@@ -5627,178 +5607,70 @@ function mapDeviceStatus(device) {
   return { label: status === 'upgrading' ? 'Upgrading' : 'Unknown', color: '#ffcc00' }
 }
 
-function initMap(refresh = false) {
-  const container = document.getElementById('mapContainer')
-  if (!container) {
-    console.error('Map: container not found')
-    return
-  }
-  if (!window.L) {
-    console.error('Map: Leaflet not loaded')
-    container.innerHTML = '<p style="padding:1rem;color:var(--text-2)">Leaflet not loaded. Check network connection.</p>'
-    return
-  }
-  
-  const filter = store.treeFilter || ''
-  const filteredDevices = getMapFilteredDevices()
-  const reuse = refresh && mapInstance && filteredDevices.some(d => d.gps_lat && d.gps_lon)
-  const opened = reuse && Array.from(mapMarkerByDeviceID).find(([, marker]) => marker.isPopupOpen())?.[0]
-  if (reuse) {
-    mapInstance.removeLayer(mapMarkersLayer)
-    mapInstance.removeLayer(mapLinksLayer)
-  } else if (mapInstance) {
-    mapInstance.remove()
-    mapInstance = null
-    mapLinksLayer = null
-    mapMarkersLayer = null
-  }
-  mapMarkerByDeviceID.clear()
-  window._mapFilteredDevices = filteredDevices
-  
-  if (filteredDevices.length === 0) {
-    container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-2);flex-direction:column;gap:1rem">
-        <p>${filter ? 'No devices match filter.' : 'No devices loaded yet.'}</p>
-        <p style="font-size:0.85rem">${filter ? 'Try a different search term.' : 'Devices will appear once polled.'}</p>
-      </div>
-    `
-    return
-  }
-  
-  
-  // Create map centered on first device with GPS or default
-  const devicesWithGPS = filteredDevices.filter(d => d.gps_lat && d.gps_lon)
-  console.log('Map: devices with GPS =', devicesWithGPS.length)
-  
-  // Show message if no devices have GPS
-  if (devicesWithGPS.length === 0) {
-    container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-2);flex-direction:column;gap:1rem">
-        <p>No ${filter ? 'matching ' : ''}devices with GPS coordinates.</p>
-        <p style="font-size:0.85rem">Configure GPS coordinates on your devices to see them on the map.</p>
-      </div>
-    `
-    return
-  }
-  
-  const center = [devicesWithGPS[0].gps_lat, devicesWithGPS[0].gps_lon]
-  
-  try {
-    if (!reuse) {
-      container.replaceChildren()
-      mapInstance = L.map('mapContainer').setView(center, 10)
-
-      // Keep marker dots scaled relative to zoom level (smaller when zoomed out).
-      mapInstance.on('zoom', updateMapMarkerSizing)
-      mapInstance.on('zoomend', updateMapMarkerSizing)
-      updateMapMarkerSizing()
-
-      // Use Leaflet's standard OpenStreetMap raster endpoint. Keep the tile
-      // layer separate so dark-theme styling never alters markers or AP-to-STA links.
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        className: 'wavecontrol-map-tiles',
-        maxZoom: 19
-      }).addTo(mapInstance)
-    }
-    // Create layer groups
-    mapMarkersLayer = L.layerGroup().addTo(mapInstance)
-    mapLinksLayer = L.layerGroup().addTo(mapInstance)
-    
-    // Add device markers (only filtered devices)
-    const markers = []
-    const apMarkers = {}
-    
-    // Build set of filtered device IDs for quick lookup
-    const filteredIds = new Set(filteredDevices.map(d => d.id))
-    
-    filteredDevices.forEach(device => {
-      if (!device.gps_lat || !device.gps_lon) return
-      
-      const { label, color } = mapDeviceStatus(device)
-      const icon = L.divIcon({
-        className: 'map-marker',
-        html: `<div class="marker-dot" style="background:${color}"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8]
-      })
-      
-      const productInfo = device.product || device.model || ''
-      const reading = preferredSignal(device)
-      const marker = L.marker([device.gps_lat, device.gps_lon], { icon })
-        .addTo(mapMarkersLayer)
-        .bindPopup(`
+function mapPopup(device) {
+  const productInfo = device.product || device.model || ''
+  const reading = preferredSignal(device)
+  const {label} = mapDeviceStatus(device)
+  return `
           <strong>${escapeHTML(device.hostname || device.ip_address)}</strong> · ${label}<br>
           ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}${device.ip_address ? 'IP: ' + escapeHTML(device.ip_address) + '<br>' : ''}
           ${device.telemetryd ? `<button type="button" data-tarana-id="${device.id}">View Tarana details</button><br>` : ''}
           ${device.platform === 'cambium' ? `<button type="button" data-pmp-id="${device.id}">View Cambium details</button>` :
             device.telemetryd ? escapeHTML(device.collector) + (device.role === 'sta' ? ' · Excess loss ' + lossText(linkBudget(device)) : '') :
             reading.label + ' · ' + (reading.signal ? `${Number(reading.signal).toFixed(1)} dBm` : 'N/A')}
-        `)
-      
-      markers.push(marker)
-      mapMarkerByDeviceID.set(Number(device.id), marker)
-      if (!device.parent_id) apMarkers[device.id] = marker
-    })
-    
-    if (opened) mapMarkerByDeviceID.get(opened)?.openPopup()
-    
-    // Draw links between APs and STAs (into links layer) - only for filtered devices
-    filteredDevices.forEach(device => {
-      if (!device.parent_id || !device.gps_lat || !device.gps_lon) return
-      
-      // Only draw link if parent is also in filtered set
-      if (!filteredIds.has(device.parent_id)) return
-      
-      const parentMarker = apMarkers[device.parent_id]
-      if (!parentMarker) return
-      
-      const parentLatLng = parentMarker.getLatLng()
-      const { signal, band, quality: serverQuality } = preferredSignal(device)
-      const quality = serverQuality || getSignalQuality(signal || -70, band)
-      const color = device.telemetryd ? mapDeviceStatus(device).color : quality === 'excellent' || quality === 'good' ? '#00c853' : quality === 'fair' ? '#ffc107' : '#f44336'
-      
-      L.polyline(
-        [[parentLatLng.lat, parentLatLng.lng], [device.gps_lat, device.gps_lon]],
-        { color, weight: 2, opacity: 0.7 }
-      ).addTo(mapLinksLayer)
-    })
-    
-    // Apply initial show/hide state for links
-    const showLinksCheckbox = document.getElementById('mapShowLinks')
-    if (showLinksCheckbox && !showLinksCheckbox.checked) {
-      mapInstance.removeLayer(mapLinksLayer)
+        `
+}
+
+function mapLinkColor(device) {
+  if (device.telemetryd) return mapDeviceStatus(device).color
+  const reading = preferredSignal(device)
+  const quality = reading.quality || getSignalQuality(reading.signal || -70, reading.band)
+  return quality === 'excellent' || quality === 'good' ? '#00c853' : quality === 'fair' ? '#ffc107' : '#f44336'
+}
+
+function initMap() {
+  const container = document.getElementById('mapContainer')
+  if (!container) return
+  if (!window.L) {
+    container.textContent = 'Leaflet could not load.'
+    return
+  }
+  const devices = getMapFilteredDevices()
+  const points = devices.filter(d => d.gps_lat && d.gps_lon)
+  window._mapFilteredDevices = devices
+  document.getElementById('mapExportKMZ').onclick = exportMapKMZ
+  if (!points.length && !mapInstance) {
+    container.textContent = !devices.length ? 'No devices match the current filters.' : 'No matching devices have GPS coordinates.'
+    return
+  }
+  const toggle = document.getElementById('mapShowLinks')
+  try {
+    if (!mapInstance) {
+      container.replaceChildren()
+      mapInstance = L.map(container).setView([points[0].gps_lat,points[0].gps_lon], 10)
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        className: 'wavecontrol-map-tiles',
+        maxZoom: 19
+      }).addTo(mapInstance)
+      mapRadios = radioOverlay(L, mapInstance, mapDeviceStatus, mapLinkColor, mapPopup)
+      document.getElementById('mapCenterAll').onclick = () => mapRadios?.center()
+      toggle.onchange = () => mapRadios?.setLinks(toggle.checked)
+      requestAnimationFrame(() => mapInstance?.invalidateSize())
     }
-    
-    // Center all button
-    document.getElementById('mapCenterAll').onclick = () => {
-      if (markers.length > 0) {
-        const group = L.featureGroup(markers)
-        mapInstance.fitBounds(group.getBounds().pad(0.1))
-      }
+    mapRadios.update(points, toggle.checked)
+    document.getElementById('mapCenterAll').disabled = !points.length
+    container.querySelector('.map-empty')?.remove()
+    if (!points.length) {
+      const message = document.createElement('div')
+      message.className = 'map-empty'
+      message.textContent = 'No matching devices with GPS coordinates'
+      container.append(message)
     }
-    
-    // Toggle links - just show/hide the layer, don't reinit
-    document.getElementById('mapShowLinks').onchange = (e) => {
-      if (!mapInstance || !mapLinksLayer) return
-      if (e.target.checked) {
-        mapLinksLayer.addTo(mapInstance)
-      } else {
-        mapInstance.removeLayer(mapLinksLayer)
-      }
-    }
-    
-    // Force resize after a moment
-    setTimeout(() => {
-      if (mapInstance) mapInstance.invalidateSize()
-    }, 200)
-    
-    // KMZ Export button handlers
-    document.getElementById('mapExportKMZ').onclick = exportMapKMZ
-    
   } catch (e) {
+    disposeMap()
     console.error('Map error:', e)
-    container.innerHTML = `<p style="padding:1rem;color:var(--red)">Map error: ${escapeHTML(e.message)}</p>`
+    container.textContent = 'Map error: ' + e.message
   }
 }
 
@@ -11410,7 +11282,7 @@ async function refreshPMP(user = store.user) {
   if (selected < 0 && !store.getDeviceById(selected)) document.getElementById('detailPanel')?.classList.add('hidden')
   if (changed) renderTree(store.treeFilter)
   if (store.currentPage === 'drilldown') renderDrilldownBody()
-  if (changed && store.currentPage === 'map') initMap(true)
+  if (changed && store.currentPage === 'map') initMap()
   if (['dashboard','devices'].includes(store.currentPage)) {
     if (changed) renderDevices(document.getElementById('app'))
     else {

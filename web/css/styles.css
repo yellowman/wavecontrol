@@ -4306,20 +4306,16 @@ html[data-theme="dark"] #mapContainer .leaflet-control-attribution a {
   color: var(--cyan);
 }
 
-.map-marker {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.map-marker .marker-dot {
-  /* size controlled by zoom-based CSS vars on #map */
-  width: var(--map-dot-size, 16px);
-  height: var(--map-dot-size, 16px);
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: var(--map-dot-border, 2px) solid white;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+.map-empty {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 500;
+  background: var(--bg-2);
+  color: var(--text-0);
+  padding: .5rem 1rem;
+  pointer-events: none;
 }
 
 .leaflet-popup-content-wrapper {
