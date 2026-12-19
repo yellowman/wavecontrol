@@ -191,7 +191,7 @@ The Quality page provides **table-driven analytics** for AP<->Client monitoring 
 2. **Modulation Rates** - Same layout, but evaluates modulation/MCS/rate health
 3. **Issues Queue** - Signal, modulation and interference issues
 4. **Interference** - Each online AP contributes its highest valid reading across radios. The count includes APs that reach the warning threshold. Change thresholds under **Settings → Alerts & reports → Quality Thresholds**. Set the warning threshold to zero to disable these warnings. The Alerts badge counts open alerts separately.
-5. **Mismatches** - Data-quality view for identifier collisions/duplicates
+5. **Mismatches** - Review duplicate MACs, IP collisions and stations listed under other stations across all sites. Search by name, IP, MAC or SSID. Expand an address to compare all devices in the group, then select a name to open its details.
 
 **Signal Levels Features:**
 - Columns: Status, Name, Site, Clients, Distribution bar, Poor count, Poor %, Worst signal, Health

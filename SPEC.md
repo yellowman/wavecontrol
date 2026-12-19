@@ -3891,9 +3891,9 @@ Persistence:
 
 #### Mismatches
 
-The Mismatches tab is a data-quality tool. It highlights and allows deletion of:
-- **Duplicate MAC groups** (case-insensitive)
-- **IP collisions** (one IP used by multiple MACs; includes SSID context column)
+The Mismatches tab checks inventory across all sites. Its filters count duplicate MAC groups (case-insensitive), IP collisions (one IP used by multiple distinct MACs) and stations that have another station as their parent.
+
+Search matches a name, IP, MAC or SSID on any member and keeps the whole group or parent link visible. Expanding an address shows the inventory records and their SSIDs. Editors and administrators can delete an inventory record from an expanded group after reviewing the device and any child devices that would also be removed.
 
 #### Signal Quality Thresholds
 

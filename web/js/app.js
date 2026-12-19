@@ -1,6 +1,7 @@
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=26'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=1'
+import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
 import { preferredSignal } from './dashboard-sort.js?v=2'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
@@ -5831,8 +5832,9 @@ function renderAssociationsPage(container) {
   // State - preserve existing state if already initialized
   if (!window.assocExpandedAPs) window.assocExpandedAPs = new Set()
   if (!window.assocCurrentTab) window.assocCurrentTab = 'signal'
-  if (!window.mismatchExpandedGroups) window.mismatchExpandedGroups = new Set()
-  // Don't reset selectedDevice here
+  const search = container.querySelector('#assocSearch')
+  let apSearch = ''
+  if (currentTab === 'mismatches') search.value = store.getState().mismatchesFilter
   
   renderAssociationsContent()
   
@@ -5841,14 +5843,20 @@ function renderAssociationsPage(container) {
     tab.addEventListener('click', () => {
       container.querySelectorAll('.assoc-tab').forEach(t => t.classList.remove('active'))
       tab.classList.add('active')
+      if (window.assocCurrentTab !== 'mismatches') apSearch = search.value
       window.assocCurrentTab = tab.dataset.tab
+      search.value = window.assocCurrentTab === 'mismatches' ? store.getState().mismatchesFilter : apSearch
       renderAssociationsContent()
+      container.querySelector('#assocTabContent').scrollTop = 0
     })
   })
   
   // Filters
   document.getElementById('assocSite')?.addEventListener('change', () => renderAssociationsContent())
-  document.getElementById('assocSearch')?.addEventListener('input', () => renderAssociationsContent())
+  search.addEventListener('input', () => {
+    if (window.assocCurrentTab === 'mismatches') store.set({ mismatchesFilter: search.value })
+    renderAssociationsContent()
+  })
   document.getElementById('assocSort')?.addEventListener('change', () => renderAssociationsContent())
 }
 
@@ -6299,354 +6307,162 @@ function computeAPModulationData(aps) {
 // Mismatches (Data Quality)
 // ============================================
 
-function computeMismatches(devices, filterText = '') {
-  const filter = (filterText || '').toLowerCase()
-
-  const all = Array.isArray(devices) ? devices : []
-  const deviceById = new Map()
-  for (const d of all) {
-    if (d && d.id != null) deviceById.set(d.id, d)
+function renderMismatchesTab(container, summary, filter) {
+  const { duplicateMacGroups, duplicateIPGroups, staParentLoops } = computeMismatches(store.devices, filter)
+  const counts = {
+    all: duplicateMacGroups.length + duplicateIPGroups.length + staParentLoops.length,
+    mac: duplicateMacGroups.length, ip: duplicateIPGroups.length, sta: staParentLoops.length
   }
-  const filteredDevices = []
+  const labels = { all: 'All', mac: 'Duplicate MACs', ip: 'IP collisions', sta: 'STA parents' }
 
-  const macGroups = new Map()
-  const ipGroups = new Map()
-
-	for (const d of all) {
-    if (!d) continue
-
-    const name = (d.name || d.hostname || '').toLowerCase()
-    const ipLower = (d.ip || '').toLowerCase()
-    const macLower = (d.mac || '').toLowerCase()
-    const ssid = d.ssid || ''
-    const ssidLower = (ssid || '').toLowerCase()
-
-    if (filter) {
-      if (!name.includes(filter) && !ipLower.includes(filter) && !macLower.includes(filter) && !ssidLower.includes(filter)) {
-        continue
+  // Keep the controls mounted when the live inventory refreshes.
+  let results = container.querySelector('.mismatch-results')
+  if (!results) {
+    summary.innerHTML = `
+      <nav class="section-menu mismatch-menu" aria-label="Filter mismatches">
+        ${Object.entries(labels).map(([key, label]) => `
+          <button type="button" data-mismatch-type="${key}">${label} <span></span></button>`).join('')}
+      </nav>
+      <span class="mismatch-scope"></span>`
+    container.innerHTML = '<div class="admin-content mismatch-results" data-type="all"></div>'
+    results = container.firstElementChild
+    summary.querySelector('.mismatch-menu').addEventListener('click', event => {
+      const button = event.target.closest('[data-mismatch-type]')
+      if (!button) return
+      results.dataset.type = button.dataset.mismatchType
+      renderAssociationsContent()
+      container.scrollTop = 0
+    })
+    results.addEventListener('toggle', event => {
+      const group = event.target
+      if (!group.matches('.mismatch-group')) return
+      const key = group.dataset.key
+      const expanded = store.getState().mismatchExpanded
+      if (Boolean(expanded[key]) !== group.open) {
+        store.set({ mismatchExpanded: { ...expanded, [key]: group.open } })
       }
-    }
-
-		filteredDevices.push(d)
-
-    // Duplicate MACs
-    if (macLower) {
-      let g = macGroups.get(macLower)
-      if (!g) {
-        g = { mac: macLower, devices: [], ips: new Set(), ssids: new Set() }
-        macGroups.set(macLower, g)
-      }
-      g.devices.push(d)
-      if (d.ip) g.ips.add(d.ip)
-      if (ssid) g.ssids.add(ssid)
-    }
-
-    // Duplicate IPs
-    if (d.ip) {
-      const key = d.ip
-      let g = ipGroups.get(key)
-      if (!g) {
-        g = { ip: key, devices: [], macs: new Set(), ssids: new Set() }
-        ipGroups.set(key, g)
-      }
-      g.devices.push(d)
-      if (macLower) g.macs.add(macLower)
-      if (ssid) g.ssids.add(ssid)
-    }
+    }, true)
+    results.addEventListener('click', event => {
+      const button = event.target.closest('.mismatch-delete')
+      if (button) deleteMismatchDevice(button)
+    })
   }
 
-  const duplicateMacGroups = [...macGroups.values()]
-    .filter(g => g.devices.length > 1)
-    .map(g => ({ ...g, ips: [...g.ips], ssids: [...g.ssids] }))
-    .sort((a, b) => b.devices.length - a.devices.length || a.mac.localeCompare(b.mac))
+  const selected = results.dataset.type
+  for (const button of summary.querySelectorAll('[data-mismatch-type]')) {
+    const key = button.dataset.mismatchType
+    button.setAttribute('aria-pressed', String(key === selected))
+    button.querySelector('span').textContent = counts[key]
+  }
+  summary.querySelector('.mismatch-scope').textContent = `All sites · ${store.devices.length.toLocaleString()} devices`
 
-  const duplicateIPGroups = [...ipGroups.values()]
-    .filter(g => g.devices.length > 1)
-    .map(g => ({ ...g, macs: [...g.macs], ssids: [...g.ssids] }))
-    .sort((a, b) => b.devices.length - a.devices.length || a.ip.localeCompare(b.ip))
+  const canEdit = canEditFleet()
+  const sections = []
+  function section(type, title, description, body) {
+    if (!counts[type] || (selected !== 'all' && selected !== type)) return
+    sections.push(`
+      <section>
+        <div class="admin-subhead"><h4>${title}</h4><span>${description}</span></div>
+        ${body()}
+      </section>`)
+  }
+  section('mac', 'Duplicate MAC addresses', 'Multiple records share a MAC address', () =>
+    duplicateMacGroups.map(group => renderMismatchGroup(group, canEdit)).join(''))
+  section('ip', 'IP collisions', 'Different MAC addresses share an IP address', () =>
+    duplicateIPGroups.map(group => renderMismatchGroup(group, canEdit)).join(''))
+  section('sta', 'STA parents', 'These stations have a station listed as their parent', () => `
+    <table class="admin-table mismatch-table">
+      <thead><tr><th>Station</th><th>Station IP</th><th>Parent station</th><th>Parent IP</th></tr></thead>
+      <tbody>${staParentLoops.map(({ sta, parent }) => `
+        <tr>
+          <td data-label="Station">${mismatchDeviceLink(sta)}</td>
+          <td data-label="Station IP">${escapeHTML(deviceIP(sta) || '—')}</td>
+          <td data-label="Parent station">${mismatchDeviceLink(parent)}</td>
+          <td data-label="Parent IP">${escapeHTML(deviceIP(parent) || '—')}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>`)
 
-	// Likely loops: STAs parented by other STAs
-	const staParentLoops = []
-	for (const d of filteredDevices) {
-		if (!d) continue
-		const role = String(d.role || '').toLowerCase()
-		if (role !== 'sta') continue
-		const pid = d.parent_id
-		if (!pid) continue
-		const parent = deviceById.get(pid)
-		if (!parent) continue
-		const parentRole = String(parent.role || '').toLowerCase()
-		if (parentRole === 'sta') {
-			staParentLoops.push({ sta: d, parent })
-		}
-	}
-
-	return { duplicateMacGroups, duplicateIPGroups, staParentLoops }
+  const empty = {
+    all: 'No mismatches detected.', mac: 'No duplicate MAC addresses.',
+    ip: 'No IP collisions.', sta: 'No stations have a station as their parent.'
+  }
+  const message = filter.trim() ? 'No results for this search.' : empty[selected]
+  const html = sections.join('') || `<div class="empty-state" role="status">${message}</div>`
+  // Signal updates arrive much more often than inventory changes. Replacing
+  // unchanged rows would interrupt keyboard focus and native disclosures.
+  if (html === results.renderedMarkup) return
+  results.renderedMarkup = html
+  results.innerHTML = html
+  const expanded = store.getState().mismatchExpanded
+  for (const group of results.querySelectorAll('.mismatch-group')) {
+    group.open = Boolean(expanded[group.dataset.key])
+  }
 }
 
-function renderMismatchesTab(container) {
-  const devices = store.getState().devices || []
-  const filter = store.getState().mismatchesFilter || ''
-
-	const { duplicateMacGroups, duplicateIPGroups, staParentLoops } = computeMismatches(devices, filter)
-
-	const hasAny = duplicateMacGroups.length || duplicateIPGroups.length || staParentLoops.length
-
-  container.innerHTML = `
-    <div class="quality-panel">
-      <div class="quality-panel-header">
-        <div class="quality-panel-title">Mismatches</div>
-        <div class="quality-panel-controls">
-          <input id="mismatchesFilter" class="input" placeholder="Filter..." value="${escapeHTML(filter)}" />
-        </div>
-      </div>
-
-      ${!hasAny ? `
-        <div class="empty-state">
-          <div class="empty-title">No mismatches detected</div>
-          <div class="empty-subtitle">Duplicate MAC / IP checks run across all known devices.</div>
-        </div>
-      ` : ''}
-
-      <div class="mismatch-grid">
-        <div class="mismatch-card">
-          <div class="mismatch-card-header">
-            <div class="mismatch-card-title">Duplicate MAC Addresses</div>
-            <div class="mismatch-card-stat">${duplicateMacGroups.length}</div>
-          </div>
-          <div class="mismatch-card-body">
-            ${duplicateMacGroups.length ? `
-              <table class="table table-compact">
-                <thead>
-                  <tr>
-                    <th></th>
-                    <th class="col-ip">MAC Address</th>
-                    <th class="col-site">Rows</th>
-                    <th>IPs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${duplicateMacGroups.map(renderMismatchMacGroupRow).join('')}
-                </tbody>
-              </table>
-            ` : `<div class="mismatch-empty">No duplicate MACs.</div>`}
-          </div>
-        </div>
-
-        <div class="mismatch-card">
-          <div class="mismatch-card-header">
-            <div class="mismatch-card-title">IP Collisions</div>
-            <div class="mismatch-card-stat">${duplicateIPGroups.length}</div>
-          </div>
-          <div class="mismatch-card-body">
-            ${duplicateIPGroups.length ? `
-              <table class="table table-compact">
-                <thead>
-                  <tr>
-                    <th></th>
-                    <th class="col-ip">IP Address</th>
-                    <th class="col-site">Rows</th>
-                    <th>SSIDs</th>
-                    <th>MACs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${duplicateIPGroups.map(renderMismatchIPGroupRow).join('')}
-                </tbody>
-              </table>
-            ` : `<div class="mismatch-empty">No IP collisions.</div>`}
-          </div>
-        </div>
-
-		<div class="mismatch-card">
-			<div class="mismatch-card-header">
-				<div class="mismatch-card-title">STA Parent Loops</div>
-				<div class="mismatch-card-stat">${staParentLoops.length}</div>
-			</div>
-			<div class="mismatch-card-body">
-				${staParentLoops.length ? `
-					<table class="table table-compact">
-						<thead>
-							<tr>
-								<th>STA</th>
-								<th class="col-ip">STA IP</th>
-								<th>Parent</th>
-								<th class="col-ip">Parent IP</th>
-							</tr>
-						</thead>
-						<tbody>
-							${staParentLoops.map(({ sta, parent }) => {
-								const staLabel = `#${sta.id} ${sta.name || sta.hostname || sta.ip || sta.mac || ''}`.trim()
-								const parentLabel = `#${parent.id} ${parent.name || parent.hostname || parent.ip || parent.mac || ''}`.trim()
-								return `
-								<tr>
-									<td><button type="button" class="detail-link detail-link-button" data-wc-action="select-device" data-device-id="${sta.id}">${escapeHTML(staLabel)}</button></td>
-									<td class="col-ip">${escapeHTML(sta.ip || '')}</td>
-									<td><button type="button" class="detail-link detail-link-button" data-wc-action="select-device" data-device-id="${parent.id}">${escapeHTML(parentLabel)}</button></td>
-									<td class="col-ip">${escapeHTML(parent.ip || '')}</td>
-								</tr>
-								`
-							}).join('')}
-						</tbody>
-					</table>
-				` : `<div class="mismatch-empty">No STA parent loops.</div>`}
-			</div>
-		</div>
-      </div>
-    </div>
-  `
-
-  const filterInput = document.getElementById('mismatchesFilter')
-  filterInput.addEventListener('input', (e) => {
-    store.setState({ mismatchesFilter: e.target.value })
-    renderCurrentQualityTab()
-  })
-
-  // Toggle expandable groups
-  document.querySelectorAll('.mismatch-toggle').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const type = btn.dataset.type
-      const key = btn.dataset.key
-      const expanded = store.getState().mismatchExpanded || {}
-      const next = { ...expanded }
-      const k = `${type}:${key}`
-      next[k] = !next[k]
-      store.setState({ mismatchExpanded: next })
-      renderCurrentQualityTab()
-    })
-  })
-
-  // "Delete" actions (for convenience)
-  document.querySelectorAll('.mismatch-delete').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = btn.dataset.id
-      if (!id) return
-      const confirmed = await showConfirmDialog(
-        'The inventory record will be permanently removed from WaveControl. Polling history and relationships may no longer be available.',
-        {
-          title: 'Remove device from WaveControl?',
-          eyebrow: 'Inventory deletion',
-          confirmText: 'Remove device',
-          tone: 'danger',
-          calloutTitle: 'This cannot be undone from the application.'
-        }
-      )
-      if (!confirmed) return
-      try {
-        await api.deleteDevice(id)
-        await refreshDevices()
-        renderCurrentQualityTab()
-      } catch (e) {
-        showToast('Failed to delete device: ' + e.message, 'error')
-      }
-    })
-  })
+function mismatchDeviceLink(device) {
+  const name = device.hostname || device.name || deviceIP(device) || device.mac || 'Device'
+  return `<button type="button" class="detail-link detail-link-button mismatch-link" data-wc-action="select-device" data-device-id="${escapeAttr(device.id)}">${escapeHTML(name)} <span>#${escapeHTML(device.id)}</span></button>`
 }
 
-function renderMismatchMacGroupRow(group) {
-  const expanded = store.getState().mismatchExpanded || {}
-  const k = `mac:${group.mac}`
-  const isOpen = !!expanded[k]
-
-  const ipList = group.ips.length ? group.ips.join(', ') : '—'
-
+function renderMismatchGroup(group, canEdit) {
+  const key = group.mac ? `mac:${group.mac}` : `ip:${group.ip}`
+  const list = values => values.length ? escapeHTML(values.slice(0, 3).join(', ')) +
+    (values.length > 3 ? ` +${values.length - 3} more` : '') : '—'
   return `
-    <tr>
-      <td class="col-expand">
-        <button class="mismatch-toggle" data-type="mac" data-key="${escapeHTML(group.mac)}">${isOpen ? '▾' : '▸'}</button>
-      </td>
-      <td class="mono">${escapeHTML(group.mac)}</td>
-      <td class="mono">${group.devices.length}</td>
-      <td class="mono">${escapeHTML(ipList)}</td>
-    </tr>
-    ${isOpen ? `
-      <tr class="mismatch-expanded">
-        <td colspan="4">
-          <table class="table table-compact nested">
-            <thead>
-              <tr>
-                <th class="col-id">ID</th>
-                <th>Name</th>
-                <th class="col-ip">IP</th>
-                <th class="col-site">SSID</th>
-                <th class="col-mac">MAC</th>
-                <th class="col-site">Platform</th>
-                <th class="col-action">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${group.devices.map(d => renderMismatchDeviceRow(d, true)).join('')}
-            </tbody>
-          </table>
-        </td>
-      </tr>
-    ` : ''}
-  `
+    <details class="mismatch-group" data-key="${escapeAttr(key)}">
+      <summary>
+        <strong>${escapeHTML(group.mac || group.ip)}</strong>
+        <span>${group.devices.length} devices</span>
+        ${group.mac ? `<span class="mismatch-ips"><b>IPs</b> ${list(group.ips)}</span>` : `
+          <span><b>SSIDs</b> ${list(group.ssids)}</span>
+          <span><b>MACs</b> ${list(group.macs)}</span>`}
+      </summary>
+      <table class="admin-table mismatch-table">
+        <thead><tr>
+          <th>Device</th><th>IP address</th><th>MAC address</th><th>SSID</th><th>Platform</th>
+          ${canEdit ? '<th class="mismatch-action">Action</th>' : ''}
+        </tr></thead>
+        <tbody>${group.devices.map(d => `
+          <tr>
+            <td data-label="Device">${mismatchDeviceLink(d)}</td>
+            <td data-label="IP address">${escapeHTML(deviceIP(d) || '—')}</td>
+            <td data-label="MAC address">${escapeHTML(d.mac || '—')}</td>
+            <td data-label="SSID">${escapeHTML(d.ssid || '—')}</td>
+            <td data-label="Platform">${escapeHTML(d.platform || d.Platform || '—')}</td>
+            ${canEdit ? `<td><div class="admin-actions"><button type="button" class="btn btn-danger mismatch-delete"
+              data-id="${escapeAttr(d.id)}" aria-label="Delete device #${escapeAttr(d.id)}">Delete</button></div></td>` : ''}
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </details>`
 }
 
-function renderMismatchIPGroupRow(group) {
-  const expanded = store.getState().mismatchExpanded || {}
-  const k = `ip:${group.ip}`
-  const isOpen = !!expanded[k]
-
-  const macList = group.macs.length ? group.macs.join(', ') : '—'
-  const ssidList = (group.ssids || []).filter(Boolean)
-  const ssidDisplay = ssidList.length ? ssidList.join(', ') : '—'
-
-  return `
-    <tr>
-      <td class="col-expand">
-        <button class="mismatch-toggle" data-type="ip" data-key="${escapeHTML(group.ip)}">${isOpen ? '▾' : '▸'}</button>
-      </td>
-      <td class="mono">${escapeHTML(group.ip)}</td>
-      <td class="mono">${group.devices.length}</td>
-      <td>${escapeHTML(ssidDisplay)}</td>
-      <td class="mono">${escapeHTML(macList)}</td>
-    </tr>
-    ${isOpen ? `
-      <tr class="mismatch-expanded">
-        <td colspan="5">
-          <table class="table table-compact nested">
-            <thead>
-              <tr>
-                <th class="col-id">ID</th>
-                <th>Name</th>
-                <th class="col-ip">IP</th>
-                <th class="col-site">SSID</th>
-                <th class="col-mac">MAC</th>
-                <th class="col-site">Platform</th>
-                <th class="col-action">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${group.devices.map(d => renderMismatchDeviceRow(d, true)).join('')}
-            </tbody>
-          </table>
-        </td>
-      </tr>
-    ` : ''}
-  `
-}
-
-function renderMismatchDeviceRow(d, asTableRowOnly = false) {
-  const name = d.name || d.hostname || ''
-  const ip = d.ip || '—'
-  const mac = d.mac || '—'
-  const platform = d.platform || d.Platform || '—'
-  const ssid = d.ssid || '—'
-
-  // Only used inside nested tables
-  return `
-    <tr>
-      <td class="mono">${escapeHTML(String(d.id || ''))}</td>
-      <td>${escapeHTML(name)}</td>
-      <td class="mono">${escapeHTML(ip)}</td>
-      <td>${escapeHTML(ssid)}</td>
-      <td class="mono">${escapeHTML(mac)}</td>
-      <td>${escapeHTML(platform)}</td>
-      <td><button class="btn btn-xs btn-danger mismatch-delete" data-id="${escapeHTML(String(d.id || ''))}">Delete</button></td>
-    </tr>
-  `
+async function deleteMismatchDevice(button) {
+  const id = positiveInt(button.dataset.id)
+  const device = store.getDeviceById(id)
+  if (!device || !canEditFleet()) return
+  const label = [device.hostname || device.name, deviceIP(device), device.mac].filter(Boolean).join(' · ')
+  const children = store.devices.filter(d => d.parent_id === id).length
+  const confirmed = await showConfirmDialog(
+    `WaveControl will permanently remove ${label} (inventory #${id}).` +
+      (children ? ` This also removes ${children} child device${children === 1 ? '' : 's'}.` : ''),
+    {
+      title: 'Delete device?', eyebrow: 'Inventory deletion', confirmText: 'Delete device', tone: 'danger',
+      calloutTitle: 'This cannot be undone from the application.'
+    }
+  )
+  if (!confirmed) return
+  try {
+    button.disabled = true
+    await api.deleteDevice(id)
+    await refreshDevices()
+    showToast('Device deleted', 'success')
+  } catch (e) {
+    showToast('Failed to delete device: ' + e.message, 'error')
+  } finally {
+    button.disabled = false
+  }
 }
 
 // ============================================
@@ -6847,29 +6663,12 @@ function renderAssociationsContent() {
   const filter = (searchEl?.value || '').toLowerCase()
   const sortBy = sortSel?.value || 'poor_pct'
 
-  // Mismatches tab
-  if (currentTab === 'mismatches') {
-    const mismatchData = computeMismatches(store.devices, filter)
-
-    if (summaryEl) {
-      summaryEl.innerHTML = `
-        <div class="assoc-summary-stats">
-          <div class="assoc-stat ${mismatchData.duplicateMacGroups.length > 0 ? 'warning' : ''}">
-            <span class="assoc-stat-value">${mismatchData.duplicateMacGroups.length}</span>
-            <span class="assoc-stat-label">Duplicate MAC groups</span>
-          </div>
-          <div class="assoc-stat ${mismatchData.duplicateIPGroups.length > 0 ? 'danger' : ''}">
-            <span class="assoc-stat-value">${mismatchData.duplicateIPGroups.length}</span>
-            <span class="assoc-stat-label">IP collisions</span>
-          </div>
-        </div>
-        <div class="assoc-legend">
-          <span class="legend-item">This view is for cleaning data inconsistencies (duplicates / IP reuse).</span>
-        </div>
-      `
-    }
-
-    renderMismatchesTab(tabContent, mismatchData)
+  const mismatches = currentTab === 'mismatches'
+  tabContent.closest('.page-associations').classList.toggle('show-mismatches', mismatches)
+  searchEl.placeholder = mismatches ? 'Search name, IP, MAC or SSID' : 'Search...'
+  searchEl.setAttribute('aria-label', mismatches ? 'Search mismatches by name, IP, MAC or SSID' : 'Search access points and stations')
+  if (mismatches) {
+    renderMismatchesTab(tabContent, summaryEl, filter)
     return
   }
 
