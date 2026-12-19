@@ -393,6 +393,15 @@ CREATE TABLE IF NOT EXISTS alert_notification_outbox (
 CREATE INDEX IF NOT EXISTS idx_alert_notification_outbox_due
     ON alert_notification_outbox(status, next_attempt_at, id);
 
+-- Collector configuration only. Snapshots stay in RAM.
+CREATE TABLE IF NOT EXISTS telemetryd_sources (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    endpoint TEXT NOT NULL UNIQUE,
+    token TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL
+);
+
 -- Reports
 CREATE TABLE IF NOT EXISTS reports (
     id SERIAL PRIMARY KEY,

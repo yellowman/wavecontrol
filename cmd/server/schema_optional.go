@@ -17,6 +17,13 @@ func ensureRuntimeSchema(db *sql.DB) error {
 	defer tx.Rollback()
 
 	statements := []string{
+		`CREATE TABLE IF NOT EXISTS telemetryd_sources (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    endpoint TEXT NOT NULL UNIQUE,
+    token TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL
+)`,
 		`INSERT INTO roles (name) VALUES ('administrator'), ('creator'), ('editor'), ('viewer') ON CONFLICT (name) DO NOTHING`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version BIGINT NOT NULL DEFAULT 1`,
 		`ALTER TABLE devices

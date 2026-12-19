@@ -280,7 +280,11 @@ func main() {
 	if _, err := os.Stat(filepath.Join(*flagWebRoot, "index.html")); err != nil {
 		log.Printf("WARNING: index.html not found at %s/index.html", *flagWebRoot)
 	}
-	r := buildRouter(db, []byte(jwtSecret), statsStore, fwService, devicePoller, wsHub, jobScheduler, jobRunner, ultraDebug, tlsManager, bulkOps, alertManager, secretStore, *flagWebRoot, debugMode)
+	feed, err := newCollectors(ctx, db, secretStore)
+	if err != nil {
+		logFatal("load telemetryd sources: %v", err)
+	}
+	r := buildRouter(feed, db, []byte(jwtSecret), statsStore, fwService, devicePoller, wsHub, jobScheduler, jobRunner, ultraDebug, tlsManager, bulkOps, alertManager, secretStore, *flagWebRoot, debugMode)
 
 	// Create server
 	srv := &http.Server{
@@ -816,7 +820,7 @@ func originGuard(allowedOrigins []string) func(http.Handler) http.Handler {
 	}
 }
 
-func buildRouter(db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwService *firmware.Service, devicePoller *poller.Poller, wsHub *websocket.Hub, jobScheduler *scheduler.Scheduler, jobRunner *jobs.Runner, ultraDebug *udebug.Manager, tlsManager *tlsutil.Manager, bulkOps *bulkops.Controller, alertManager *alerting.Manager, secretStore *secrets.Manager, webRoot string, verbose bool) *chi.Mux {
+func buildRouter(feed *collectors, db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwService *firmware.Service, devicePoller *poller.Poller, wsHub *websocket.Hub, jobScheduler *scheduler.Scheduler, jobRunner *jobs.Runner, ultraDebug *udebug.Manager, tlsManager *tlsutil.Manager, bulkOps *bulkops.Controller, alertManager *alerting.Manager, secretStore *secrets.Manager, webRoot string, verbose bool) *chi.Mux {
 	r := chi.NewRouter()
 
 	// Middleware (applied globally)
@@ -967,6 +971,27 @@ func buildRouter(db *sql.DB, jwtSecret []byte, statsStore *stats.Store, fwServic
 			priv.Use(chimw.Timeout(60 * time.Second))
 
 			priv.Get("/me", api.Me)
+			priv.Get("/collectors", feed.handler(api))
+			priv.Post("/collectors", feed.handler(api))
+			priv.Patch("/collectors/{id}", feed.handler(api))
+			priv.Delete("/collectors/{id}", feed.handler(api))
+			priv.Get("/telemetryd", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSON(w, feed.View())
+			})
+			priv.Get("/telemetryd/{id}", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+				if err == nil && id < 0 {
+					for _, d := range feed.View().Devices {
+						if d.ID == id {
+							writeJSON(w, d.Samples)
+							return
+						}
+					}
+				}
+				http.NotFound(w, r)
+			})
 
 			// Devices
 			priv.Get("/devices", api.ListDevices)
