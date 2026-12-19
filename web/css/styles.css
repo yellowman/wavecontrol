@@ -8376,7 +8376,7 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .mismatch-group { margin-bottom: 0.35rem; }
 .mismatch-group summary {
   display: grid;
-  grid-template-columns: 1rem 12rem 6rem minmax(0, 1fr) minmax(0, 1.6fr);
+  grid-template-columns: 1rem 12rem 8.5rem minmax(0, 1fr) minmax(0, 1.6fr);
   gap: 0.4rem 1rem;
   align-items: center;
   padding: 0.9rem 1rem;
@@ -8406,6 +8406,14 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .mismatch-group .mismatch-table { margin: 0; }
 .mismatch-table th:last-child { text-align: left; }
 .mismatch-table th.mismatch-action { text-align: right; }
+.mismatch-status > span { white-space: nowrap; text-transform: capitalize; }
+.mismatch-online { font-variant-numeric: tabular-nums; justify-self: start; }
+.mismatch-online.multiple-online {
+  padding: 0.12rem 0.5rem;
+  font-weight: 650;
+  color: #361f00;
+  background: #f9bf37;
+}
 .mismatch-link {
   font-weight: 650;
   color: var(--text-0);

@@ -6368,7 +6368,7 @@ function renderMismatchesTab(container, summary, filter) {
   }
   section('mac', 'Duplicate MAC addresses', 'Multiple records share a MAC address', () =>
     duplicateMacGroups.map(group => renderMismatchGroup(group, canEdit)).join(''))
-  section('ip', 'IP collisions', 'Different MAC addresses share an IP address', () =>
+  section('ip', 'IP collisions', '<span class="mismatch-live-count"></span>', () =>
     duplicateIPGroups.map(group => renderMismatchGroup(group, canEdit)).join(''))
   section('sta', 'STA parents', 'These stations have a station listed as their parent', () => `
     <table class="admin-table mismatch-table">
@@ -6391,13 +6391,45 @@ function renderMismatchesTab(container, summary, filter) {
   const html = sections.join('') || `<div class="empty-state" role="status">${message}</div>`
   // Signal updates arrive much more often than inventory changes. Replacing
   // unchanged rows would interrupt keyboard focus and native disclosures.
-  if (html === results.renderedMarkup) return
-  results.renderedMarkup = html
-  results.innerHTML = html
-  const expanded = store.getState().mismatchExpanded
-  for (const group of results.querySelectorAll('.mismatch-group')) {
-    group.open = Boolean(expanded[group.dataset.key])
+  if (html !== results.renderedMarkup) {
+    results.renderedMarkup = html
+    results.innerHTML = html
+    const expanded = store.getState().mismatchExpanded
+    for (const group of results.querySelectorAll('.mismatch-group')) {
+      group.open = Boolean(expanded[group.dataset.key])
+    }
   }
+  updateMismatchAvailability(results)
+}
+
+// Shared inventory addresses can outlive a reassignment. Update live status
+// in place so a change on another radio doesn't close or move the open row.
+function updateMismatchAvailability(results) {
+  let simultaneous = 0
+  for (const group of results.querySelectorAll('.mismatch-group')) {
+    const cells = group.querySelectorAll('.mismatch-status')
+    let online = 0
+    for (const cell of cells) {
+      const device = store.getDeviceById(Number(cell.dataset.id))
+      const status = device ? store.getStatus(device) : 'unknown'
+      if (status === 'online') online++
+      if (cell.dataset.status !== status) {
+        cell.dataset.status = status
+        cell.innerHTML = `<span><span class="status-dot ${escapeAttr(status)}"></span> ${escapeHTML(status)}</span>`
+      }
+      const reason = device ? store.statusExplanation(device) : ''
+      if (cell.title !== reason) cell.title = reason
+    }
+    const count = group.querySelector('.mismatch-online')
+    if (count) {
+      const text = `${online} of ${cells.length} online`
+      if (count.textContent !== text) count.textContent = text
+      count.classList.toggle('multiple-online', online > 1)
+      if (online > 1) simultaneous++
+    }
+  }
+  const summary = results.querySelector('.mismatch-live-count')
+  if (summary) summary.textContent = `${simultaneous} shared IP${simultaneous === 1 ? '' : 's'} with multiple radios online`
 }
 
 function mismatchDeviceLink(device) {
@@ -6413,19 +6445,20 @@ function renderMismatchGroup(group, canEdit) {
     <details class="mismatch-group" data-key="${escapeAttr(key)}">
       <summary>
         <strong>${escapeHTML(group.mac || group.ip)}</strong>
-        <span>${group.devices.length} devices</span>
+        ${group.ip ? '<span class="mismatch-online"></span>' : `<span>${group.devices.length} devices</span>`}
         ${group.mac ? `<span class="mismatch-ips"><b>IPs</b> ${list(group.ips)}</span>` : `
           <span><b>SSIDs</b> ${list(group.ssids)}</span>
           <span><b>MACs</b> ${list(group.macs)}</span>`}
       </summary>
       <table class="admin-table mismatch-table">
         <thead><tr>
-          <th>Device</th><th>IP address</th><th>MAC address</th><th>SSID</th><th>Platform</th>
+          <th>Device</th><th>Status</th><th>IP address</th><th>MAC address</th><th>SSID</th><th>Platform</th>
           ${canEdit ? '<th class="mismatch-action">Action</th>' : ''}
         </tr></thead>
         <tbody>${group.devices.map(d => `
           <tr>
             <td data-label="Device">${mismatchDeviceLink(d)}</td>
+            <td data-label="Status" class="mismatch-status" data-id="${escapeAttr(d.id)}"></td>
             <td data-label="IP address">${escapeHTML(deviceIP(d) || '—')}</td>
             <td data-label="MAC address">${escapeHTML(d.mac || '—')}</td>
             <td data-label="SSID">${escapeHTML(d.ssid || '—')}</td>
