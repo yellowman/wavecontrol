@@ -1086,8 +1086,11 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
 }
 
 /* Give each reading a distinct track even when the entire column is empty. */
-.device-table :is(th,td):not(.cell-actions) {
+.device-table :is(.cell-health,.cell-dir,.cell-loss,.cell-fspl,.cell-distance,.cell-capacity) {
   text-align: center;
+}
+.device-table :is(.cell-name,.cell-ip,.cell-mac,.cell-product,.cell-site,.cell-firmware) {
+  text-align: left;
 }
 .device-table :is(th,td):not(.cell-checkbox,.cell-status,.cell-name,.cell-actions) {
   box-shadow: inset 1px 0 rgba(135,183,226,.085);
