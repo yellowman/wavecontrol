@@ -9,7 +9,7 @@ test('Leaflet loads locally with the release hashes on the script and stylesheet
   const assets = [...html.matchAll(/(?:href|src)="([^"]+\/leaflet\.(?:css|js))"\s+integrity="(sha256-[^"]+)"/g)]
   assert.equal(assets.length, 2)
   for (const [, path, integrity] of assets) {
-    assert.match(path, /^\/vendor\/leaflet-[\d.]+\/leaflet\.(css|js)$/)
+    assert.match(path, /^\/vendor\/leaflet-[\d.]+-bdc-[a-f0-9]{7}\/leaflet\.(css|js)$/)
     const file = new URL(path.slice(1), root)
     const bytes = readFileSync(file)
     assert.equal('sha256-' + createHash('sha256').update(bytes).digest('base64'), integrity)
