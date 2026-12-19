@@ -1,11 +1,22 @@
 // Read-only views. The only upstream identifier used in a WaveControl URL
 // is the local, negative numeric ID returned by the snapshot.
-import {html,fmt,section,lossText,lossMeter,lossSection} from './radio-display.js?v=5'
+import {rateTable,html,fmt,section,lossText,lossMeter,lossSection} from './radio-display.js?v=6'
 import {linkBudget,carrierBudget} from './path-loss.js?v=5'
 
 const worstFirst = (a,b) => (linkBudget(b)?.excess ?? -Infinity) - (linkBudget(a)?.excess ?? -Infinity)
 const utilization = v => Number.isFinite(v) ? fmt(v*100,'%') : '—'
-const rate = v => Number.isFinite(v) ? fmt(v/1000,' Mbps') : '—'
+const mbps = v => Number.isFinite(v) ? v/1000 : undefined
+
+function taranaRates(d) {
+  const radios = d.tarana_radios || []
+  // A partial sum would make a missing carrier look like a capacity drop.
+  const total = key => radios.length && radios.every(r=>Number.isFinite(r[key]))
+    ? mbps(radios.reduce((sum,r)=>sum+r[key],0)) : undefined
+  return rateTable([
+    ['Traffic',mbps(d.dl_rate),mbps(d.ul_rate)],
+    ['Potential capacity',total('dl_capacity'),total('ul_capacity')]
+  ])
+}
 const date = value => value && !value.startsWith('0001') ? new Date(value).toLocaleString() : '—'
 const kind = d => d.role === 'ap' ? 'BN' : 'RN'
 const channels = d => (d.tarana_radios || []).filter(r => r.frequency).map(r => fmt(r.frequency)).join(', ')
@@ -68,15 +79,16 @@ export function taranaDetails(d, feed) {
     <div class="detail-body tarana-details">
     <strong>${html(d.product)} · Read only</strong>
     ${parent ? `<p>Parent BN · ${link(parent)}</p>` : ''}
+    ${taranaRates(d)}
     ${lossSection(linkBudget(d),true)}
-    ${section('Downlink · RN RX', [['Weakest carrier',fmt(d.remote_signal,' dBm')],['SNR',fmt(d.dl_snr,' dB')],['Est. rate',rate(d.dl_rate)]])}
-    ${section('Uplink · BN RX', [['SNR',fmt(d.ul_snr,' dB')],['Est. rate',rate(d.ul_rate)]])}
+    ${section('Downlink · RN RX', [['Weakest carrier',fmt(d.remote_signal,' dBm')],['SNR',fmt(d.dl_snr,' dB')]])}
+    ${section('Uplink · BN RX', [['SNR',fmt(d.ul_snr,' dB')]])}
     ${section('Link',[['Distance',fmt(d.rf_range/1000,' km')],['Reported loss',fmt(d.path_loss,' dB')],['Utilization',utilization(d.utilization)]])}
     ${(d.tarana_radios||[]).map(r=>{
       const b = carrierBudget(r,d)
       return section(`Carrier ${r.id}`,[['Frequency',fmt(r.frequency,' MHz')],['Channel width',fmt(r.width,' MHz')],
         ['RX average',fmt(r.rx,' dBm')],['Reported path loss',fmt(b.loss,' dB')],['Modeled FSPL',fmt(b.expected,' dB')],
-        ['Est. DL capacity',rate(r.dl_capacity)],['Est. UL capacity',rate(r.ul_capacity)]],b.loss ? lossMeter(b) : '')
+        ['Potential capacity DL',fmt(mbps(r.dl_capacity),' Mbps')],['Potential capacity UL',fmt(mbps(r.ul_capacity),' Mbps')]],b.loss ? lossMeter(b) : '')
     }).join('')}
     ${children.length ? `<section><h4>Remote nodes · ${children.length}</h4>${children.sort(worstFirst).map(c=>`<div class="radio-child">${link(c)} ${c.online ? lossMeter(linkBudget(c)) : html(c.status)}</div>`).join('')}</section>` : ''}
     ${section('Tarana diagnostics', [['Latency (raw)',fmt(d.latency)],['DL PER (raw)',d.dl_per],['UL PER (raw)',d.ul_per],

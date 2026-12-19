@@ -615,6 +615,9 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			if len(liveStats.Interfaces) > 0 {
 				d["interfaces"] = liveStats.Interfaces
 			}
+			if wireless := &liveStats.Wireless; wireless.RateType != "" {
+				d["rate_type"], d["tx_rate"], d["rx_rate"] = wireless.RateType, wireless.TxRate, wireless.RxRate
+			}
 			// Radio details for APs
 			if liveStats.Wireless.Radio60GHz != nil {
 				d["radio_60ghz"] = liveStats.Wireless.Radio60GHz
@@ -657,6 +660,7 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			devices[i]["signal_level"] = getPeerSignal(peer)
 			devices[i]["signal_per_chain"] = getPeerSignalPerChain(peer)
 			devices[i]["distance"] = peer.Distance
+			devices[i]["rate_type"] = peer.RateType
 			devices[i]["tx_rate"] = peer.TxRate
 			devices[i]["rx_rate"] = peer.RxRate
 			devices[i]["uptime"] = peer.Uptime

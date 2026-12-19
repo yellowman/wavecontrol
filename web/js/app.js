@@ -1,8 +1,8 @@
 import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=5'
 import {linkBudget} from './path-loss.js?v=5'
-import {lossText} from './radio-display.js?v=5'
-import { pmpTable, pmpTargets } from './cambium.js?v=8'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=11'
+import {lossText} from './radio-display.js?v=6'
+import { pmpTable, pmpTargets } from './cambium.js?v=9'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=12'
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=31'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
@@ -13,10 +13,10 @@ import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=99'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=100'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=39'
+} from './virtual-integration.js?v=40'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -943,11 +943,9 @@ ws.on(msg => {
           updatedDevice.service_uptime = rawStats.wireless.service_uptime
         }
         
-        // TX/RX rates
-        if (rawStats.wireless?.tx_rate) {
+        if (rawStats.wireless) {
+          updatedDevice.rate_type = rawStats.wireless.rate_type || ''
           updatedDevice.tx_rate = rawStats.wireless.tx_rate
-        }
-        if (rawStats.wireless?.rx_rate) {
           updatedDevice.rx_rate = rawStats.wireless.rx_rate
         }
         
@@ -1007,6 +1005,7 @@ ws.on(msg => {
 
               // Basic metrics
               if (typeof peer.distance === 'number') staUpdate.distance = peer.distance
+              staUpdate.rate_type = peer.rate_type || ''
               if (typeof peer.tx_rate === 'number') staUpdate.tx_rate = peer.tx_rate
               if (typeof peer.rx_rate === 'number') staUpdate.rx_rate = peer.rx_rate
               if (typeof peer.uptime === 'number') staUpdate.uptime = peer.uptime
@@ -12298,7 +12297,7 @@ async function pollDevices() {
         'signal_ltu','capacity_ltu','signal_airmax',
         'firmware','firmware_version',
         'ip_address','mac','product','model','ssid',
-        'distance','tx_rate','rx_rate','link_score'
+        'distance','rate_type','tx_rate','rx_rate','link_score'
       ]
       for (const f of fields) {
         if (d[f] !== undefined && c[f] !== d[f]) {

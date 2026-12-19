@@ -1,7 +1,7 @@
 import {dashboardBudget} from './path-loss.js?v=5'
-import {lossText,lossSection,fmt} from './radio-display.js?v=5'
-import { pmpDetails } from './cambium.js?v=8'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=11'
+import {deviceRates,rateTable,lossText,lossSection,fmt} from './radio-display.js?v=6'
+import { pmpDetails } from './cambium.js?v=9'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=12'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
 import { api } from './api.js?v=29'
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=39'
+} from './virtual-integration.js?v=40'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -1774,20 +1774,7 @@ export function renderDeviceDetail(panel, device) {
       </div>
       ` : ''}
 
-      <div class="detail-section">
-        <h4>${device.platform === 'airmax' ? 'Capacity' : 'Throughput'}</h4>
-        <div class="detail-grid">
-          ${device.tx_rate ? `
-            <div class="detail-label">${device.platform === 'airmax' ? 'DL Capacity' : 'TX Rate'}</div>
-            <div class="detail-value">${formatRate(device.tx_rate)}</div>
-          ` : ''}
-          ${device.rx_rate ? `
-            <div class="detail-label">${device.platform === 'airmax' ? 'UL Capacity' : 'RX Rate'}</div>
-            <div class="detail-value">${formatRate(device.rx_rate)}</div>
-          ` : ''}
-        </div>
-      </div>
-      
+      ${deviceRates(device)}
       ${renderDetailRadio(device, device.radio_60ghz, '60ghz')}
       ${renderDetailRadio(device, device.radio_ltu, 'ltu')}
       ${!linkRadio && !device.radio_ltu && stationLinkSource(device) ? `
@@ -1893,6 +1880,10 @@ function renderDetailRadio(device, radio, id) {
   return `
     <div class="detail-section">
       <h4>${label}</h4>
+      ${radio.capacity ? rateTable([
+        ['Capacity', radio.capacity.dl / 1e6, radio.capacity.ul / 1e6],
+        ['Ideal capacity', radio.capacity.dl_ideal / 1e6, radio.capacity.ul_ideal / 1e6]
+      ]) : ''}
       ${lossSection(dashboardBudget(device,store,id))}
       <div class="radio-perspectives">
         ${remote ? `
@@ -1965,13 +1956,6 @@ function renderRadioStats(radio) {
       ${radio.airtime_dl !== undefined ? `
         <div class="detail-label">Airtime</div>
         <div class="detail-value">DL: ${radio.airtime_dl?.toFixed(1) || 0}% / UL: ${radio.airtime_ul?.toFixed(1) || 0}%</div>
-      ` : ''}
-      
-      ${radio.capacity ? `
-        <div class="detail-label">Capacity DL</div>
-        <div class="detail-value">${(radio.capacity.dl / 1e6).toFixed(0)} Mbps${radio.capacity.dl_ideal ? ` (ideal: ${(radio.capacity.dl_ideal / 1e6).toFixed(0)})` : ''}</div>
-        <div class="detail-label">Capacity UL</div>
-        <div class="detail-value">${(radio.capacity.ul / 1e6).toFixed(0)} Mbps${radio.capacity.ul_ideal ? ` (ideal: ${(radio.capacity.ul_ideal / 1e6).toFixed(0)})` : ''}</div>
       ` : ''}
       
       ${radio.link_score ? `

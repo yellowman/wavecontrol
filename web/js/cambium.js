@@ -1,4 +1,4 @@
-import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=5'
+import {rateTable,html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=6'
 import {linkBudget} from './path-loss.js?v=5'
 const pct = v => number(v,'%')
 const power = v => number(v,' dBm')
@@ -34,15 +34,16 @@ export function pmpDetails(d,devices,edit,allowUncertain = false) {
   const parent = devices.find(p=>p.id===d.parent_id)
   const children = devices.filter(p=>p.parent_id===d.id)
   const budget = linkBudget(d,parent,allowUncertain)
-  const direction = (title,quality,mod,limit,extra) => section(title,[
-    ...extra,['Quality',pct(quality)],['Modulation',number(mod,'×')],['Session limit',number(limit,' Mbps')]
+  const direction = (title,quality,mod,extra) => section(title,[
+    ...extra,['Quality',pct(quality)],['Modulation',number(mod,'×')]
   ],Number.isFinite(quality) ? meter(quality,'quality',true) : '')
   return `<div class="detail-header"><div class="detail-title"><h3>${escape(d.hostname)}</h3></div>
     <button type="button" class="panel-close" aria-label="Close details">×</button></div>
     <div class="detail-body tarana-details"><strong>${escape(d.product)}</strong><p>${status(d)}</p>
     ${parent ? `<p>Access point · ${link(parent)}</p>` : ''}
-    ${direction('Downlink · SM RX',d.dl_quality,d.dl_mod,d.dl_limit,[['Frame use · 1 min',pct(d.dl_util)]])}
-    ${direction('Uplink · AP RX',d.ul_quality,d.ul_mod,d.ul_limit,[
+    ${rateTable([['Session limit',d.dl_limit,d.ul_limit]])}
+    ${direction('Downlink · SM RX',d.dl_quality,d.dl_mod,[['Frame use · 1 min',pct(d.dl_util)]])}
+    ${direction('Uplink · AP RX',d.ul_quality,d.ul_mod,[
       ['Signal',power(d.ap_rx)],['Horizontal',power(d.rx_h)],['Vertical',power(d.rx_v)],
       ['SNR horizontal',number(d.snr_h,' dB')],['SNR vertical',number(d.snr_v,' dB')],['Frame use · 1 min',pct(d.ul_util)]])}
     ${section('Radio',[['Frequency',number(d.frequency,' MHz')],['Channel width',number(d.channel_width,' MHz')],

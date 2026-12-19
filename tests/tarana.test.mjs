@@ -45,3 +45,23 @@ test('live updates replace expired readings on retained virtual rows', () => {
   refreshTaranaRows([row],[rn])
   assert.equal(row.remote_signal,undefined)
 })
+
+test('traffic and potential capacity stay distinct, including idle and incomplete carriers',()=>{
+  const d={role:'sta',telemetryd:{},dl_rate:7220,ul_rate:0,tarana_radios:[
+    {id:0,dl_capacity:120000,ul_capacity:35000},{id:1,dl_capacity:55000,ul_capacity:9000}]}
+  const panel = taranaDetails(d,{})
+  assert.match(panel,/Traffic<\/th><td>7.22<\/td><td>0<\/td>/)
+  assert.match(panel,/Potential capacity<\/th><td>175<\/td><td>44<\/td>/)
+  assert.doesNotMatch(panel,/Est\. rate/)
+  delete d.tarana_radios[1].ul_capacity
+  assert.match(taranaDetails(d,{}),/Potential capacity<\/th><td>175<\/td><td><\/td>/)
+})
+
+test('host rates follow the actual source even on the same platform', async()=>{
+  const {deviceRates} = await import('../web/js/radio-display.js')
+  const d={platform:'airmax',tx_rate:90000000,rx_rate:2000}
+  assert.equal(deviceRates(d),'')
+  assert.match(deviceRates({...d,rate_type:'link_rate'}),/Link rate<\/th><td>90<\/td><td>&lt;0.01/)
+  assert.match(deviceRates({...d,rate_type:'capacity'}),/DL<.*UL<[\s\S]*Capacity/)
+  assert.match(deviceRates({...d,rate_type:'throughput'}),/TX<.*RX<[\s\S]*Traffic/)
+})

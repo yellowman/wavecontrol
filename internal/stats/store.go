@@ -243,7 +243,7 @@ type WirelessStats struct {
 	ServiceDowntime int64 `json:"service_downtime"`
 
 	// Aggregate link quality
-	RateType  string     `json:"-"`
+	RateType  string     `json:"rate_type,omitempty"`
 	TxRate    int64      `json:"tx_rate"`
 	RxRate    int64      `json:"rx_rate"`
 	LinkScore *LinkScore `json:"link_score,omitempty"`
@@ -447,7 +447,7 @@ type PeerStats struct {
 	RemoteSignalPerChain []int  `json:"remote_signal_per_chain,omitempty"`
 
 	// Counters
-	RateType  string `json:"-"`
+	RateType  string `json:"rate_type,omitempty"`
 	TxBytes   int64  `json:"tx_bytes"`
 	RxBytes   int64  `json:"rx_bytes"`
 	TxRate    int64  `json:"tx_rate"`

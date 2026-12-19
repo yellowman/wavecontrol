@@ -55,3 +55,21 @@ export function section(title, pairs, reading = '') {
   return `<section class="radio-card"><h4>${html(title)}${reading}</h4><dl>${fields.map(([name,value])=>
     `<dt>${html(name)}</dt><dd>${html(value)}</dd>`).join('')}</dl></section>`
 }
+
+// Values in Mbps. Keep device counters in their native TX/RX perspective
+// unless the source explicitly identifies downlink and uplink.
+export function rateTable(rows, directions = ['DL','UL']) {
+  const visible = rows.filter(([,a,b]) => Number.isFinite(a) || Number.isFinite(b))
+  if (!visible.length) return ''
+  const cell = n => !Number.isFinite(n) ? '' : n > 0 && n < .01 ? '&lt;0.01' : fmt(n)
+  return `<table class="radio-rates"><thead><tr><th scope="col">Mbps</th>${directions.map(dir=>`<th scope="col">${html(dir)}</th>`).join('')}</tr></thead>
+    <tbody>${visible.map(([label,a,b])=>`<tr><th scope="row">${html(label)}</th><td>${cell(a)}</td><td>${cell(b)}</td></tr>`).join('')}</tbody></table>`
+}
+
+export function deviceRates(device) {
+  const label = {throughput:'Traffic',capacity:'Capacity',link_rate:'Link rate'}[device.rate_type]
+  if (!label) return ''
+  const mbps = v => Number.isFinite(v) ? v / 1e6 : undefined
+  return rateTable([[label,mbps(device.tx_rate),mbps(device.rx_rate)]],
+    device.rate_type === 'capacity' ? ['DL','UL'] : ['TX','RX'])
+}

@@ -9117,3 +9117,21 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .page-drilldown .drilldown-table :is(td,th) { padding: .55rem; }
 .page-drilldown .drilldown-table th { background: var(--bg-3); color: var(--text-0); }
 .page-drilldown .drilldown-table td:nth-child(2) { font-weight: 600; }
+
+.detail-body .radio-rates {
+  width: 100%;
+  margin: .75rem 0;
+  table-layout: fixed;
+  background: var(--bg-2);
+  color: var(--text-0);
+  font-variant-numeric: tabular-nums;
+  font-size: .85rem;
+}
+.detail-body .radio-rates :is(th, td) {
+  padding: .45rem .65rem;
+  text-align: right;
+  white-space: normal;
+}
+.detail-body .radio-rates th:first-child { text-align: left; width: 48%; }
+.detail-body .radio-rates thead th { background: var(--bg-3); color: var(--text-0); }
+.detail-body .radio-rates tbody th { color: var(--text-1); font-weight: 400; }
