@@ -247,7 +247,7 @@ func (p *Poller) parseStats(data []byte, platform string) (*stats.DeviceStats, [
 				// When disabled, keep the legacy Wave mapping (main=60GHz, backup=5GHz).
 				// This preserves historical behavior for Wave LR/Pro deployments until
 				// MLO multi-radio parsing is enabled.
-				if !p.cfgSnapshot().waveMLOMultiRadio {
+				if !p.cfgSnapshot().waveMLOMultiRadio && (strings.EqualFold(id, "main") || strings.EqualFold(id, "backup")) {
 					switch strings.ToLower(id) {
 					case "main":
 						if ds.Wireless.Radio60GHz == nil {
@@ -419,6 +419,27 @@ func (p *Poller) parseStats(data []byte, platform string) (*stats.DeviceStats, [
 	return ds, peers
 }
 
+// Both ends of a link must use the same mapping. Older firmware may
+// omit the device radio list, leaving only the legacy peer IDs.
+func peerSlot(platform, id string, slots map[string]string) string {
+	if slot := slots[id]; slot != "" {
+		return slot
+	}
+	switch strings.ToLower(id) {
+	case "main":
+		if platform == "ltu" {
+			return "ltu"
+		}
+		return "60"
+	case "backup":
+		if platform == "ltu" {
+			return "60"
+		}
+		return "5"
+	}
+	return ""
+}
+
 func (p *Poller) parsePeer(pm map[string]any, platform string, radioSlotByID map[string]string) *stats.PeerStats {
 	common, ok := pm["common"].(map[string]any)
 	if !ok {
@@ -585,31 +606,7 @@ func (p *Poller) parsePeer(pm map[string]any, platform string, radioSlotByID map
 			radioStats := parsePeerRadioStats(lm)
 			id := getString(lm, "id")
 
-			slot := ""
-			if radioSlotByID != nil {
-				slot = radioSlotByID[id]
-			}
-			if slot == "" {
-				// Fallback to historical behaviour when we don't have a device-level mapping.
-				if platform == "ltu" {
-					if id == "main" {
-						slot = "ltu"
-					} else if id == "backup" {
-						slot = "60"
-					}
-				} else {
-					if id == "main" {
-						slot = "60"
-					} else if id == "backup" {
-						slot = "5"
-					}
-				}
-			}
-			if slot == "second5" {
-				slot = "5"
-			}
-
-			switch slot {
+			switch peerSlot(platform, id, radioSlotByID) {
 			case "ltu":
 				peer.RadioLTU = radioStats
 			case "60":
@@ -665,32 +662,7 @@ func (p *Poller) parsePeer(pm map[string]any, platform string, radioSlotByID map
 				}
 			}
 
-			// Store in appropriate radio stats. MLO devices break the historical
-			// assumption that "main" is always the 60GHz radio and "backup" is always
-			// 5GHz.
-			slot := ""
-			if radioSlotByID != nil {
-				slot = radioSlotByID[id]
-			}
-			if slot == "" {
-				// Fallback to legacy behavior if we can't determine the mapping.
-				if platform == "ltu" {
-					if id == "main" {
-						slot = "ltu"
-					} else if id == "backup" {
-						slot = "60"
-					}
-				} else {
-					if id == "main" {
-						slot = "60"
-					} else if id == "backup" {
-						slot = "5"
-					}
-				}
-			}
-			if slot == "second5" {
-				slot = "5"
-			}
+			slot := peerSlot(platform, id, radioSlotByID)
 
 			// Choose quality curve based on band.
 			quality := stats.SignalQuality5GHz(remoteCombined)
@@ -709,7 +681,10 @@ func (p *Poller) parsePeer(pm map[string]any, platform string, radioSlotByID map
 			case "5":
 				pr = peer.Radio5GHz
 			}
-			if pr != nil {
+			if pr != nil && pr.ID == id {
+				if ant, ok := rm["antenna"].(map[string]any); ok {
+					pr.RemoteAntennaGain = getFloat(ant, "gain")
+				}
 				pr.RemoteSignal = remoteSignal
 				pr.RemoteSignalCombined = remoteCombined
 				pr.RemoteSignalQuality = quality
@@ -852,7 +827,8 @@ func parseRadioStats(rm map[string]any) *stats.RadioStats {
 		LinkState: getString(rm, "linkState"),
 	}
 
-	// Frequency - check both formats
+	// Older firmware can provide scalar MHz instead of a channel object.
+	rs.Frequency = int(getFloat(rm, "frequency"))
 	if freq, ok := rm["frequency"].(map[string]any); ok {
 		// LTU/Wave format: { tx: 5620, rx: 5620 }
 		rs.Frequency = int(getFloat(freq, "tx"))
@@ -862,6 +838,8 @@ func parseRadioStats(rm map[string]any) *stats.RadioStats {
 	}
 	if cw, ok := rm["channelWidth"].(map[string]any); ok {
 		rs.ChannelWidth = int(getFloat(cw, "tx"))
+	} else {
+		rs.ChannelWidth = int(getFloat(rm, "channelWidth"))
 	}
 	if op, ok := rm["outputPower"].(map[string]any); ok {
 		rs.TxPower = int(getFloat(op, "conducted"))

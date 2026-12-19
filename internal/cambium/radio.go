@@ -18,24 +18,25 @@ const box = ".1.3.6.1.4.1.161.19.3.3."
 const sysUptime = ".1.3.6.1.2.1.1.3.0"
 
 var radioOIDs = [][]string{
-	{box + "1.266.0", box + "1.3.0", box + "2.83.0", box + "1.35.0", box + "1.288.0", box + "1.303.0", box + "2.88.0", box + "2.89.0", sysUptime},
+	{box + "1.266.0", box + "1.3.0", box + "2.83.0", box + "2.14.0", box + "1.35.0", box + "1.288.0", box + "1.303.0", box + "2.88.0", box + "2.89.0", sysUptime},
 	{aps + "1.223.0", aps + "3.2.0", aps + "3.3.0", aps + "3.19.0", aps + "12.1.29.0", aps + "12.1.40.0", aps + "10.1.1.2.1", aps + "10.1.1.6.1"},
 }
 
 // Live AP readings are discarded together with subscriber statistics on failure.
 type Radio struct {
-	Temperature *float64 `json:"temperature,omitempty"`
-	CPU         *float64 `json:"cpu,omitempty"`
-	Uptime      *float64 `json:"uptime,omitempty"`
-	EIRP        *float64 `json:"eirp,omitempty"`
-	Frame       *float64 `json:"frame_ms,omitempty"`
-	DLRatio     *float64 `json:"dl_ratio,omitempty"`
-	Color       *float64 `json:"color_code,omitempty"`
-	Sync        string   `json:"sync_status,omitempty"`
-	Source      string   `json:"sync_source,omitempty"`
-	Satellites  *float64 `json:"gps_satellites,omitempty"`
-	DLUtil      *float64 `json:"dl_util,omitempty"`
-	ULUtil      *float64 `json:"ul_util,omitempty"`
+	ConfiguredGain *float64 `json:"configured_antenna_gain,omitempty"`
+	Temperature    *float64 `json:"temperature,omitempty"`
+	CPU            *float64 `json:"cpu,omitempty"`
+	Uptime         *float64 `json:"uptime,omitempty"`
+	EIRP           *float64 `json:"eirp,omitempty"`
+	Frame          *float64 `json:"frame_ms,omitempty"`
+	DLRatio        *float64 `json:"dl_ratio,omitempty"`
+	Color          *float64 `json:"color_code,omitempty"`
+	Sync           string   `json:"sync_status,omitempty"`
+	Source         string   `json:"sync_source,omitempty"`
+	Satellites     *float64 `json:"gps_satellites,omitempty"`
+	DLUtil         *float64 `json:"dl_util,omitempty"`
+	ULUtil         *float64 `json:"ul_util,omitempty"`
 }
 
 func (ap *Device) radioInfo(vars []gosnmp.SnmpPDU) {
@@ -53,6 +54,9 @@ func (ap *Device) radioInfo(vars []gosnmp.SnmpPDU) {
 			if mac, err := net.ParseMAC(text(p)); err == nil && len(mac) == 6 {
 				ap.MAC = mac.String()
 			}
+		case box + "2.14.0":
+			// External antenna configuration is not a factory-confirmed gain.
+			ap.ConfiguredGain = value(p, 1, 50, 1)
 		case box + "2.83.0":
 			ap.Width = value(p, 1, 200, 1)
 		case box + "1.35.0":

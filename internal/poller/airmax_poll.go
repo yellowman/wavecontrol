@@ -529,6 +529,7 @@ func (p *Poller) convertAirMAXPeers(status *airmax.Status) []*stats.PeerStats {
 			peer.Firmware = sta.Remote.Version
 			peer.Temperature = float64(sta.Remote.Temperature)
 			peer.TXPower = sta.Remote.TXPower
+			peer.Radio5GHz.RemoteAntennaGain = float64(sta.Remote.AntennaGain)
 
 			// Remote signal is what STA sees from AP (STA's RX perspective).
 			// Keep the legacy top-level fields for API/UI compatibility and mirror them

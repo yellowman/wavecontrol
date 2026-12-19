@@ -65,3 +65,13 @@ func TestRadioAndSubscriberModel(t *testing.T) {
 		t.Fatal(ds)
 	}
 }
+
+func TestUnrecognizedProductCode(t *testing.T) {
+	ap := AP(1, "192.0.2.1")
+	ap.radioInfo([]gosnmp.SnmpPDU{{Name: box + "2.14.0", Value: 17}})
+	rows := table{2: {20: {Value: []byte{2, 0, 0, 0, 0, 2}}, 19: {Value: 1}, 90: {Value: 123}}}
+	ds, err := project(ap, rows, nil, rows)
+	if err != nil || len(ds) != 2 || ds[1].Product != "Cambium PMP SM (type 123)" || ds[1].Model != "" || *ds[0].ConfiguredGain != 17 {
+		t.Fatal(ds, err)
+	}
+}

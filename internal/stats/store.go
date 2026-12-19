@@ -491,12 +491,13 @@ type PeerRadioStats struct {
 	SignalPerChain []int  `json:"signal_per_chain,omitempty"`
 
 	// Remote signal levels (STA RX - what STA receives from AP)
-	RemoteSignal         int    `json:"remote_signal,omitempty"`
-	RemoteSignalCombined int    `json:"remote_signal_combined,omitempty"` // Combined from per-chain
-	RemoteSignalQuality  string `json:"remote_signal_quality,omitempty"`  // excellent/good/fair/poor
-	RemoteIdealSignal    int    `json:"remote_ideal_signal,omitempty"`
-	RemoteNoiseFloor     int    `json:"remote_noise_floor,omitempty"`
-	RemoteSignalPerChain []int  `json:"remote_signal_per_chain,omitempty"`
+	RemoteAntennaGain    float64 `json:"remote_antenna_gain,omitempty"`
+	RemoteSignal         int     `json:"remote_signal,omitempty"`
+	RemoteSignalCombined int     `json:"remote_signal_combined,omitempty"` // Combined from per-chain
+	RemoteSignalQuality  string  `json:"remote_signal_quality,omitempty"`  // excellent/good/fair/poor
+	RemoteIdealSignal    int     `json:"remote_ideal_signal,omitempty"`
+	RemoteNoiseFloor     int     `json:"remote_noise_floor,omitempty"`
+	RemoteSignalPerChain []int   `json:"remote_signal_per_chain,omitempty"`
 
 	// Signal histogram for charts
 	SignalHistogram *SignalHistogram `json:"signal_histogram,omitempty"`

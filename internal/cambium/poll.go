@@ -224,9 +224,12 @@ func project(ap Device, rows, lqi, check table) ([]Device, error) {
 		seen[mac] = true
 		d := Device{ID: identity(ap.AP, mac), AP: ap.AP, Parent: ap.ID, Role: "sta", Platform: ap.Platform, Product: "Cambium PMP SM", Host: text(r[33]), MAC: mac, Version: text(r[30]), Status: "online", Last: ap.Last, Frequency: ap.Frequency}
 		d.Width = ap.Width
-		if model := subscriberModels[text(r[90])]; model != "" {
+		code := text(r[90])
+		if model := subscriberModels[code]; model != "" {
 			d.Model = model
 			d.Product = "Cambium " + model + " SM"
+		} else if n, err := strconv.Atoi(code); err == nil && n > 0 {
+			d.Product = fmt.Sprintf("Cambium PMP SM (type %d)", n)
 		}
 		if d.Host == "" {
 			d.Host = mac
