@@ -1,5 +1,5 @@
 import {html as escape,fmt as number,section,meter,lossSection} from './radio-display.js?v=4'
-import {linkBudget} from './path-loss.js?v=3'
+import {linkBudget} from './path-loss.js?v=4'
 const pct = v => number(v,'%')
 const power = v => number(v,' dBm')
 const link = d => `<button type="button" class="detail-link-button tarana-link" data-pmp-id="${d.id}">${escape(d.hostname)}</button>`
@@ -30,10 +30,10 @@ export function pmpTable(devices,filter='') {
   return rows.length ? `<table class="admin-table tarana-table"><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p>No matching Cambium radios.</p>'
 }
 
-export function pmpDetails(d,devices,edit) {
+export function pmpDetails(d,devices,edit,allowUncertain = false) {
   const parent = devices.find(p=>p.id===d.parent_id)
   const children = devices.filter(p=>p.parent_id===d.id)
-  const budget = linkBudget(d,parent)
+  const budget = linkBudget(d,parent,allowUncertain)
   const direction = (title,quality,mod,limit,extra) => section(title,[
     ...extra,['Quality',pct(quality)],['Modulation',number(mod,'×')],['Session limit',number(limit,' Mbps')]
   ],Number.isFinite(quality) ? meter(quality,'quality',true) : '')
@@ -50,7 +50,7 @@ export function pmpDetails(d,devices,edit) {
     ${lossSection(budget)}
     ${children.length ? `<h4>Subscribers · ${children.length}</h4>${children.sort((a,b)=>(a.dl_quality??101)-(b.dl_quality??101)).map(c=>`<div class="radio-child">${link(c)} ${c.dl_quality != null ? meter(c.dl_quality) : status(c)}</div>`).join('')}` : ''}
     ${section('Cambium diagnostics',[['Link quality',pct(d.lqi)],['Beacons',pct(d.beacon)],['Session ID',d.luid],
-      ['Session time',number(d.session_seconds/3600,' h')],['Re-registrations',d.reregistrations],['SAS EIRP',power(d.sas_eirp)],
+      ['Session time',number(d.session_seconds/3600,' h')],['Re-registrations',d.reregistrations],['SAS EIRP',power(d.sas_eirp)],['Configured gain',number(d.configured_antenna_gain,' dBi')],
       ['Color code',d.color_code],['Frame',number(d.frame_ms,' ms')],['Downlink ratio',pct(d.dl_ratio)],
       ['Sync',d.sync_status],['Source',d.sync_source],['GPS satellites',d.gps_satellites]])}
     ${section('System',[['Temperature',number(d.temperature,' °C')],['CPU',pct(d.cpu)],['Uptime',number(d.uptime/3600,' h')],

@@ -1,14 +1,14 @@
-import {dashboardBudget,linkBudget} from './path-loss.js?v=3'
+import {dashboardBudget,linkBudget} from './path-loss.js?v=4'
 import {lossText,lossSection,fmt} from './radio-display.js?v=4'
-import { pmpDetails } from './cambium.js?v=5'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=6'
-import { interferenceLevel, interferenceThresholds } from './interference.js?v=5'
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=30'
+import { pmpDetails } from './cambium.js?v=6'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=7'
+import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=7'
+} from './dashboard-sort.js?v=8'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=33'
+} from './virtual-integration.js?v=34'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -743,7 +743,7 @@ function buildColumnMenu(cols) {
         <label><input type="checkbox" data-col="mac" ${cols.mac ? 'checked' : ''}/> MAC Address</label>
         <label><input type="checkbox" data-col="fspl" ${cols.fspl ? 'checked' : ''}/> Modeled FSPL</label>
         <label><input type="checkbox" data-col="loss" ${cols.loss ? 'checked' : ''}/> Excess path loss</label>
-        <label title="Include estimates from configurable AP antennas. Hover over a value to see the estimate details."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include configurable antennas</label>
+        <label title="Include estimates from configurable antennas. Hover over a value to see the estimate details."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include configurable antennas</label>
         ${signalColumns.map(col => `
           <label><input type="checkbox" data-col="${col.key}" ${cols[col.key] ? 'checked' : ''}/> ${col.downlink ? 'Downlink' : 'Uplink'} · ${col.label}</label>
         `).join('')}
@@ -1480,12 +1480,12 @@ function renderTaranaPanel(panel, device) {
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
   if (device.platform === 'cambium') {
-    const key = device.id + '/' + store.pmp.revision
+    const key = device.id + '/' + store.pmp.revision + '/' + store.columns.uncertainLoss
     if (panel._pmpKey === key && panel.querySelector('[data-pmp-details]')) return
     const scroll = panel._pmpID === device.id ? panel.scrollTop : 0
     panel._pmpID = device.id
     panel._pmpKey = key
-    panel.innerHTML = pmpDetails(device, store.pmp.devices, store.user?.roles?.some(r=>['administrator','editor'].includes(r)))
+    panel.innerHTML = pmpDetails(device, store.pmp.devices, store.user?.roles?.some(r=>['administrator','editor'].includes(r)),store.columns.uncertainLoss)
     panel.querySelector('.detail-body').dataset.pmpDetails = 'true'
     panel.scrollTop = scroll
     return
@@ -1889,7 +1889,7 @@ function renderDetailRadio(device, radio, id) {
   return `
     <div class="detail-section">
       <h4>${label}</h4>
-      ${id === '6ghz' ? '' : lossSection(linkBudget(device,store.getDeviceById(device.parent_id),store.columns.uncertainLoss,id))}
+      ${lossSection(linkBudget(device,store.getDeviceById(device.parent_id),store.columns.uncertainLoss,id))}
       <div class="radio-perspectives">
         ${remote ? `
           <div class="perspective">

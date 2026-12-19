@@ -1,3 +1,6 @@
+import {getRadioBandKey,RADIO_BAND_LABELS,radioSlots} from './radios.js?v=1'
+export {getRadioBandKey,RADIO_BAND_LABELS}
+
 // Simple reactive store for waveControl
 
 const listeners = []
@@ -59,18 +62,6 @@ function rebuildChildIndex(devices) {
   }
 }
 
-
-export const RADIO_BAND_LABELS = {
-  band900: '900 MHz',
-  band2: '2.4 GHz',
-  band3: '3 GHz',
-  band5: '5 GHz',
-  band6: '6 GHz',
-  band11: '11 GHz',
-  band16: '16 GHz',
-  band24: '24 GHz',
-  band60: '60 GHz'
-}
 
 export const DASHBOARD_OPTIONS = {
   types: {
@@ -134,27 +125,6 @@ function saveHiddenRadioIds(user, ids) {
   } catch (_) {}
 }
 
-// Keep these MHz cutoffs in sync with stats.RadioBandLabel. The legacy slot
-// can carry any airMAX/airFiber channel or a second 5 GHz Wave radio.
-export function getRadioBandKey(radio) {
-  if (radio?.display_band_override) {
-    const label = radio.display_band_override.toLowerCase().replaceAll(' ', '')
-    const key = Object.keys(RADIO_BAND_LABELS).find(k => label.startsWith(RADIO_BAND_LABELS[k].toLowerCase().replaceAll(' ', '')))
-    if (key) return key
-  }
-  const f = Number(radio?.frequency || radio?.frequency_tx)
-  if (f >= 57000) return 'band60'
-  if (f >= 23000) return 'band24'
-  if (f >= 15000) return 'band16'
-  if (f >= 10500) return 'band11'
-  if (f >= 5925) return 'band6'
-  if (f >= 4900) return 'band5'
-  if (f >= 2900) return 'band3'
-  if (f >= 1800) return 'band2'
-  if (f >= 800 && f < 1000) return 'band900'
-  return ''
-}
-
 // Older API snapshots omit the channel on airMAX peers. Only use the
 // associated AP when the station has no channel of its own.
 export function getLinkRadio(device) {
@@ -198,7 +168,8 @@ function getDeviceBands(device) {
     }
     return set
   }
-  for (const radio of [device?.radio_60ghz, device?.radio_6ghz, getLinkRadio(device), device?.radio_ltu]) {
+  for (const slot of radioSlots) {
+    const radio = slot === '5ghz' ? getLinkRadio(device) : device['radio_'+slot]
     const key = getRadioBandKey(radio)
     if (key) set.add(key)
   }

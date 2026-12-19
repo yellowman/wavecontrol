@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {drilldownDevices,externalData} from '../web/js/drilldown.js'
+import {drilldownDevices,externalData,channelColumns} from '../web/js/drilldown.js'
 
 test('combined drilldown includes only APs, preserves custom memberships and carrier widths',()=>{
   const bn={id:-1,role:'ap',status:'online',telemetryd:{fresh_rn_count:0},tarana_radios:[{frequency:3650,width:20},{frequency:5900,width:40}]}
@@ -15,4 +15,10 @@ test('combined drilldown includes only APs, preserves custom memberships and car
   assert.equal(externalData(bn).user_count,0)
   assert.equal(externalData(ap,5).user_count,null)
   assert.equal(externalData(ap,5).ch_width,40)
+})
+
+test('drilldown keeps all reported channels without inventing widths',()=>{
+  const device={radio_60ghz:{frequency:60480,channel_width:1080},radio_5ghz:{frequency:5220},radio_6ghz:{frequency:6025,channel_width:40}}
+  assert.deepEqual(channelColumns(device),{freq:60480,ch_width:1080,freq2:'5220/—, 6025/40'})
+  assert.deepEqual(channelColumns({frequency:3650,channel_width:20}),{freq:3650,ch_width:20,freq2:''})
 })

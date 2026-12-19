@@ -1,22 +1,22 @@
-import {views,drilldownDevices,externalData} from './drilldown.js?v=1'
-import {linkBudget} from './path-loss.js?v=3'
+import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=2'
+import {linkBudget} from './path-loss.js?v=4'
 import {lossText} from './radio-display.js?v=4'
-import { pmpTable, pmpTargets } from './cambium.js?v=5'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=6'
+import { pmpTable, pmpTargets } from './cambium.js?v=6'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=7'
 import { api, auth, ws, sync } from './api.js?v=29'
-import { store, liveStatusPatch } from './store.js?v=30'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=5'
+import { store, liveStatusPatch } from './store.js?v=31'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=7'
+import { preferredSignal } from './dashboard-sort.js?v=8'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=92'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=93'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=33'
+} from './virtual-integration.js?v=34'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -9289,37 +9289,6 @@ function getDrilldownData(device) {
   const radio6 = device.radio_6ghz || {}
   const config = device.config || {}
   
-  // Primary frequency (prefer 60GHz, then LTU, then 5GHz, then 6GHz, then DB)
-  const primaryRadio = radio60.frequency
-    ? radio60
-    : (radioLtu.frequency
-      ? radioLtu
-      : (radio5.frequency
-        ? radio5
-        : (radio6.frequency
-          ? radio6
-          : null)))
-
-  let freq = primaryRadio ? primaryRadio.frequency : (device.frequency || '')
-  let freq2 = ''
-
-  // Second radio frequency (Wave dual-radio scenarios)
-  let secondaryRadio = null
-  if (primaryRadio === radio60 || primaryRadio === radioLtu) {
-    secondaryRadio = radio5.frequency ? radio5 : (radio6.frequency ? radio6 : null)
-  } else if (primaryRadio === radio5) {
-    secondaryRadio = radio6.frequency ? radio6 : null
-  } else if (primaryRadio === radio6) {
-    secondaryRadio = radio5.frequency ? radio5 : null
-  }
-
-  if (secondaryRadio && secondaryRadio.frequency) {
-    freq2 = secondaryRadio.frequency + '/' + (secondaryRadio.channel_width || 20)
-  }
-
-  // Channel width - prefer primary radio, fall back to DB
-  let chWidth = (primaryRadio ? primaryRadio.channel_width : '') || device.channel_width || ''
-
   // Mode from config or construct from role
   let mode = ''
   let netMode = ''
@@ -9379,13 +9348,11 @@ function getDrilldownData(device) {
     radio_type: radioType,
     ssid: ssid,
     user_count: device.peer_count || 0,
-    ch_width: chWidth,
+    ...channelColumns(device),
     mode: mode + (netMode ? '-' + netMode : ''),
     frame: frame,
     sync: sync,
     features: features,
-    freq: freq,
-    freq2: freq2,
     firmware: device.firmware_version || device.firmware || ''
   }
 }

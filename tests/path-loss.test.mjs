@@ -42,12 +42,12 @@ test('match DL EIRP to fixed STA gain, same frequency and band only',()=>{
   const ap={id:1,status:'online',model:'Wave-AP',radio_5ghz:{tx_power:27,tx_power_eirp:39,frequency:5200}}
   const sta={role:'sta',parent_id:1,distance:3000,model:'Wave-LR',radio_5ghz:{frequency:5200,remote_signal:-58}}
   assert.equal(linkBudget(sta,ap).loss,119)
-  assert.equal(linkBudget({...sta,model:'Rocket'},ap),undefined)
+  assert.equal(linkBudget({...sta,model:'Rocket'},ap).loss,undefined)
   ap.radio_5ghz.frequency=5240
-  assert.equal(linkBudget(sta,ap),undefined)
+  assert.equal(linkBudget(sta,ap).loss,undefined)
   const rocket={...ap,model:'Rocket',radio_5ghz:{frequency:5200,tx_power:23,antenna:{gain:15}}}
   const sm={...sta,model:'PowerBeam 5AC 500',radio_5ghz:{frequency:5200,remote_signal:-60}}
-  assert.equal(linkBudget(sm,rocket),undefined)
+  assert.equal(linkBudget(sm,rocket).loss,undefined)
   assert.equal(linkBudget(sm,rocket,true).loss,125)
 })
 test('Cambium SAS estimate is marked uncertain and uses AP receive gain only',()=>{
@@ -56,7 +56,7 @@ test('Cambium SAS estimate is marked uncertain and uses AP receive gain only',()
   assert.equal(linkBudget(sm,ap).uncertain,true)
   assert.equal(linkBudget({...sm,sas_eirp:null},ap).expected,freeSpace(3650,1200))
   assert.equal(linkBudget(sm,ap,true).loss,125)
-  assert.equal(linkBudget({...sm,model:'PMP 100'},ap,true).loss,undefined)
+  assert.equal(linkBudget({...sm,model:'Unlisted'},ap).loss,125)
   assert.match(pmpDetails(sm,[ap],false),/40 MHz/)
 })
 
@@ -83,4 +83,35 @@ test('dashboard excess loss only prefixes negative readings',async()=>{
     assert.equal(cell.split('>')[1],label+' dB</span')
   }
   assert.equal(lossText(null,true),'—')
+})
+
+test('unlisted models use frequency for FSPL and optional reported gains for excess loss',()=>{
+  const ap={id:1,status:'online',model:'Unlisted AP',radio_6ghz:{id:'sector',frequency:6135,tx_power:19,antenna:{gain:13}}}
+  const sta={parent_id:1,role:'sta',distance:800,model:'Unlisted peer',radio_6ghz:{id:'sector',frequency:6135,remote_signal:-58,remote_antenna_gain:18}}
+  assert.equal(linkBudget(sta,ap).expected,freeSpace(6135,800))
+  assert.equal(linkBudget(sta,ap).loss,undefined)
+  assert.equal(linkBudget(sta,ap,true).loss,108)
+  assert.equal(linkBudget(sta,ap,true).uncertain,true)
+  ap.radio_6ghz.tx_power_eirp=31
+  assert.equal(linkBudget(sta,ap,true).loss,107)
+  sta.radio_6ghz.id='other'
+  assert.equal(linkBudget(sta,ap,true).loss,undefined)
+  assert.equal(linkBudget(sta,null).expected,freeSpace(6135,800))
+})
+test('legacy slots use their actual band and cannot borrow gains from another band',()=>{
+  const ap={id:1,status:'online',model:'Wave AP',radio_5ghz:{frequency:2432,tx_power_eirp:38}}
+  const sta={role:'sta',parent_id:1,distance:1500,model:'Wave LR',radio_5ghz:{frequency:2432,remote_signal:-66}}
+  assert.equal(linkBudget(sta,ap).expected,freeSpace(2432,1500))
+  assert.equal(linkBudget(sta,ap,true).loss,undefined)
+  ap.radio_5ghz.frequency=sta.radio_5ghz.frequency=5180
+  assert.equal(linkBudget(sta,ap).loss,126)
+  sta.model='Wave LR Extra'
+  assert.equal(linkBudget(sta,ap).loss,undefined)
+})
+test('unknown Cambium AP gain requires opt-in and cannot cross frequencies',()=>{
+  const ap={id:-1,status:'online',frequency:3600,configured_antenna_gain:15}
+  const sm={role:'sta',platform:'cambium',parent_id:-1,frequency:3600,distance:500,ap_rx:-60,sas_eirp:46}
+  assert.equal(linkBudget(sm,ap).loss,undefined)
+  assert.equal(linkBudget(sm,ap,true).loss,121)
+  assert.equal(linkBudget(sm,{...ap,frequency:3620},true).loss,undefined)
 })

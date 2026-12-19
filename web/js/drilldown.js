@@ -1,3 +1,15 @@
+import {channels} from './radios.js?v=1'
+
+export function channelColumns(d) {
+  const [primary,...others] = channels(d)
+  const width = r => r?.channel_width || r?.width || undefined
+  return {
+    freq: primary?.frequency,
+    ch_width: width(primary) ?? (d.channel_width || undefined),
+    freq2: others.map(r=>r.frequency+'/'+(width(r) ?? '—')).join(', ')
+  }
+}
+
 export const views = {default:'All APs', external:'Tarana + Cambium', tarana:'Tarana', cambium:'Cambium', native:'Ubiquiti'}
 
 export function drilldownDevices(state, view, hosts = []) {
@@ -15,8 +27,7 @@ export function drilldownDevices(state, view, hosts = []) {
 }
 
 export function externalData(d, active) {
-  const carriers = (d.tarana_radios || []).filter(r=>r.frequency)
-  const first = carriers[0]
+  const carriers = d.tarana_radios || []
   const users = d.telemetryd ? d.telemetryd.fresh_rn_count : active
   const features = []
   if (d.color_code != null) features.push('CC '+d.color_code)
@@ -26,10 +37,9 @@ export function externalData(d, active) {
   return {
     host:d.ip_address, radio_name:d.hostname, radio_type:d.product || d.model,
     ssid:d.network_id || '', user_count:d.role==='ap' && d.status==='online' ? users : null,
-    ch_width:first?.width ?? d.channel_width, mode:d.telemetryd ? (d.role==='ap'?'BN':'RN') : (d.role==='ap'?'AP':'SM'),
+    ...channelColumns(d), mode:d.telemetryd ? (d.role==='ap'?'BN':'RN') : (d.role==='ap'?'AP':'SM'),
     frame:d.frame_ms ? d.frame_ms+' ms'+(d.dl_ratio ? ' / '+d.dl_ratio+'%' : '') : '',
-    sync:d.sync_status || '', features, freq:first?.frequency ?? d.frequency,
-    freq2:carriers.slice(1).map(r=>r.frequency+'/'+(r.width ?? '—')).join(', '),
+    sync:d.sync_status || '', features,
     firmware:d.firmware_version
   }
 }
