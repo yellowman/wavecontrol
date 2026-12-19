@@ -50,6 +50,7 @@ type Device struct {
 	Measurements
 }
 type Measurements struct {
+	SASPower *float64 `json:"sas_eirp,omitempty"`
 	Radio
 	Index      int      `json:"luid,omitempty"`
 	RX         *float64 `json:"ap_rx,omitempty"`
@@ -182,8 +183,14 @@ func Poll(ctx context.Context, id int, ip, community string) ([]Device, error) {
 		return nil, err
 	}
 	models, _ := read(c, links, 90)
+	// CBRS SAS EIRP in use is not necessarily instantaneous power under ATPC.
+	var cbrs table
+	if ap.Frequency >= 3550 && ap.Frequency <= 3700 {
+		cbrs, _ = read(c, aps+"14.3.1.", 27)
+	}
 	for idx, r := range rows {
 		r[90] = models[idx][90]
+		r[27] = cbrs[idx][27]
 	}
 	lqi, err := read(c, quality, 2, 3, 6, 4, 7, 10)
 	if err != nil {
@@ -245,7 +252,8 @@ func project(ap Device, rows, lqi, check table) ([]Device, error) {
 		// WHISP-APS-MIB reports round-trip nanoseconds, hundredths of a
 		// second for TimeTicks and tenths for the minute modulation averages.
 		d.Measurements = Measurements{
-			Index: idx, RX: value(r[34], -150, -1, 1), Horizontal: value(r[87], -150, -1, 1), Vertical: value(r[88], -150, -1, 1),
+			SASPower: value(r[27], 1, 65, 1),
+			Index:    idx, RX: value(r[34], -150, -1, 1), Horizontal: value(r[87], -150, -1, 1), Vertical: value(r[88], -150, -1, 1),
 			SNRH: value(r[84], 0, 100, 1), SNRV: value(r[74], 0, 100, 1),
 			Distance: value(r[66], 1, 2000000, 0.149896229), Session: value(r[46], 0, 4294967295, 0.01), ReRegs: value(r[26], 0, 4294967295, 1),
 			DLRate: value(r[36], 0, 1e9, .001), ULRate: value(r[38], 0, 1e9, .001),

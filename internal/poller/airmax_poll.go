@@ -264,6 +264,7 @@ func (p *Poller) convertAirMAXStats(status *airmax.Status) *stats.DeviceStats {
 		NoiseFloor: status.Wireless.GetNoiseF(),
 		ChannelBW:  status.Wireless.GetChanBW(),
 	}
+	ds.Wireless.Radio5GHz.Antenna.Gain = status.Wireless.AntennaGain
 	// AirFiber exposes a separate linkstate string (e.g. connected/disconnected). Map it into a
 	// stable up/down state when present.
 	if status.IsAirFiber() && status.Airfiber != nil && status.Airfiber.LinkState != "" {
