@@ -1,4 +1,4 @@
-import {dashboardBudget} from './path-loss.js?v=4'
+import {dashboardBudget} from './path-loss.js?v=5'
 // Both table renderers and both sort modes use these same readings. Always
 // prefer combined signal values calculated by the server when available.
 export function dashboardName(d) {

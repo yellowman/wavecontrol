@@ -1,22 +1,22 @@
 import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=5'
-import {linkBudget} from './path-loss.js?v=4'
+import {linkBudget} from './path-loss.js?v=5'
 import {lossText} from './radio-display.js?v=4'
-import { pmpTable, pmpTargets } from './cambium.js?v=6'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=9'
+import { pmpTable, pmpTargets } from './cambium.js?v=7'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=10'
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=31'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=8'
+import { preferredSignal } from './dashboard-sort.js?v=9'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=96'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=97'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=37'
+} from './virtual-integration.js?v=38'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'

@@ -47,7 +47,9 @@ test('match DL EIRP to fixed STA gain, same frequency and band only',()=>{
   assert.equal(linkBudget(sta,ap).loss,undefined)
   const rocket={...ap,model:'Rocket',radio_5ghz:{frequency:5200,tx_power:23,antenna:{gain:15}}}
   const sm={...sta,model:'PowerBeam 5AC 500',radio_5ghz:{frequency:5200,remote_signal:-60}}
-  assert.equal(linkBudget(sm,rocket).loss,undefined)
+  assert.equal(linkBudget(sm,rocket).loss,125)
+  assert.equal(linkBudget(sm,rocket).uncertain,false)
+  assert.match(linkBudget(sm,rocket).source,/configured gain 15 dBi/)
   assert.equal(linkBudget(sm,rocket,true).loss,125)
 })
 test('Cambium SAS estimate is marked uncertain and uses AP receive gain only',()=>{
@@ -108,10 +110,42 @@ test('legacy slots use their actual band and cannot borrow gains from another ba
   sta.model='Wave LR Extra'
   assert.equal(linkBudget(sta,ap).loss,undefined)
 })
-test('unknown Cambium AP gain requires opt-in and cannot cross frequencies',()=>{
+test('configured Cambium AP gain is trusted and cannot cross frequencies',()=>{
   const ap={id:-1,status:'online',frequency:3600,configured_antenna_gain:15}
   const sm={role:'sta',platform:'cambium',parent_id:-1,frequency:3600,distance:500,ap_rx:-60,sas_eirp:46}
-  assert.equal(linkBudget(sm,ap).loss,undefined)
+  assert.equal(linkBudget(sm,ap).loss,121)
   assert.equal(linkBudget(sm,ap,true).loss,121)
   assert.equal(linkBudget(sm,{...ap,frequency:3620},true).loss,undefined)
+})
+
+test('integrated subscribers use factory gain with configured APs or direct EIRP',()=>{
+  const tx={frequency:5500,tx_power:20,antenna:{gain:15}}
+  const ap={id:1,status:'online',model:'Rocket',radio_5ghz:tx}
+  const sta={role:'sta',parent_id:1,distance:1500,radio_5ghz:{frequency:5500,remote_signal:-60,remote_antenna_gain:9}}
+  for(const [model,gain] of [
+    ['PowerBeam 5AC 400',25],['PBE-5AC-400-ISO',25],['PowerBeam 5AC Gen2',25],
+    ['PowerBeam 5AC ISO Gen2',25],['PBE-5AC-400-Gen2',25],['PowerBeam M5 400',25],
+    ['PowerBeam 5AC 500 ISO',27],['PBE-5AC-500',27],['PBE-5AC-620',29],
+    ['NanoBeam 5AC Gen2',19],['NBE-5AC-19',19],['airMAX LiteBeam 5AC Gen2',23]
+  ]){
+    const b=linkBudget({...sta,model},ap)
+    assert.equal(b.loss,95+gain,model)
+    assert.equal(b.excess,b.loss-freeSpace(5500,1500))
+    assert.equal(b.uncertain,false)
+  }
+  assert.equal(linkBudget({...sta,model:'PBE-5AC-400'},{...ap,model:'Wave-AP'}).loss,120)
+  sta.model='PBE-5AC-400-custom'
+  assert.equal(linkBudget(sta,ap).loss,undefined)
+  assert.equal(linkBudget(sta,ap,true).loss,104)
+  sta.model='PBE-5AC-400'
+  tx.tx_power_eirp=32
+  assert.equal(linkBudget(sta,ap).loss,117)
+  delete tx.tx_power_eirp
+  delete tx.antenna
+  assert.equal(linkBudget(sta,ap).loss,undefined)
+  assert.equal(linkBudget(sta,ap).expected,freeSpace(5500,1500))
+  tx.frequency=sta.radio_5ghz.frequency=2432
+  tx.tx_power_eirp=30
+  assert.equal(linkBudget(sta,ap).loss,undefined)
+  assert.equal(linkBudget({...sta,model:'PowerBeam 2AC 400'},ap).loss,108)
 })

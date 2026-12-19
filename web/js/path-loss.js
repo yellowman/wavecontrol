@@ -17,23 +17,32 @@ export function carrierBudget(r, d) {
 }
 
 // Only factory gains belong here. A model never determines operating band.
-// Other radios can supply their gain through the existing opt-in for
-// configurable antennas. Normalize punctuation, never match a partial SKU.
+// Trust configured AP gain. Subscriber overrides require opt-in.
+// Normalize brand names and punctuation, never match a partial SKU.
 const modelKey = name => String(name || '').toLowerCase().replace(/[-_ ]/g,'')
+  .replace(/^ubiquiti/,'').replace(/^airmax/,'')
+  .replace(/^powerbeam/,'pbe').replace(/^nanobeam/,'nbe').replace(/^litebeam/,'lbe')
 const fixedGains = {
   band5: new Map([
     ['wavelr',22],['wavenano',19],['ltulr',26],['ltuxr',29],
-    ['powerbeam5ac500',27],['powerbeam5ac500iso',27],
+    ['pbe5ac300',22],['pbe5ac400',25],['pbe5ac400iso',25],
+    ['pbe5acgen2',25],['pbe5ac400gen2',25],['pbe5acisogen2',25],['pbe5acgen2iso',25],
+    ['pbe5ac500',27],['pbe5ac500iso',27],['pbe5ac620',29],
+    ['pbem5400',25],['pbem5400iso',25],['nbe5acgen2',19],['nbe5ac19',19],['lbe5acgen2',23],
     ['waveap',12],['waveapmicro',13.5],['waveapgen2',13]
   ]),
+  band2: new Map([['pbe2ac400',18]]),
   band3: new Map([['pmp450m',16]])
 }
 
-function antenna(device, frequency, configured) {
+function antenna(device, frequency, configured, isAP = false) {
+  const reported = positive(configured) && configured <= 50 ? {gain:configured, fixed:false} : undefined
+  if (isAP && reported) return reported
   const band = getRadioBandKey({frequency})
-  const gain = fixedGains[band]?.get(modelKey(device.model || device.product))
+  const gains = fixedGains[band]
+  const gain = gains?.get(modelKey(device.model)) ?? (device.product && gains?.get(modelKey(device.product)))
   if (gain) return {gain, fixed:true}
-  if (positive(configured) && configured <= 50) return {gain:configured, fixed:false}
+  return reported
 }
 
 const validRX = v => Number.isFinite(v) && v < 0 && v >= -150
@@ -75,9 +84,9 @@ export function linkBudget(d, ap, allowUncertain = false, band) {
     // SAS EIRP is per subscriber and includes its antenna, regardless of
     // subscriber family. Power control can reduce actual transmit power.
     if (parent && (!parent.frequency || parent.frequency === f)) {
-      const receiver = antenna(parent,f,parent.configured_antenna_gain)
-      if (receiver?.fixed || allowUncertain) {
-        const ul = estimate(f,d.distance,d.sas_eirp,receiver?.gain,d.ap_rx,'UL · SAS · power control may reduce TX',true)
+      const receiver = antenna(parent,f,parent.configured_antenna_gain,true)
+      if (receiver) {
+        const ul = estimate(f,d.distance,d.sas_eirp,receiver.gain,d.ap_rx,'UL · SAS · power control may reduce TX',true)
         if (ul) return ul
       }
     }
@@ -98,18 +107,22 @@ export function linkBudget(d, ap, allowUncertain = false, band) {
     if (!positive(f) || rx.connected === false) continue
     if (positive(d.distance)) baseline ??= budget(undefined,f,d.distance,'Frequency and range')
     if (!matching || !positive(tx.frequency)) continue
-    const sender = antenna(parent,f,tx.antenna?.gain)
+    const sender = antenna(parent,f,tx.antenna?.gain,true)
     const receiver = antenna(d,f,rx.remote_antenna_gain)
-    const uncertain = !sender?.fixed || !receiver?.fixed
+    const uncertain = !receiver?.fixed
+    // A fixed subscriber can use the AP's reported EIRP or configured
+    // transmit gain. Never infer the gain of a replaceable subscriber antenna.
     if (uncertain && !allowUncertain) continue
     const eirp = tx.tx_power_eirp || (positive(tx.tx_power) && sender ? tx.tx_power + sender.gain : undefined)
+    const direction = !tx.tx_power_eirp && sender && !sender.fixed
+      ? `DL · AP TX ${tx.tx_power} dBm + configured gain ${sender.gain} dBi` : 'DL'
     const dl = estimate(f,d.distance,eirp,receiver?.gain,rx.remote_signal_combined || rx.remote_signal,
-      uncertain ? 'DL · configurable antenna' : 'DL',uncertain)
+      uncertain ? direction + ' · configurable receiver' : direction,uncertain)
     if (dl) return dl
   }
   return baseline
 }
 
-export function dashboardBudget(d, state) {
-  return linkBudget(d, state.getDeviceById?.(d.parent_id), state.columns?.uncertainLoss)
+export function dashboardBudget(d, state, band) {
+  return linkBudget(d, state.getDeviceById?.(d.parent_id), state.columns?.uncertainLoss, band)
 }

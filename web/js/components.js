@@ -1,14 +1,14 @@
-import {dashboardBudget,linkBudget} from './path-loss.js?v=4'
+import {dashboardBudget} from './path-loss.js?v=5'
 import {lossText,lossSection,fmt} from './radio-display.js?v=4'
-import { pmpDetails } from './cambium.js?v=6'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=9'
+import { pmpDetails } from './cambium.js?v=7'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=10'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=8'
+} from './dashboard-sort.js?v=9'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -17,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=37'
+} from './virtual-integration.js?v=38'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -742,7 +742,7 @@ function buildColumnMenu(cols) {
         <label><input type="checkbox" data-col="mac" ${cols.mac ? 'checked' : ''}/> MAC Address</label>
         <label><input type="checkbox" data-col="fspl" ${cols.fspl ? 'checked' : ''}/> Modeled FSPL</label>
         <label><input type="checkbox" data-col="loss" ${cols.loss ? 'checked' : ''}/> Excess path loss</label>
-        <label title="Include estimates from configurable antennas. Hover over a value to see the estimate details."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include configurable antennas</label>
+        <label title="Use the reported gain for subscriber antennas without a known factory gain"><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Configurable subscriber antennas</label>
         ${signalColumns.map(col => `
           <label><input type="checkbox" data-col="${col.key}" ${cols[col.key] ? 'checked' : ''}/> ${col.downlink ? 'Downlink' : 'Uplink'} · ${col.label}</label>
         `).join('')}
@@ -1888,7 +1888,7 @@ function renderDetailRadio(device, radio, id) {
   return `
     <div class="detail-section">
       <h4>${label}</h4>
-      ${lossSection(linkBudget(device,store.getDeviceById(device.parent_id),store.columns.uncertainLoss,id))}
+      ${lossSection(dashboardBudget(device,store,id))}
       <div class="radio-perspectives">
         ${remote ? `
           <div class="perspective">
