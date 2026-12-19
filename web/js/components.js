@@ -801,6 +801,10 @@ function getDeviceRowClasses(device) {
   return classes.join(' ')
 }
 
+function dashboardText(value) {
+  return value == null || value === '-' || value === '—' ? '' : escapeHTML(value)
+}
+
 function renderSignalCells(device, cols) {
   const linkLabel = getRadioLabel(getLinkRadio(device) || device.radio_ltu, device.radio_ltu ? 'ltu' : '5ghz', device.platform)
   let cells = ''
@@ -810,7 +814,7 @@ function renderSignalCells(device, cols) {
     const quality = signal && device.id > 0 ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
     const band = device.platform === 'cambium' ? 'Cambium · AP receive power' : device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
     const direction = col.downlink ? 'Downlink' : 'Uplink'
-    const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) + (col.chain ? '' : ' dBm') : '-'
+    const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) + (col.chain ? '' : ' dBm') : ''
     const css = col.key === 'signal60' ? 'cell-signal-60' : col.key === 'signal5' ? 'cell-signal-5ghz' : ''
     cells += `<td class="cell-signal ${css} ${quality}" title="${direction} · ${band}">${value}</td>`
   }
@@ -818,7 +822,7 @@ function renderSignalCells(device, cols) {
 }
 
 function renderSignalHealth(device) {
-  if (device.id < 0) return '<td class="cell-health">—</td>'
+  if (device.id < 0) return '<td class="cell-health"></td>'
   const { signal, band, label } = preferredSignal(device)
   const title = signal ? `${label} · ${signal} dBm` : 'No signal reported'
   return `<td class="cell-health" title="${title}">${getSignalBars(signal, band)}</td>`
@@ -845,15 +849,15 @@ function renderDeviceRowContent(device, cols) {
   const alertSilencedBadge = alertSilenced ? `<span class="role-badge muted" title="Alerts temporarily silenced">SILENCED</span>` : ''
 
   // Other columns
-  const siteName = escapeHTML(device.site_name || '-')
+  const siteName = dashboardText(device.site_name)
   const budget = cols.fspl || cols.loss ? dashboardBudget(device,store) : null
   const metres = device.distance ?? device.rf_range
-  const distanceStr = metres ? `${(metres / 1000).toFixed(2)} km` : '-'
+  const distanceStr = metres ? `${(metres / 1000).toFixed(2)} km` : ''
   const capacity = getCapacity(device)
-  const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)} Mbps` : '-'
-  const firmware = escapeHTML(getDisplayFirmware(device))
-  const escapedMAC = escapeHTML(device.mac || '-')
-  const escapedProduct = escapeHTML(device.product || device.model || '-')
+  const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)} Mbps` : ''
+  const firmware = dashboardText(getDisplayFirmware(device))
+  const escapedMAC = dashboardText(device.mac)
+  const escapedProduct = dashboardText(device.product || device.model)
   
   return `
     <td class="cell-checkbox">${device.id < 0 ? '' : `<input type="checkbox" aria-label="Select ${deviceName}" data-id="${device.id}" ${store.isBulkSelected(device.id) ? 'checked' : ''} />`}</td>
@@ -864,10 +868,10 @@ function renderDeviceRowContent(device, cols) {
         <span class="device-name">${deviceName}</span>${directBadge}${staBadge}${alertSilencedBadge}
       </td>
     ` : ''}
-    ${cols.ip !== false ? `<td class="cell-ip">${escapeHTML(device.ip_address || '-')}</td>` : ''}
+    ${cols.ip !== false ? `<td class="cell-ip">${dashboardText(device.ip_address)}</td>` : ''}
     ${cols.mac ? `<td class="cell-mac">${escapedMAC}</td>` : ''}
-    ${cols.fspl ? `<td class="cell-fspl">${fmt(budget?.expected,' dB')}</td>` : ''}
-    ${cols.loss ? `<td class="cell-loss">${lossText(budget,true)}</td>` : ''}
+    ${cols.fspl ? `<td class="cell-fspl">${budget?.expected == null ? '' : fmt(budget.expected,' dB')}</td>` : ''}
+    ${cols.loss ? `<td class="cell-loss">${budget?.excess == null ? '' : lossText(budget,true)}</td>` : ''}
     ${renderSignalCells(device, cols)}
     ${cols.product !== false ? `<td class="cell-product" title="${escapedProduct}">${escapedProduct}</td>` : ''}
     ${cols.site !== false ? `<td class="cell-site" title="${siteName}">${siteName}</td>` : ''}
@@ -1278,20 +1282,21 @@ function renderDirBadgeSolo(quality, badgeText, title) {
 }
 
 export function renderDirectionalCell(device) {
-  if (device?.platform === 'cambium') {
-    const pct = v => Number.isFinite(v) ? v + '%' : '—'
-    return `<span title="Downlink / uplink quality">${pct(device.dl_quality)} / ${pct(device.ul_quality)}</span>`
+  if (!device) return ''
+  if (device.platform === 'cambium' || device.telemetryd) {
+    const quality = device.platform === 'cambium'
+    const format = v => !Number.isFinite(v) ? '' : quality ? v + '%' : v.toFixed(1)
+    const dl = format(quality ? device.dl_quality : device.dl_snr)
+    const ul = format(quality ? device.ul_quality : device.ul_snr)
+    if (!dl && !ul) return ''
+    const value = dl && ul ? dl + ' / ' + ul : dl ? 'DL ' + dl : 'UL ' + ul
+    return `<span title="Downlink / uplink ${quality ? 'quality' : 'SNR (dB)'}">${value}</span>`
   }
-  if (device?.telemetryd) {
-    const snr = value => Number.isFinite(value) ? value.toFixed(1) : '—'
-    return `<span title="Downlink / uplink SNR (dB)">${snr(device.dl_snr)} / ${snr(device.ul_snr)}</span>`
-  }
-  if (!device) return '-'
 
   // AP summary
   if (!device.parent_id) {
     const sum = summarizeAPDirectional(device)
-    if (!sum) return '-'
+    if (!sum) return ''
     const c = sum.counts
     const title = `Directional summary across ${c.total} STA(s)\n` +
       `DL (AP→STA): ${c.dl.poor} poor, ${c.dl.fair} fair, ${c.dl.good} good\n` +
@@ -1301,7 +1306,7 @@ export function renderDirectionalCell(device) {
 
   // STA link
   const info = getStaDirectionalInfo(device)
-  if (!info) return '-'
+  if (!info) return ''
 
   const fmt = (v) => (v === null || v === undefined || Number.isNaN(v)) ? '-' : `${v}`
   const title = `Downlink (AP→STA): CINR ${fmt(info.dl.cinr)} dB, SNR ${fmt(info.dl.snr)} dB, EVM ${fmt(info.dl.evm)} dB\n` +

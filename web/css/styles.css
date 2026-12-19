@@ -1184,14 +1184,25 @@ body:is(.page-dashboard, .page-devices) .bulk-toolbar {
   position: relative;
 }
 
+/* Keep column guides aligned across the separate virtual header and body.
+   Translucent fills preserve row stripes, selection and signal colors. */
+.device-table :is(th, td):nth-child(even):not(.cell-status, .cell-actions, [aria-sort], th:hover) {
+  background-color: rgba(135, 183, 226, .045);
+}
+.device-table td {
+  font-variant-numeric: tabular-nums;
+}
+.device-table tbody tr:hover:not(.selected) {
+  background-color: rgba(var(--cyan-rgb), .09);
+}
+.device-table tbody td:hover:not(.cell-checkbox, .cell-status, .cell-actions) {
+  background-color: rgba(var(--cyan-rgb), .12);
+}
+
 /* A virtual row keeps its stripe when rows above it leave the buffer. */
 .device-table:where(:not(.virtual-body-table)) tr:nth-child(even),
 .virtual-body-table tr[data-alt] {
   background: var(--bg-row-alt);
-}
-
-.device-table tr:hover {
-  background: var(--bg-row-hover);
 }
 
 .device-table tr.selected {
@@ -4038,15 +4049,6 @@ tr.selected {
 /* Adjust main content when toolbar is visible */
 .bulk-toolbar:not(.hidden) ~ .app .app-body {
   padding-bottom: 60px;
-}
-
-/* ===== Improved Table Hover ===== */
-.device-table tbody tr:hover {
-  background: var(--accent-alpha);
-}
-
-.device-table tbody tr.sta-row:hover {
-  background: rgba(0,150,255,0.08);
 }
 
 /* ===== Keyboard Focus ===== */
