@@ -9064,13 +9064,13 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .tarana-details summary, .tarana-link { cursor: pointer; }
 .tarana-link { color: var(--text-0); font-weight: 650; overflow-wrap: anywhere; }
 .tarana-link:hover { text-decoration: underline; }
-.tarana-details dl {
+.tarana-details dl, .radio-card dl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
   gap: 0.32rem 0.75rem;
   margin: 0;
 }
-.tarana-details dd { margin: 0; color: var(--text-0); }
+.tarana-details dd, .radio-card dd { margin: 0; color: var(--text-0); }
 .tarana-table th:last-child { text-align: left; }
 .tarana-table .tarana-ap td { background: var(--bg-3); color: var(--text-0); }
 #taranaReport .interference-summary { padding: 0.8rem; margin-bottom: 0.7rem; }
@@ -9091,3 +9091,19 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .discovery-platform label:has(:checked) { background: #26b8ef; color: #06162b; }
 .discovery-platform input[type=radio] { width: auto; margin: 0; accent-color: #09213a; }
 .discovery-platform label:focus-within { outline: 2px solid currentColor; outline-offset: -3px; }
+
+.radio-reading { display: inline-flex; gap: .55rem; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.signal-bars.radio-meter .signal-bar.active { background: var(--cyan); }
+.device-table .cell-loss { flex: 0 0 126px; }
+.cell-loss .signal-bar { width: 4px; }
+.detail-body .radio-card { margin: .75rem 0; background: var(--bg-2); }
+.detail-body .radio-card h4 { background: var(--bg-3); color: var(--text-0); }
+.detail-body .radio-card h4, .radio-child {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem;
+  margin: 0; padding: .6rem .7rem;
+}
+.detail-body .radio-card dl { padding: .7rem; font-variant-numeric: tabular-nums; }
+.detail-body .radio-card dl:empty { display: none; }
+.detail-body .radio-card dd { text-align: right; }
+.radio-child:nth-child(even) { background: var(--bg-2); }
+.radio-child .tarana-link { flex: 1; text-align: left; }

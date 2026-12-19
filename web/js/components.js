@@ -1,12 +1,14 @@
-import { pmpDetails } from './cambium.js?v=1'
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=2'
-import { interferenceLevel, interferenceThresholds } from './interference.js?v=3'
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=28'
+import {dashboardBudget,linkBudget} from './path-loss.js?v=1'
+import {lossMeter,lossSection,meter} from './radio-display.js?v=1'
+import { pmpDetails } from './cambium.js?v=2'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=3'
+import { interferenceLevel, interferenceThresholds } from './interference.js?v=4'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=29'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=4'
+} from './dashboard-sort.js?v=5'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -15,7 +17,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=29'
+} from './virtual-integration.js?v=30'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -740,6 +742,8 @@ function buildColumnMenu(cols) {
         <label><input type="checkbox" data-col="name" ${cols.name ? 'checked' : ''}/> Name</label>
         <label><input type="checkbox" data-col="ip" ${cols.ip ? 'checked' : ''}/> IP Address</label>
         <label><input type="checkbox" data-col="mac" ${cols.mac ? 'checked' : ''}/> MAC Address</label>
+        <label><input type="checkbox" data-col="loss" ${cols.loss ? 'checked' : ''}/> Excess path loss</label>
+        <label title="Include configured AP gain or SAS EIRP. Estimates are marked ≈."><input type="checkbox" data-col="uncertainLoss" ${cols.uncertainLoss ? 'checked' : ''}/> Include uncertain estimates</label>
         ${signalColumns.map(col => `
           <label><input type="checkbox" data-col="${col.key}" ${cols[col.key] ? 'checked' : ''}/> ${col.downlink ? 'Downlink' : 'Uplink'} · ${col.label}</label>
         `).join('')}
@@ -769,6 +773,7 @@ function renderDeviceHeader() {
       ${cols.name ? `<th class="cell-name sortable" data-sort="hostname">Name${sortIcon('hostname')}</th>` : ''}
       ${cols.ip ? `<th class="cell-ip sortable" data-sort="ip">IP${sortIcon('ip')}</th>` : ''}
       ${cols.mac ? `<th class="cell-mac sortable" data-sort="mac">MAC${sortIcon('mac')}</th>` : ''}
+      ${cols.loss ? `<th class="cell-loss sortable" data-sort="excessLoss" title="Path loss above free space · lower is better · worst Tarana carrier · ≈ uncertain">Excess loss${sortIcon('excessLoss')}</th>` : ''}
       ${signalColumns.filter(col => cols[col.key]).map(col => {
         const direction = col.downlink ? 'Downlink (AP → STA)' : 'Uplink (STA → AP)'
         const band = col.band === '60ghz' ? '60 GHz' : 'airMAX, airFiber, LTU or Wave 5 GHz or Tarana RN RX'
@@ -813,7 +818,8 @@ function renderSignalCells(device, cols) {
 }
 
 function renderSignalHealth(device) {
-  if (device.id < 0) return '<td class="cell-health">—</td>'
+  if (device.id < 0) return `<td class="cell-health">${device.telemetryd
+    ? lossMeter(dashboardBudget(device,store),true) : meter(device.dl_quality,'quality',true)}</td>`
   const { signal, band, label } = preferredSignal(device)
   const title = signal ? `${label} · ${signal} dBm` : 'No signal reported'
   return `<td class="cell-health" title="${title}">${getSignalBars(signal, band)}</td>`
@@ -841,7 +847,8 @@ function renderDeviceRowContent(device, cols) {
 
   // Other columns
   const siteName = escapeHTML(device.site_name || '-')
-  const distanceStr = device.distance ? `${(device.distance / 1000).toFixed(2)} km` : '-'
+  const metres = device.distance ?? device.rf_range
+  const distanceStr = metres ? `${(metres / 1000).toFixed(2)} km` : '-'
   const capacity = getCapacity(device)
   const capacityStr = capacity ? `${(capacity / 1e6).toFixed(0)} Mbps` : '-'
   const firmware = escapeHTML(getDisplayFirmware(device))
@@ -859,6 +866,7 @@ function renderDeviceRowContent(device, cols) {
     ` : ''}
     ${cols.ip !== false ? `<td class="cell-ip">${escapeHTML(device.ip_address || '-')}</td>` : ''}
     ${cols.mac ? `<td class="cell-mac">${escapedMAC}</td>` : ''}
+    ${cols.loss ? `<td class="cell-loss">${lossMeter(dashboardBudget(device,store))}</td>` : ''}
     ${renderSignalCells(device, cols)}
     ${cols.product !== false ? `<td class="cell-product" title="${escapedProduct}">${escapedProduct}</td>` : ''}
     ${cols.site !== false ? `<td class="cell-site" title="${siteName}">${siteName}</td>` : ''}
@@ -1470,12 +1478,12 @@ function renderTaranaPanel(panel, device) {
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
   if (device.platform === 'cambium') {
-    const key = device.id + '/' + store.pmp.revision
+    const key = device.id + '/' + store.pmp.revision + '/' + store.columns.uncertainLoss
     if (panel._pmpKey === key && panel.querySelector('[data-pmp-details]')) return
     const scroll = panel._pmpID === device.id ? panel.scrollTop : 0
     panel._pmpID = device.id
     panel._pmpKey = key
-    panel.innerHTML = pmpDetails(device, store.pmp.devices, store.user?.roles?.some(r=>['administrator','editor'].includes(r)))
+    panel.innerHTML = pmpDetails(device, store.pmp.devices, store.user?.roles?.some(r=>['administrator','editor'].includes(r)),store.columns.uncertainLoss)
     panel.querySelector('.detail-body').dataset.pmpDetails = 'true'
     panel.scrollTop = scroll
     return
@@ -1879,6 +1887,7 @@ function renderDetailRadio(device, radio, id) {
   return `
     <div class="detail-section">
       <h4>${label}</h4>
+      ${id === '6ghz' ? '' : lossSection(linkBudget(device,store.getDeviceById(device.parent_id),store.columns.uncertainLoss,id))}
       <div class="radio-perspectives">
         ${remote ? `
           <div class="perspective">

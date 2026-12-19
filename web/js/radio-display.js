@@ -1,0 +1,38 @@
+export const html = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;')
+export const fmt = (x, unit = '') => Number.isFinite(x) ? Number(x.toFixed(2)) + unit : '—'
+
+export function meter(value, kind = 'quality', compact = false) {
+  if (!Number.isFinite(value)) return '—'
+  const loss = kind === 'loss'
+  const count = loss ? 1 + [3,6,10,15].filter(limit => value <= limit).length
+    : Math.max(0, Math.min(5, Math.ceil(value / 20)))
+  const label = (loss && value > 0 ? '+' : '') + fmt(value, loss ? ' dB' : '%')
+  const hint = loss ? 'Excess loss over free space · lower is better · 5/4/3/2 bars through 3/6/10/15 dB, 1 above'
+    : 'Quality · one bar per 20%'
+  return `<span class="radio-reading" title="${hint} · ${label}"><span class="signal-bars radio-meter" aria-hidden="true">${
+    Array.from({length:5}, (_,i) => `<span class="signal-bar${i<count?' active':''}"></span>`).join('')
+  }</span>${compact ? '' : label}</span>`
+}
+
+export function lossMeter(b, compact = false) {
+  if (!b?.loss) return '—'
+  const tip = [b.source,fmt(b.frequency,' MHz'),'Loss '+fmt(b.loss,' dB'),'Free space '+fmt(b.expected,' dB')].join(' · ')
+  const value = b.excess == null ? '—' : meter(b.excess,'loss',compact)
+  return `<span title="${html(tip)}">${b.uncertain ? '≈ ' : ''}${value}</span>`
+}
+
+export function lossSection(b) {
+  if (!b?.loss) return ''
+  return section('Path loss · '+fmt(b.loss,' dB'),[
+    ['Free space',fmt(b.expected,' dB')],['Frequency',fmt(b.frequency,' MHz')],
+    [b.uncertain ? 'Unverified estimate' : 'Source',b.source]
+  ],lossMeter(b))
+}
+
+export function section(title, pairs, reading = '') {
+  const fields = pairs.filter(([,v]) => v != null && v !== '' && v !== '—')
+  if (!fields.length && !reading) return ''
+  return `<section class="radio-card"><h4>${html(title)}${reading}</h4><dl>${fields.map(([name,value])=>
+    `<dt>${html(name)}</dt><dd>${html(value)}</dd>`).join('')}</dl></section>`
+}

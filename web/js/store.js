@@ -269,6 +269,8 @@ const defaultColumns = {
   product: true,
   site: true,
   dir: false,         // Directional RF diagnosis (DL/UL)
+  loss: true,
+  uncertainLoss: false,
   health: false,      // Signal quality bars
   distance: true,
   capacity: true,

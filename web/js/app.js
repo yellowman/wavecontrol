@@ -1,19 +1,21 @@
-import { pmpTable, pmpTargets } from './cambium.js?v=1'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=2'
+import {linkBudget} from './path-loss.js?v=1'
+import {lossMeter} from './radio-display.js?v=1'
+import { pmpTable, pmpTargets } from './cambium.js?v=2'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=3'
 import { api, auth, ws, sync } from './api.js?v=29'
-import { store, liveStatusPatch } from './store.js?v=28'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=3'
+import { store, liveStatusPatch } from './store.js?v=29'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=4'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=4'
+import { preferredSignal } from './dashboard-sort.js?v=5'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=87'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=88'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=29'
+} from './virtual-integration.js?v=30'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -5728,7 +5730,9 @@ function initMap(refresh = false) {
           <strong>${escapeHTML(device.hostname || device.ip_address)}</strong> · ${label}<br>
           ${productInfo ? escapeHTML(productInfo) + '<br>' : ''}${device.ip_address ? 'IP: ' + escapeHTML(device.ip_address) + '<br>' : ''}
           ${device.telemetryd ? `<button type="button" data-tarana-id="${device.id}">View Tarana details</button><br>` : ''}
-          ${device.telemetryd ? escapeHTML(device.collector) : reading.label} · ${reading.signal ? `${Number(reading.signal).toFixed(1)} dBm` : 'N/A'}
+          ${device.platform === 'cambium' ? `<button type="button" data-pmp-id="${device.id}">View Cambium details</button>` :
+            device.telemetryd ? escapeHTML(device.collector) + (device.role === 'sta' ? ' · Excess loss ' + lossMeter(linkBudget(device)) : '') :
+            reading.label + ' · ' + (reading.signal ? `${Number(reading.signal).toFixed(1)} dBm` : 'N/A')}
         `)
       
       markers.push(marker)
@@ -11415,11 +11419,12 @@ async function refreshPMP(user = store.user) {
   const previous = store.pmp.devices
   if (JSON.stringify(previous) === JSON.stringify(feed.devices)) return
   const changed = previous.length !== feed.devices.length || feed.devices.some((d,i) =>
-    ['id','hostname','status','frequency','ip_address','parent_id'].some(k=>d[k]!==previous[i][k]))
+    ['id','hostname','status','frequency','ip_address','parent_id','gps_lat','gps_lon'].some(k=>d[k]!==previous[i][k]))
   const selected = store.selectedDevice
   store.set({pmp: {...feed,devices:refreshTaranaRows(previous,feed.devices)}})
   if (selected < 0 && !store.getDeviceById(selected)) document.getElementById('detailPanel')?.classList.add('hidden')
   if (changed) renderTree(store.treeFilter)
+  if (changed && store.currentPage === 'map') initMap(true)
   if (['dashboard','devices'].includes(store.currentPage)) {
     if (changed) renderDevices(document.getElementById('app'))
     else {
@@ -11553,7 +11558,7 @@ document.addEventListener('click',async event=>{
       showToast('AP removed','success')
     } catch(error) { showToast(error.message,'error') }
   }
-})
+},true)
 
 const addDeviceModal = document.getElementById('addDeviceModal')
 const openSingleDiscovery = setupDiscovery(addDeviceModal,false)

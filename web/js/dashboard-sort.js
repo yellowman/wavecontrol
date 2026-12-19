@@ -1,3 +1,4 @@
+import {dashboardBudget} from './path-loss.js?v=1'
 // Both table renderers and both sort modes use these same readings. Always
 // prefer combined signal values calculated by the server when available.
 export function dashboardName(d) {
@@ -174,7 +175,7 @@ const textKeys = {
 }
 const numberKeys = {
   ...Object.fromEntries(signalColumns.map(column => [column.sort, column.read])),
-  distance: d => d.distance,
+  distance: d => d.distance ?? d.rf_range,
   capacity: getCapacity
 }
 
@@ -209,12 +210,14 @@ export function isDashboardRoot(device) {
 
 // Calculate expensive keys (firmware parsing, per-chain fallback) at most
 // once per device during a sort. Ties stay in name order in both directions.
-export function dashboardComparator({ sortColumn, sortDirection }) {
+export function dashboardComparator(state) {
+  const {sortColumn,sortDirection} = state
   if (!sortColumn) return compareDashboardNames
   const direction = sortDirection === 'desc' ? -1 : 1
   const values = new Map()
   function key(device) {
-    if (!values.has(device)) values.set(device, valueFor(device, sortColumn))
+    if (!values.has(device)) values.set(device, sortColumn === 'excessLoss'
+      ? dashboardBudget(device,state)?.excess ?? null : valueFor(device, sortColumn))
     return values.get(device)
   }
   return (a, b) => compareValues(key(a), key(b), sortColumn, direction) || compareDashboardNames(a, b)
