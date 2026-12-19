@@ -14,7 +14,7 @@ const link = d => `<button type="button" class="detail-link-button tarana-link" 
 export function taranaMatches(d, text) {
   const q = text.trim().toLowerCase()
   return !q || [d.collector, d.hostname, d.mac, d.ip_address, d.telemetryd?.id, d.telemetryd?.parent_bn_id,
-    d.serial, d.product, d.network_id, d.sla, d.firmware_version, channels(d)]
+    d.serial, d.product, d.operator_id, d.network_id, d.sla, d.firmware_version, channels(d)]
     .some(v => v && String(v).toLowerCase().includes(q))
 }
 
@@ -90,7 +90,7 @@ export function taranaDetails(d, feed) {
     ${section('telemetryd', [['Status', d.status], ['Reason', d.status_reason], ['Collector', d.collector], ['Source status', d.collector_error || n.status],
       ['Last seen', date(d.last_seen)], ['First seen', date(n.first_seen_at)], ['Source time', date(n.last_source_timestamp)],
       ['Clock',n.timestamp_quality], ['Node ID',n.id], ['Identity',n.identity_quality], ['Serial',d.serial],['Part number',d.part_number],
-      ['MAC',d.mac], ['Backhaul IP',d.ip_address], ['Firmware',d.firmware_version], ['Network',d.network_id], ['SLA',d.sla]])}
+      ['MAC',d.mac], ['Backhaul IP',d.ip_address], ['Firmware',d.firmware_version], [d.operator_fallback ? 'Operator ID (collector)' : 'Operator ID',d.operator_id], ['Network ID',d.network_id], ['SLA',d.sla]])}
     ${d.online ? '<details class="tarana-metrics"><summary>All current measurements</summary><div></div></details>' : ''}
     </div>`
 }

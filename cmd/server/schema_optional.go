@@ -29,6 +29,7 @@ func ensureRuntimeSchema(db *sql.DB) error {
     token TEXT NOT NULL,
     enabled BOOLEAN NOT NULL
 )`,
+		`ALTER TABLE telemetryd_sources ADD COLUMN IF NOT EXISTS operator_id TEXT NOT NULL DEFAULT ''`,
 		`INSERT INTO roles (name) VALUES ('administrator'), ('creator'), ('editor'), ('viewer') ON CONFLICT (name) DO NOTHING`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_version BIGINT NOT NULL DEFAULT 1`,
 		`ALTER TABLE devices

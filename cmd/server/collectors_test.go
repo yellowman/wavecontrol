@@ -15,7 +15,7 @@ import (
 
 func TestCollectorSettings(t *testing.T) {
 	db := testdb.Open(t)
-	if _, err := db.Exec(`CREATE TEMP TABLE telemetryd_sources(id SERIAL PRIMARY KEY,name TEXT UNIQUE,endpoint TEXT UNIQUE,enabled BOOLEAN,token TEXT)`); err != nil {
+	if _, err := db.Exec(`CREATE TEMP TABLE telemetryd_sources(id SERIAL PRIMARY KEY,name TEXT UNIQUE,endpoint TEXT UNIQUE,enabled BOOLEAN,token TEXT,operator_id TEXT NOT NULL DEFAULT '')`); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := secrets.New(strings.Repeat("a", 64))
@@ -41,7 +41,7 @@ func TestCollectorSettings(t *testing.T) {
 		}
 	}
 	call(RoleViewer, "GET", "/", "", 403)
-	call(RoleAdmin, "POST", "/", `{"name":"one","endpoint":"https://one.example/ui/","token":"private"}`, 200)
+	call(RoleAdmin, "POST", "/", `{"name":"one","endpoint":"https://one.example/ui/","token":"private","operator_id":"0123"}`, 200)
 	call(RoleAdmin, "POST", "/", `{"name":"two","endpoint":"https://two.example"}`, 200)
 	call(RoleAdmin, "GET", "/", "", 200)
 	call(RoleAdmin, "PATCH", "/1", `{"name":"one","endpoint":"https://new.example"}`, 400)
@@ -57,6 +57,14 @@ func TestCollectorSettings(t *testing.T) {
 		}
 	}
 	check("private")
+	if c.sources[0].OperatorID != "0123" {
+		t.Fatal("lost operator ID on update")
+	}
+	call(RoleAdmin, "PATCH", "/1", `{"name":"east","endpoint":"https://one.example","operator_id":"4.2.3"}`, 400)
+	restored, err := newCollectors(context.Background(), db, keys)
+	if err != nil || restored.sources[0].OperatorID != "0123" {
+		t.Fatal("operator ID not restored", err)
+	}
 	call(RoleAdmin, "PATCH", "/1", `{"name":"east","endpoint":"https://new.example","token":"private2"}`, 200)
 	check("private2")
 	call(RoleAdmin, "PATCH", "/1", `{"name":"east","endpoint":"https://new.example","clear":true}`, 200)
@@ -85,14 +93,14 @@ func TestIndependentCollectors(t *testing.T) {
 			fmt.Fprintf(w, `{"summary":{"generated_at":%q,"bn_count":1,"rn_count":0},"bns":[{"id":"A","status":"online_observed"}],"rns":[]}`, time.Now().UTC().Format(time.RFC3339Nano))
 		}))
 		defer server.Close()
-		s := collector{ID: id, Name: fmt.Sprint("site", id), Endpoint: server.URL, Enabled: true}
+		s := collector{ID: id, OperatorID: "42", Name: fmt.Sprint("site", id), Endpoint: server.URL, Enabled: true}
 		c.start(&s)
 		c.sources = append(c.sources, s)
 	}
 	until := time.Now().Add(3 * time.Second)
 	for time.Now().Before(until) {
 		v := c.View()
-		if len(v.Devices) == 1 && v.Devices[0].Online && v.Devices[0].CollectorError == "" && strings.Contains(v.Problem, "site2 · telemetryd returned HTTP 503") {
+		if len(v.Devices) == 1 && v.Devices[0].Online && v.Devices[0].OperatorID == "42" && v.Devices[0].OperatorFallback && v.Devices[0].CollectorError == "" && strings.Contains(v.Problem, "site2 · telemetryd returned HTTP 503") {
 			return
 		}
 		time.Sleep(time.Millisecond * 10)

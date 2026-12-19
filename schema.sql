@@ -404,6 +404,7 @@ CREATE TABLE IF NOT EXISTS telemetryd_sources (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     endpoint TEXT NOT NULL UNIQUE,
+    operator_id TEXT NOT NULL DEFAULT '',
     token TEXT NOT NULL,
     enabled BOOLEAN NOT NULL
 );

@@ -83,3 +83,11 @@ func TestRadioResources(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestOperatorIDDistinctFromNetwork(t *testing.T) {
+	d := Device{Role: "ap", Online: true}
+	d.mapMetrics([]metric{{Path: "/radios/global/state/network-id", Text: "3.2.1"}, {Path: "/radios/global/state/operator-id", Text: "0102"}})
+	if d.Network != "3.2.1" || d.OperatorID != "0102" || d.OperatorFallback {
+		t.Fatal(d)
+	}
+}

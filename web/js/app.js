@@ -1,8 +1,8 @@
-import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=3'
+import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=4'
 import {linkBudget} from './path-loss.js?v=4'
 import {lossText} from './radio-display.js?v=4'
 import { pmpTable, pmpTargets } from './cambium.js?v=6'
-import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=7'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=8'
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=31'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
@@ -13,10 +13,10 @@ import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=93'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=94'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=34'
+} from './virtual-integration.js?v=35'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -666,7 +666,7 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
         devices: store.telemetry.devices.map(d => ({
           id: d.id, parent_id: d.parent_id, hostname: d.hostname, platform: d.platform, product: d.product,
           mac: d.mac, ip_address: d.ip_address, role: d.role, gps_lat: d.gps_lat, gps_lon: d.gps_lon,
-          collector: d.collector, collector_error: 'Telemetry unavailable', telemetryd: d.telemetryd, last_seen: d.last_seen, status: 'unknown', status_reason: 'Telemetry unavailable'
+          collector: d.collector, operator_id: d.operator_id, operator_fallback: d.operator_fallback, collector_error: 'Telemetry unavailable', telemetryd: d.telemetryd, last_seen: d.last_seen, status: 'unknown', status_reason: 'Telemetry unavailable'
         })) }
     }
     if (store.user !== user) return
@@ -4116,6 +4116,7 @@ async function loadCollectors() {
       form.className = 'collector-editor'
       form.innerHTML = `<div class="credentials-grid">
         <label class="form-group">Name<input name="label" required maxlength="100" value="${escapeAttr(source.name || '')}" placeholder="North network"></label>
+        <label class="form-group">Fallback operator ID<input name="operator_id" maxlength="32" inputmode="numeric" pattern="[0-9]*" placeholder="Optional" value="${escapeAttr(source.operator_id || '')}"></label>
         <label class="form-group">Server URL<input name="endpoint" required type="url" placeholder="https://collector.example.org" value="${escapeAttr(source.endpoint || '')}"></label>
         <label class="form-group">API token<input name="secret" type="password" autocomplete="new-password" placeholder="${source.has_token ? 'Saved · leave blank to keep' : 'Optional'}"></label>
       </div>
@@ -4153,7 +4154,7 @@ async function loadCollectors() {
       form.onsubmit = event => {
         event.preventDefault()
         const fields = new FormData(form)
-        const payload = { name: fields.get('label'), endpoint: fields.get('endpoint'), token: fields.get('secret'),
+        const payload = { name: fields.get('label'), operator_id: fields.get('operator_id'), endpoint: fields.get('endpoint'), token: fields.get('secret'),
           enabled: fields.has('enabled'), clear: fields.has('clear') }
         change(() => source.id ? api.patch(path, payload) : api.post('/collectors', payload))
       }
@@ -8928,7 +8929,7 @@ function renderDrilldownPage(container) {
               <th data-col="host" class="sortable ${drilldownSort.col === 'host' ? 'sorted ' + drilldownSort.dir : ''}">Host</th>
               <th data-col="radio_name" class="sortable ${drilldownSort.col === 'radio_name' ? 'sorted ' + drilldownSort.dir : ''}">Radio Name</th>
               <th data-col="radio_type" class="sortable ${drilldownSort.col === 'radio_type' ? 'sorted ' + drilldownSort.dir : ''}">Radio Type</th>
-              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}" title="Ubiquiti SSID · Cambium color code · Tarana network ID">SSID / Color code</th>
+              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}" title="Ubiquiti SSID · Cambium color code · Tarana operator ID">SSID / Color code</th>
               <th data-col="user_count" class="sortable ${drilldownSort.col === 'user_count' ? 'sorted ' + drilldownSort.dir : ''}">Users</th>
               <th data-col="ch_width" class="sortable ${drilldownSort.col === 'ch_width' ? 'sorted ' + drilldownSort.dir : ''}">Width MHz</th>
               <th data-col="mode" class="sortable ${drilldownSort.col === 'mode' ? 'sorted ' + drilldownSort.dir : ''}">Mode</th>
@@ -9478,7 +9479,7 @@ function renderDrilldownBody() {
         <td>${escapeHTML(d.host)}</td>
         <td><span class="status-dot ${escapeAttr(store.getStatus(r.device))}"></span> ${escapeHTML(d.radio_name)}</td>
         <td>${escapeHTML(d.radio_type)}</td>
-        <td>${escapeHTML(d.ssid)}</td>
+        <td${r.device.operator_fallback ? ' title="Operator ID from collector settings"' : ''}>${escapeHTML(d.ssid)}</td>
         <td>${escapeHTML(d.user_count ?? '—')}</td>
         <td>${escapeHTML(d.ch_width ?? '—')}</td>
         <td>${modePill}</td>
