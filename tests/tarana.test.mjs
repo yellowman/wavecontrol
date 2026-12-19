@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { store } from '../web/js/store.js'
-import { taranaDetails, taranaTable, taranaRows, measurementList } from '../web/js/tarana.js'
-import { sortDashboardDevices } from '../web/js/dashboard-sort.js'
+import { refreshTaranaRows, taranaDetails, taranaTable, taranaRows, measurementList } from '../web/js/tarana.js'
+import { sortDashboardDevices, getSTASignal5GHzChains } from '../web/js/dashboard-sort.js'
 
 const native = { id: 7, role: 'ap', hostname: 'Beta', mac: 'aa', ip_address: '192.0.2.1', status: 'online' }
 const bn = { ...native, id: -1, hostname: 'Alpha', collector: 'East', telemetryd: { id: 'site', fresh_rn_count: 1 } }
@@ -33,4 +33,15 @@ test('matches collector and parent and escapes collector fields', () => {
     assert.doesNotMatch(view, /<script>/)
     assert.match(view, /&lt;script&gt;/)
   }
+})
+
+test('live updates replace expired readings on retained virtual rows', () => {
+  const row = {...rn, remote_signal:-73, cpu: 45}
+  assert.deepEqual(getSTASignal5GHzChains(row), [])
+  const [current] = refreshTaranaRows([row], [{...rn, remote_signal:-61}])
+  assert.equal(row,current)
+  assert.equal(row.remote_signal,-61)
+  assert.equal(row.cpu,undefined)
+  refreshTaranaRows([row],[rn])
+  assert.equal(row.remote_signal,undefined)
 })

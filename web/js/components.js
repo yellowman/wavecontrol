@@ -1,11 +1,11 @@
-import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=1'
+import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=2'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=2'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=27'
 import { api } from './api.js?v=29'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=2'
+} from './dashboard-sort.js?v=3'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -14,7 +14,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=27'
+} from './virtual-integration.js?v=28'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -711,7 +711,7 @@ function renderDevicesVirtual(container, sorted) {
         emptyMessage: 'No devices found',
         onRowClick: handleVirtualRowClick,
         getRowId: d => d.id,
-        getRowIp: d => d.ip_address
+        getRowIp: d => d.telemetryd ? null : d.ip_address
       })
       
       virtualTableInstance.mount()
@@ -1435,9 +1435,10 @@ function renderDirectionalDetailSection(device) {
 function renderTaranaPanel(panel, device) {
   const previous = panel.querySelector('.tarana-metrics')
   const sameNode = panel.querySelector('.tarana-details')?.dataset.id === String(device.id)
-  if (sameNode && panel._taranaRow === device) return
+  if (sameNode && panel._taranaRow === device.telemetryd && panel._collectorError === device.collector_error) return
   const scroll = sameNode ? panel.scrollTop : 0
-  panel._taranaRow = device
+  panel._taranaRow = device.telemetryd
+  panel._collectorError = device.collector_error
   panel.innerHTML = taranaDetails(device, store.telemetry)
   panel.querySelector('.tarana-details').dataset.id = device.id
   const details = panel.querySelector('.tarana-metrics')

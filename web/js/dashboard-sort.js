@@ -50,6 +50,7 @@ export function getSignal5GHzChains(d) {
 }
 
 export function getSTASignal5GHzChains(d) {
+  if (d.telemetryd) return [] // Carrier RX is not an individual antenna chain.
   if (d.radio_5ghz?.remote_signal_per_chain?.length) return d.radio_5ghz.remote_signal_per_chain
   if (d.radio_ltu?.remote_signal_per_chain?.length) return d.radio_ltu.remote_signal_per_chain
   const legacy = legacyLinkSignal(d)

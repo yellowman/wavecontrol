@@ -104,3 +104,17 @@ export function measurementList(samples) {
       `<dt title="${html(m.path)} · ${date(m.received)} · ${html(m.clock)}">${html(m.path.split('/state/').pop().replaceAll('-',' '))}</dt><dd>${html(m.value)}</dd>`
     ).join('')}</dl></section>`).join('')
 }
+
+// The virtual table and sort cache retain row references. A snapshot replaces
+// all fields, including the absence of readings that have since expired.
+export function refreshTaranaRows(previous, incoming) {
+  const rows = new Map(previous.map(row => [row.id, row]))
+  return incoming.map(next => {
+    const row = rows.get(next.id)
+    if (!row) return next
+    for (const key of Object.keys(row)) {
+      if (!Object.hasOwn(next, key)) delete row[key]
+    }
+    return Object.assign(row, next)
+  })
+}

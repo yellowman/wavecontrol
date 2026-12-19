@@ -1,18 +1,18 @@
-import { taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=1'
+import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=2'
 import { api, auth, ws, sync } from './api.js?v=29'
 import { store, liveStatusPatch } from './store.js?v=27'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=2'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=2'
+import { preferredSignal } from './dashboard-sort.js?v=3'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=84'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=85'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=27'
+} from './virtual-integration.js?v=28'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -669,11 +669,10 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
     if (feed.revision === store.telemetry.revision && feed.enabled === store.telemetry.enabled && feed.problem === store.telemetry.problem) return
     const previous = store.telemetry.devices
     const devices = feed.devices || []
-    const changed = previous.length !== devices.length || devices.some((d,i) =>
-      ['id','parent_id','hostname','status'].some(k => d[k] !== previous[i][k]))
-    store.set({ telemetry: { ...feed, devices } })
+    const changed = feed.problem !== store.telemetry.problem || previous.length !== devices.length || devices.some((d,i) =>
+      ['id','parent_id','hostname','status','collector','ip_address'].some(k => d[k] !== previous[i][k]))
+    store.set({ telemetry: { ...feed, devices: refreshTaranaRows(previous, devices) } })
     if (changed) { renderTree(store.treeFilter); updateCounts() }
-    if (store.selectedDevice < 0) renderDeviceDetail(document.getElementById('detailPanel'), store.getDeviceById(store.selectedDevice))
     if (['dashboard','devices'].includes(store.currentPage)) {
       if (changed || store.dashboardFiltered) renderDevices(document.getElementById('app'))
       else {
