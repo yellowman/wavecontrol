@@ -1,3 +1,4 @@
+import {views,drilldownDevices,externalData} from './drilldown.js?v=1'
 import {linkBudget} from './path-loss.js?v=1'
 import {lossMeter} from './radio-display.js?v=1'
 import { pmpTable, pmpTargets } from './cambium.js?v=2'
@@ -676,6 +677,7 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
     const changed = feed.problem !== store.telemetry.problem || previous.length !== devices.length || devices.some((d,i) =>
       ['id','parent_id','hostname','status','collector','ip_address'].some(k => d[k] !== previous[i][k]))
     store.set({ telemetry: { ...feed, devices: refreshTaranaRows(previous, devices) } })
+    if (store.currentPage === 'drilldown') renderDrilldownBody()
     if (changed) { renderTree(store.treeFilter); updateCounts() }
     if (['dashboard','devices'].includes(store.currentPage)) {
       if (changed || store.dashboardFiltered) renderDevices(document.getElementById('app'))
@@ -8878,6 +8880,25 @@ function showBatchConfigModal() {
 // Drilldown page state
 let drilldownSort = { col: null, dir: null }
 let drilldownFilter = ''
+let drilldownHosts = []
+let membershipRequest = 0
+const viewOptions = Object.entries(views).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')
+
+async function selectDrilldown(view) {
+  const request = ++membershipRequest
+  store.selectedDrilldownList = view
+  drilldownHosts = []
+  renderDrilldownBody()
+  if (Object.hasOwn(views,view)) return
+  try {
+    const hosts = await api.getDrilldownHosts(view)
+    if (request !== membershipRequest) return
+    drilldownHosts = hosts || []
+    renderDrilldownBody()
+  } catch {
+    if (request === membershipRequest) showToast('Unable to load drilldown membership','error')
+  }
+}
 
 function renderDrilldownPage(container) {
   // Enable full-screen drilldown mode
@@ -8891,7 +8912,7 @@ function renderDrilldownPage(container) {
       <div class="drilldown-header">
         <div class="drilldown-controls">
           <select id="drilldownListSelect" class="form-select">
-            <option value="default">APs</option>
+            ${viewOptions}
           </select>
           <button class="btn btn-sm" id="btnManageDrilldownLists">Manage Lists</button>
         </div>
@@ -8906,15 +8927,15 @@ function renderDrilldownPage(container) {
               <th data-col="host" class="sortable ${drilldownSort.col === 'host' ? 'sorted ' + drilldownSort.dir : ''}">Host</th>
               <th data-col="radio_name" class="sortable ${drilldownSort.col === 'radio_name' ? 'sorted ' + drilldownSort.dir : ''}">Radio Name</th>
               <th data-col="radio_type" class="sortable ${drilldownSort.col === 'radio_type' ? 'sorted ' + drilldownSort.dir : ''}">Radio Type</th>
-              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}">SSID</th>
+              <th data-col="ssid" class="sortable ${drilldownSort.col === 'ssid' ? 'sorted ' + drilldownSort.dir : ''}">SSID / Network</th>
               <th data-col="user_count" class="sortable ${drilldownSort.col === 'user_count' ? 'sorted ' + drilldownSort.dir : ''}">Users</th>
-              <th data-col="ch_width" class="sortable ${drilldownSort.col === 'ch_width' ? 'sorted ' + drilldownSort.dir : ''}">Width</th>
+              <th data-col="ch_width" class="sortable ${drilldownSort.col === 'ch_width' ? 'sorted ' + drilldownSort.dir : ''}">Width MHz</th>
               <th data-col="mode" class="sortable ${drilldownSort.col === 'mode' ? 'sorted ' + drilldownSort.dir : ''}">Mode</th>
               <th data-col="frame" class="sortable ${drilldownSort.col === 'frame' ? 'sorted ' + drilldownSort.dir : ''}">Frame</th>
               <th data-col="sync" class="sortable ${drilldownSort.col === 'sync' ? 'sorted ' + drilldownSort.dir : ''}">Sync</th>
               <th data-col="features" class="sortable ${drilldownSort.col === 'features' ? 'sorted ' + drilldownSort.dir : ''}">Features</th>
               <th data-col="freq" class="sortable ${drilldownSort.col === 'freq' ? 'sorted ' + drilldownSort.dir : ''}">Freq</th>
-              <th data-col="freq2" class="sortable ${drilldownSort.col === 'freq2' ? 'sorted ' + drilldownSort.dir : ''}">Radio2</th>
+              <th data-col="freq2" class="sortable ${drilldownSort.col === 'freq2' ? 'sorted ' + drilldownSort.dir : ''}">More MHz / width</th>
               <th data-col="firmware" class="sortable ${drilldownSort.col === 'firmware' ? 'sorted ' + drilldownSort.dir : ''}">Firmware</th>
             </tr>
           </thead>
@@ -8962,13 +8983,13 @@ function renderDrilldownPage(container) {
     })
   })
   
-  // Load custom drilldown lists
+  const selector = document.getElementById('drilldownListSelect')
+  selector.value = store.selectedDrilldownList
   loadDrilldownLists()
   
   // List selector change
   document.getElementById('drilldownListSelect')?.addEventListener('change', (e) => {
-    store.selectedDrilldownList = e.target.value
-    renderDrilldownBody()
+    selectDrilldown(e.target.value)
   })
   
   // Manage lists button
@@ -8985,19 +9006,14 @@ async function loadDrilldownLists() {
     // Update dropdown
     const select = document.getElementById('drilldownListSelect')
     if (select) {
-      // Keep default option, add custom lists
-      const currentValue = select.value
-      select.innerHTML = '<option value="default">APs</option>'
-      lists.forEach(list => {
-        const opt = document.createElement('option')
-        opt.value = list.id
-        opt.textContent = `${list.name} (${list.host_count} hosts)`
-        select.appendChild(opt)
-      })
-      // Restore selection
-      if (currentValue && select.querySelector(`option[value="${currentValue}"]`)) {
-        select.value = currentValue
+      const current = store.selectedDrilldownList
+      select.innerHTML = viewOptions
+      for (const list of store.drilldownLists) {
+        select.add(new Option(`${list.name} (${list.host_count} hosts)`,list.id))
       }
+      select.value = current
+      if (!select.value) select.value = 'default'
+      selectDrilldown(select.value)
     }
   } catch (e) {
     console.error('Failed to load drilldown lists:', e)
@@ -9030,7 +9046,7 @@ function showDrilldownListsModal() {
             <span>Polling lists</span>
             <span class="modal-section-badge">Minimum interval 30 seconds</span>
           </div>
-          <p class="modal-section-copy">The built-in AP list is always available. Custom lists can include any directly reachable host.</p>
+          <p class="modal-section-copy">Built-in views use existing AP and telemetry feeds. Custom lists can include any directly reachable host.</p>
           <div id="drilldownListsContainer" class="modal-table-wrap" aria-live="polite">
             <div class="modal-empty modal-empty-compact">Loading lists…</div>
           </div>
@@ -9090,7 +9106,7 @@ async function renderDrilldownListsInModal() {
     store.drilldownLists = lists || []
     
     // Count APs
-    const apCount = store.devices.filter(d => !d.parent_id).length
+    const apCount = drilldownDevices(store,'default').length
     
     container.innerHTML = `
       <table class="table-compact">
@@ -9099,7 +9115,7 @@ async function renderDrilldownListsInModal() {
         </thead>
         <tbody>
           <tr class="row-default">
-            <td><strong>APs</strong></td>
+            <td><strong>All APs</strong></td>
             <td>${apCount}</td>
             <td>30s</td>
             <td><input type="checkbox" checked disabled /></td>
@@ -9370,7 +9386,7 @@ function getDrilldownData(device) {
     features: features,
     freq: freq,
     freq2: freq2,
-    firmware: device.firmware || ''
+    firmware: device.firmware_version || device.firmware || ''
   }
 }
 
@@ -9379,14 +9395,14 @@ function renderDrilldownBody() {
   const footer = document.getElementById('drilldownFooter')
   if (!tbody) return
   
-  // Get APs only by default (no parent_id)
-  let rows = store.devices
-    .filter(d => !d.parent_id)  // APs only
-    .map(d => ({
-      device: d,
-      data: getDrilldownData(d)
-    }))
-  
+  const devices = drilldownDevices(store,store.selectedDrilldownList,drilldownHosts)
+  const active = new Map()
+  for (const sm of store.pmp.devices) {
+    if (sm.parent_id && sm.status==='online') active.set(sm.parent_id,(active.get(sm.parent_id)||0)+1)
+  }
+  let rows = devices.map(device=>({device,data:device.id<0
+    ? externalData(device,active.get(device.id)||0) : getDrilldownData(device)}))
+
   // Filter
   if (drilldownFilter) {
     const f = drilldownFilter.toLowerCase()
@@ -9395,7 +9411,7 @@ function renderDrilldownBody() {
       const d = r.data
       const syncText = d.sync ? 'sync' : ''
       const searchStr = [d.host, d.radio_name, d.radio_type, d.ssid, d.mode, d.frame, 
-                        d.freq, d.freq2, d.firmware, syncText, ...d.features].join(' ').toLowerCase()
+                        d.freq, d.freq2, d.ch_width,d.sync,d.firmware, syncText, ...d.features].join(' ').toLowerCase()
       return searchStr.includes(f)
     })
   }
@@ -9410,7 +9426,7 @@ function renderDrilldownBody() {
       
       // Boolean columns
       if (col === 'sync') {
-        return ((va ? 1 : 0) - (vb ? 1 : 0)) * dir
+        return String(va || '').localeCompare(String(vb || '')) * dir
       }
       
       // Array columns (features)
@@ -9422,6 +9438,8 @@ function renderDrilldownBody() {
       
       // Numeric columns
       if (['user_count', 'ch_width', 'freq'].includes(col)) {
+        if (va == null || va === '') return vb == null || vb === '' ? 0 : 1
+        if (vb == null || vb === '') return -1
         va = parseFloat(va) || 0
         vb = parseFloat(vb) || 0
         return (va - vb) * dir
@@ -9455,7 +9473,8 @@ function renderDrilldownBody() {
     // Frame pill (fixed/flex with params) - different colors for variations
     let framePill = ''
     if (d.frame) {
-      if (d.frame.includes('/')) {
+      if (r.device.id < 0) framePill = escapeHTML(d.frame)
+      else if (d.frame.includes('/')) {
         // Parse ratio to pick color shade
         const parts = d.frame.split('/')
         const ratio = parseInt(parts[1]) || 50
@@ -9472,7 +9491,7 @@ function renderDrilldownBody() {
     }
     
     // Sync pill
-    const syncPill = d.sync ? pill('SYNC', 'green') : ''
+    const syncPill = r.device.id < 0 ? escapeHTML(d.sync) : d.sync ? pill('SYNC', 'green') : ''
     
     // Feature pills
     const featurePills = d.features.map(f => {
@@ -9485,18 +9504,18 @@ function renderDrilldownBody() {
     }).join(' ')
     
     return `
-      <tr data-id="${r.device.id}">
+      <tr data-id="${r.device.id}" class="${store.selectedDevice === r.device.id ? 'selected' : ''}">
         <td>${escapeHTML(d.host)}</td>
-        <td>${escapeHTML(d.radio_name)}</td>
+        <td><span class="status-dot ${escapeAttr(store.getStatus(r.device))}"></span> ${escapeHTML(d.radio_name)}</td>
         <td>${escapeHTML(d.radio_type)}</td>
         <td>${escapeHTML(d.ssid)}</td>
-        <td>${d.user_count}</td>
-        <td>${d.ch_width}</td>
+        <td>${escapeHTML(d.user_count ?? '—')}</td>
+        <td>${escapeHTML(d.ch_width ?? '—')}</td>
         <td>${modePill}</td>
         <td>${framePill}</td>
         <td>${syncPill}</td>
         <td>${featurePills}</td>
-        <td>${d.freq}</td>
+        <td>${escapeHTML(d.freq ?? '—')}</td>
         <td>${escapeHTML(d.freq2)}</td>
         <td class="col-firmware">${escapeHTML(d.firmware)}</td>
       </tr>
@@ -9504,7 +9523,7 @@ function renderDrilldownBody() {
   }).join('')
   
   // Footer with count
-  const total = store.devices.length
+  const total = devices.length
   footer.textContent = drilldownFilter 
     ? `Showing ${rows.length} of ${total} entries (filtered)`
     : `Showing ${rows.length} entries`
@@ -9513,19 +9532,8 @@ function renderDrilldownBody() {
   tbody.querySelectorAll('tr').forEach(tr => {
     tr.addEventListener('click', () => {
       const id = parseInt(tr.dataset.id)
-      const device = store.devices.find(d => d.id === id)
       store.set({ selectedDevice: id })
-      
-      // Highlight selected row
-      tbody.querySelectorAll('tr').forEach(r => r.classList.remove('selected'))
-      tr.classList.add('selected')
-      
-      // Show detail panel
-      const detailPanel = document.getElementById('detailPanel')
-      if (device && detailPanel) {
-        renderDeviceDetail(detailPanel, device)
-        detailPanel.classList.remove('hidden')
-      }
+      tbody.querySelectorAll('tr').forEach(r => r.classList.toggle('selected',r === tr))
     })
   })
 }
@@ -11424,6 +11432,7 @@ async function refreshPMP(user = store.user) {
   store.set({pmp: {...feed,devices:refreshTaranaRows(previous,feed.devices)}})
   if (selected < 0 && !store.getDeviceById(selected)) document.getElementById('detailPanel')?.classList.add('hidden')
   if (changed) renderTree(store.treeFilter)
+  if (store.currentPage === 'drilldown') renderDrilldownBody()
   if (changed && store.currentPage === 'map') initMap(true)
   if (['dashboard','devices'].includes(store.currentPage)) {
     if (changed) renderDevices(document.getElementById('app'))
@@ -12052,6 +12061,10 @@ window.selectDevice = function(deviceId) {
   const device = store.getDeviceById(deviceId)
   if (!device) return
   
+  if (store.currentPage === 'drilldown' && device.id < 0) {
+    store.set({selectedDevice:deviceId})
+    return
+  }
   // If it's a STA and we're not on the right page, switch to dashboard
   if (!['dashboard', 'devices', 'associations'].includes(store.currentPage)) {
     store.set({ currentPage: 'dashboard' })

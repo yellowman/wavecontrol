@@ -9107,3 +9107,10 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .detail-body .radio-card dd { text-align: right; }
 .radio-child:nth-child(even) { background: var(--bg-2); }
 .radio-child .tarana-link { flex: 1; text-align: left; }
+
+.page-drilldown .drilldown-header { background: var(--bg-2); padding: .7rem; flex-wrap: wrap; }
+.page-drilldown .drilldown-table-wrap { border: 0; border-radius: 0; }
+.page-drilldown .drilldown-table { font: inherit; font-variant-numeric: tabular-nums; }
+.page-drilldown .drilldown-table :is(td,th) { padding: .55rem; }
+.page-drilldown .drilldown-table th { background: var(--bg-3); color: var(--text-0); }
+.page-drilldown .drilldown-table td:nth-child(2) { font-weight: 600; }
