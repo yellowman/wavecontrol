@@ -51,3 +51,21 @@ jobs:
 
       - name: Dashboard and report tests
         run: node --test tests/*.test.mjs
+
+      - name: Check Linux installation and upgrades
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/Linux install"
+          make install DESTDIR="$dest" BINARY="$PWD/server" INSTALL_OS=Linux
+          root="$dest/var/wavecontrol"
+          config="$dest/etc/wavecontrol/wavecontrol.env"
+          echo saved > "$config"
+          echo saved > "$root/backups/test.cfg"
+          echo saved > "$root/firmware/test.bin"
+          make install DESTDIR="$dest" BINARY="$PWD/server" INSTALL_OS=Linux
+          for f in "$config" "$root/backups/test.cfg" "$root/firmware/test.bin"; do
+            grep -qx saved "$f"
+          done
+          test "$(stat -c %a "$root/backups")" = 700
+          cmp "$root/web/index.html" web/index.html

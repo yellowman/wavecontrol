@@ -105,3 +105,31 @@ func TestDeviceDirectoryRejectsSymlink(t *testing.T) {
 		t.Fatal("unexpected write outside backup root")
 	}
 }
+
+func TestPortableBackupPaths(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Wave Control", "backups")
+	dir, err := EnsureDir(root, "192.0.2.1", "192.0.2.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := Write(dir, "Roof radio", []byte("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel := "192.0.2.1/192.0.2.2/" + filepath.Base(path)
+	for _, name := range []string{rel, filepath.FromSlash(rel)} {
+		data, _, _, err := ReadExisting(root, name)
+		if err != nil || string(data) != "test" {
+			t.Fatal(name, err)
+		}
+	}
+	invalid := []string{".", "..", "a/b", `a\b`}
+	if runtime.GOOS == "windows" {
+		invalid = append(invalid, "NUL", "C:radio", "radio:stream")
+	}
+	for _, part := range invalid {
+		if _, err := EnsureDir(root, part); err == nil {
+			t.Errorf("accepted %q", part)
+		}
+	}
+}

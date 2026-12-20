@@ -583,7 +583,7 @@ func (s *Service) GetFirmwareFilePath(reference string) (string, error) {
 func (s *Service) SaveFirmware(name string, data io.Reader) (*FirmwareFile, error) {
 	originalName := strings.TrimSpace(name)
 	name = filepath.Base(originalName)
-	if originalName == "" || name == "." || name == ".." || name != originalName || strings.ContainsAny(originalName, `/\`) {
+	if !filepath.IsLocal(originalName) || name == "." || name == ".." || name != originalName || strings.ContainsAny(originalName, `/\`) {
 		return nil, fmt.Errorf("invalid firmware name")
 	}
 	if !strings.EqualFold(filepath.Ext(name), ".bin") {

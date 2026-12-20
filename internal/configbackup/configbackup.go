@@ -61,7 +61,8 @@ func checkDirectory(path string, writing bool) error {
 	if !info.IsDir() {
 		return errors.New("expected a backup directory")
 	}
-	if !writing || info.Mode().Perm() == directoryMode {
+	// Windows uses inherited ACLs. Chmod only changes the read-only flag there.
+	if !writing || runtime.GOOS == "windows" || info.Mode().Perm() == directoryMode {
 		return nil
 	}
 	// OpenBSD's restricted daemon may create private directories but cannot
@@ -93,7 +94,7 @@ func deviceDir(root string, create bool, parts []string) (string, error) {
 	}
 	for _, part := range parts {
 		part = strings.TrimSpace(part)
-		if part == "" || part == "." || part == ".." || filepath.Base(part) != part || strings.ContainsAny(part, `/\\`) {
+		if part == "" || part == "." || part == ".." || !filepath.IsLocal(part) || filepath.Base(part) != part || strings.ContainsAny(part, `/\\`) {
 			return "", fmt.Errorf("invalid backup path component %q", part)
 		}
 		dir = filepath.Join(dir, part)
