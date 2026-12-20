@@ -184,7 +184,7 @@ waveControl uses one responsive modal runtime rather than browser-native `alert(
 | Linux | Native Go binary | systemd example included |
 | OpenBSD | Native Go binary | rc.d and pledge support included |
 | FreeBSD | Native Go binary | Foreground or service wrapper |
-| Windows x64/ARM64 | Native console `.exe` | PowerShell build/run packaging included; still monitors Ubiquiti devices only |
+| Windows x64/ARM64 | Native console `.exe` | Per-user setup.bat installer and PowerShell package builder |
 
 See [Windows host installation](docs/WINDOWS_HOST.md).
 
@@ -328,7 +328,7 @@ psql -U wavecontrol -h localhost wavecontrol < schema.sql
 
 #### Windows host
 
-Install PostgreSQL 14+ locally or use a reachable PostgreSQL server, then create the database and load `schema.sql` with `psql.exe`. The Windows package/build procedure is documented in [docs/WINDOWS_HOST.md](docs/WINDOWS_HOST.md).
+Install PostgreSQL 14+ and create the database. For local quick setup, leave it empty and run **setup.bat**. The Windows package/build procedure is documented in [docs/WINDOWS_HOST.md](docs/WINDOWS_HOST.md).
 
 
 ### Linux and OpenBSD: make workflow
@@ -454,7 +454,7 @@ The local environment file is mode `0600` and ignored by Git. Runtime firmware a
 
 ### Windows build and package workflow
 
-Windows remains only a host for WaveControl; the monitored devices are still Ubiquiti radios. The complete package—not a bare `.exe`—should be built from PowerShell:
+Run **setup.bat** from an extracted Windows package or source checkout. The [Windows guide](docs/WINDOWS_HOST.md) covers prerequisites and upgrades. To build a portable directory in PowerShell, run the following commands.
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass

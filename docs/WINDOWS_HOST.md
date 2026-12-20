@@ -1,6 +1,19 @@
 # Running WaveControl on a Windows host
 
-WaveControl on Windows is the same Ubiquiti network-management application as on Linux, OpenBSD, or FreeBSD. Windows is only the **host operating system** for the WaveControl server; no Windows endpoint-monitoring capability is added.
+## Quick install
+
+1. Extract the matching x64 or ARM64 package. A source checkout also works with Go installed.
+2. Install PostgreSQL 14 or later. Create an empty database named `wavecontrol` owned by a login role named `wavecontrol`. Use the first two commands under **Initialize PostgreSQL** below. Quick setup loads the schema itself.
+3. Double-click `setup.bat` under the Windows account that will run WaveControl. Choose **Y** for a new local database on port 5432. Enter the database password, then choose the first administrator name and password.
+4. Start the server when prompted and open [WaveControl](http://127.0.0.1:8080). Keep the console open. For later starts use `%LOCALAPPDATA%\WaveControl\start-wavecontrol.bat`.
+
+Setup installs into `%LOCALAPPDATA%\WaveControl` for the current user. It generates the JWT secret and data key once. Back up `wavecontrol.env` securely with the database. The first administrator password is used only during initialization. Setup imports the schema and creates the administrator in one transaction.
+
+**Upgrades** — Stop the server and run the new package’s `setup.bat`. Setup replaces the managed `app` directory. Keep settings, firmware and backups in the parent folder. Running `setup.bat /filesonly` skips configuration and startup.
+
+**Existing or remote database** — Choose **N** at initialization. Restore the original `wavecontrol.env` in the install directory for an existing database. For a new remote database follow the manual steps below using `app\schema.sql` and `app\wavecontrol.env.example`. Set the two bootstrap variables for the first launch, then remove them. Run `start-wavecontrol.bat`.
+
+The rest of this guide covers portable packages and manual setup.
 
 ## Requirements
 
@@ -9,7 +22,7 @@ WaveControl on Windows is the same Ubiquiti network-management application as on
 - Windows PowerShell 5.1 or PowerShell 7 for the primary package workflow
 - Optional: the .NET SDK or Visual Studio Build Tools for the MSBuild entry point
 - PostgreSQL 14 or later, local or reachable over the network
-- Network reachability from the Windows host to the Ubiquiti management addresses
+- Network reachability from the Windows host to the monitored management addresses
 
 The server is pure Go and builds with `CGO_ENABLED=0`. PostgreSQL remains an external service; it is not embedded in the executable.
 

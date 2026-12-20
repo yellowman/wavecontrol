@@ -78,3 +78,39 @@ jobs:
           done
           test "$(stat -c %a "$root/backups")" = 700
           cmp "$root/web/index.html" web/index.html
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and test Windows package
+        shell: powershell
+        run: .\windows\build.ps1
+
+      - name: Check installation and upgrade outside the launch directory
+        shell: powershell
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'Windows profile'
+          $Root = Join-Path $env:LOCALAPPDATA 'WaveControl'
+          $Package = Join-Path $PWD 'dist\windows-amd64'
+          Set-Location $env:RUNNER_TEMP
+          $Setup = Join-Path $Package 'setup.bat'
+          & $Setup /filesonly
+          if ($LASTEXITCODE -ne 0) { throw 'Setup failed' }
+          $State = @('wavecontrol.env','firmware\test.bin','backups\test.cfg')
+          foreach ($File in $State) { Set-Content -LiteralPath (Join-Path $Root $File) -Value 'saved' }
+          & $Setup /filesonly
+          if ($LASTEXITCODE -ne 0) { throw 'Setup failed' }
+          foreach ($File in $State) {
+              if ((Get-Content -LiteralPath (Join-Path $Root $File)) -ne 'saved') { throw "Lost $File" }
+          }
+          foreach ($File in @('start-wavecontrol.bat','app\web\index.html','app\schema.sql','app\run-wavecontrol.ps1')) {
+              if (!(Test-Path -LiteralPath (Join-Path $Root $File))) { throw "Missing $File" }
+          }
+          $Result = Start-Process -FilePath (Join-Path $Root 'app\wavecontrol.exe') -ArgumentList '-help' -Wait -PassThru
+          if ($Result.ExitCode -ne 0) { throw 'Cannot run installed executable' }

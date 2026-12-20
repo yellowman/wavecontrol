@@ -1,2 +1,3 @@
 # Keep upstream bytes identical to the Leaflet integrity hashes on every platform.
 web/vendor/leaflet-1.9.4/** -text whitespace=cr-at-eol
+*.bat text eol=crlf

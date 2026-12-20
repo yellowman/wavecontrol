@@ -72,6 +72,11 @@ try {
     Copy-Item -Force (Join-Path $RepositoryRoot 'docs\SYSMON_WEB_ALERTER.md') $OutputDirectory
     Copy-Item -Force (Join-Path $PSScriptRoot 'run-wavecontrol.ps1') $OutputDirectory
 
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'setup.bat') -Destination $OutputDirectory -Force
+    foreach ($Name in @('setup.ps1', 'start-wavecontrol.bat')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $Name) -Destination $OutputDirectory -Force
+    }
+
     $EnvironmentTemplate = Join-Path $RepositoryRoot 'wavecontrol.env.example'
     $PackagedEnvironmentTemplate = Join-Path $OutputDirectory 'wavecontrol.env.example'
     $PackagedEnvironment = Join-Path $OutputDirectory 'wavecontrol.env'
@@ -90,7 +95,7 @@ try {
     Write-Host 'Windows package created:' -ForegroundColor Green
     Write-Host $OutputDirectory
     Write-Host 'wavecontrol.env was created automatically if it did not already exist.'
-    Write-Host 'Edit wavecontrol.env, then run:'
+    Write-Host 'Run setup.bat to install, or edit wavecontrol.env for portable use and run:'
     Write-Host '.\run-wavecontrol.ps1'
 }
 finally {

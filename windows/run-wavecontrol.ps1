@@ -1,20 +1,24 @@
 [CmdletBinding()]
 param(
     [string]$EnvironmentFile = '',
-    [string]$ListenAddress = ''
+    [string]$ListenAddress = '',
+    [string]$WorkDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 
 $Root = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($WorkDirectory)) { $WorkDirectory = $Root }
+$WorkDirectory = (Resolve-Path -LiteralPath $WorkDirectory).ProviderPath
 if ([string]::IsNullOrWhiteSpace($EnvironmentFile)) {
-    $EnvironmentFile = Join-Path $Root 'wavecontrol.env'
+    $EnvironmentFile = Join-Path $WorkDirectory 'wavecontrol.env'
 } elseif (-not [System.IO.Path]::IsPathRooted($EnvironmentFile)) {
     $EnvironmentFile = Join-Path $Root $EnvironmentFile
 }
 
 if (-not (Test-Path -LiteralPath $EnvironmentFile -PathType Leaf)) {
+    if ($WorkDirectory -ne $Root) { throw "Missing $EnvironmentFile. Run setup.bat or restore the original file." }
     $Template = Join-Path $Root 'wavecontrol.env.example'
     if (Test-Path -LiteralPath $Template -PathType Leaf) {
         Copy-Item -LiteralPath $Template -Destination $EnvironmentFile
@@ -27,7 +31,7 @@ foreach ($RawLine in Get-Content -LiteralPath $EnvironmentFile) {
     $Line = $RawLine.Trim()
     if ($Line.Length -eq 0 -or $Line.StartsWith('#')) { continue }
     $Separator = $Line.IndexOf('=')
-    if ($Separator -lt 1) { throw "Invalid environment line: $RawLine" }
+    if ($Separator -lt 1) { throw "Invalid environment line in $EnvironmentFile" }
     $Name = $Line.Substring(0, $Separator).Trim()
     $Value = $Line.Substring($Separator + 1).Trim()
     if ($Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "Invalid environment variable name: $Name" }
@@ -71,14 +75,14 @@ $WebRoot = Join-Path $Root 'web'
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { throw "Executable not found: $Executable" }
 if (-not (Test-Path -LiteralPath (Join-Path $WebRoot 'index.html') -PathType Leaf)) { throw "Web assets not found under: $WebRoot" }
 
-New-Item -ItemType Directory -Force -Path (Join-Path $Root 'firmware') | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $Root 'backups') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $WorkDirectory 'firmware') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $WorkDirectory 'backups') | Out-Null
 
-$Arguments = @('-d', '-workdir', $Root, '-webroot', $WebRoot)
+$Arguments = @('-d', '-workdir', $WorkDirectory, '-webroot', $WebRoot)
 if (-not [string]::IsNullOrWhiteSpace($ListenAddress)) {
     $Arguments += @('-addr', $ListenAddress)
 }
 
-Write-Host "Starting WaveControl from $Root"
+Write-Host "Starting WaveControl from $WorkDirectory"
 & $Executable @Arguments
 exit $LASTEXITCODE
