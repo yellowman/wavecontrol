@@ -39,6 +39,7 @@ export function stationLinkSource(d) {
 }
 
 export function getSTASignal5GHz(d) {
+  if (d.platform === 'cambium') return d.sta_rx || 0
   const source = stationLinkSource(d)
   return source?.remote_signal_combined || source?.remote_signal || 0
 }

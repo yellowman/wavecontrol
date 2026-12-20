@@ -2,13 +2,17 @@
 
 Device management and monitoring system for Ubiquiti Wave (60GHz, 5GHz/6GHz MLO), LTU, and airMAX (M/AC) wireless devices. Provides real-time visibility into device stats only available through the Ubiquiti HTTP API, with a focus on radio-specific metrics like per-chain signal levels. Includes a Zabbix bridge to retrieve these statistics since they are not available from the Ubiquiti device SNMP server.
 
-## Cambium PMP through AP polling
+## Cambium PMP and ePMP through AP polling
 
-Choose **+ ADD → Cambium PMP** and enter the AP management IPv4 address and read-only SNMPv2c community. For **+ BULK**, paste one AP address per line or separate addresses with commas. One community applies to that batch. Only failed addresses remain in the retry list. WaveControl verifies each AP before saving it. Select the AP on the dashboard to edit its address or community, or remove it. Editing the address requires re-entering the community.
+Choose **+ ADD → Cambium PMP / ePMP** and enter the AP management IPv4 address and read-only SNMPv2c community. For **+ BULK**, paste one AP address per line or separate addresses with commas. One community applies to that batch. Only failed addresses remain in the retry list. WaveControl verifies each AP before saving it. Select the AP on the dashboard to edit its address or community, or remove it. Editing the address requires re-entering the community.
 
 WaveControl polls only the AP over UDP 161. Keep this traffic on a trusted management network because SNMPv2c sends the community in clear text. Only AP addresses and encrypted communities persist. Subscriber rows follow the session table. They disappear when the AP no longer lists them. Cambium devices are excluded from native polling, device operations and alert rules.
 
-**Quality → Cambium** groups subscribers by AP with lowest downlink quality first. Downlink and uplink quality are percentages from the one-minute link quality table. **AP RX** is the uplink signal measured at the AP. Subscriber details include horizontal and vertical power and SNR, session rates, modulation, session duration and estimated distance. Missing measurements are blank.
+WaveControl identifies PMP and ePMP automatically. Mixed batches work with one community. **Quality → Cambium** lists the weakest downlinks first within each AP.
+
+**ePMP** uses the [Cambium CAMBIUM-PMP80211-MIB](https://support.cambiumnetworks.com/framed/onlinetools/content.CAMBIUM-PMP80211-MIB.html) and the [expanded connected SM table](https://mibs.observium.org/mib/CAMBIUM-PMP80211-MIB/). The AP must expose wirelessInterfaceMode as AP (1) and the connected subscriber table at 1.3.6.1.4.1.17713.21.1.2.30. A zero subscriber count confirms an empty AP. The dashboard shows SM RX for downlink and AP RX for uplink. Details include SNR, the vendor MCS codes, and optional model, firmware, session time and downlink rate. The [MIB definitions](https://github.com/librenms/librenms/blob/master/mibs/cambium/CAMBIUM-PMP80211-MIB) give different MCS mappings by radio generation. The rate is a link rate in Mbps. Distance is omitted because the MIB gives no unit. This integration has been tested with simulated responses only.
+
+**PMP** uses the Canopy session table. Downlink and uplink quality are percentages from the one-minute link quality table. **AP RX** is the uplink signal measured at the AP. Subscriber details include horizontal and vertical power and SNR, session rates, modulation, session duration and estimated distance. Missing measurements are blank.
 
 ## Tarana through telemetryd
 

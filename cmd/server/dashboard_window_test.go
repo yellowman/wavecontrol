@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yellowman/wavecontrol/internal/cambium"
 	"github.com/yellowman/wavecontrol/internal/stats"
 	"github.com/yellowman/wavecontrol/internal/telemetryd"
 )
@@ -56,5 +57,16 @@ func TestDashboardCarrierProjectionDoesNotAlterSource(t *testing.T) {
 	compactTarana(&device)
 	if radios[0].DL == nil || device.Radios[0].DL != nil || device.Radios[0].Loss == nil {
 		t.Fatal("bad carrier projection")
+	}
+}
+
+func TestEPMPIndexSignals(t *testing.T) {
+	d := cambium.AP(4, "192.0.2.20")
+	d.Family = "epmp"
+	dl, ul, snr := -65., -67., 20.
+	d.STARX, d.RX, d.DLSNR = &dl, &ul, &snr
+	compactCambium(&d)
+	if d.Family != "epmp" || d.RX != &ul || d.STARX != &dl || d.DLSNR != nil {
+		t.Fatal(d)
 	}
 }

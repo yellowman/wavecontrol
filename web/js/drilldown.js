@@ -30,7 +30,7 @@ export function externalData(d, active) {
   const carriers = d.tarana_radios || []
   const users = d.telemetryd ? d.telemetryd.fresh_rn_count : active
   const features = []
-  const ssid = d.color_code != null ? 'CC '+d.color_code : d.network_id ?? ''
+  const ssid = d.color_code != null ? 'CC '+d.color_code : d.ssid ?? d.network_id ?? ''
   if (d.eirp != null) features.push(d.eirp+' dBm')
   if (d.utilization != null) features.push(Math.round(100*d.utilization)+'% use')
   if (carriers.length) features.push(carriers.length+' carriers')

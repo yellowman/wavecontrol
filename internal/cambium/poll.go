@@ -29,6 +29,8 @@ const (
 )
 
 type Device struct {
+	Family    string   `json:"family,omitempty"`
+	SSID      string   `json:"ssid,omitempty"`
 	Model     string   `json:"model,omitempty"`
 	Width     *float64 `json:"channel_width,omitempty"`
 	Lat       *float64 `json:"gps_lat,omitempty"`
@@ -50,6 +52,7 @@ type Device struct {
 	Measurements
 }
 type Measurements struct {
+	EPMPReadings
 	SASPower *float64 `json:"sas_eirp,omitempty"`
 	Radio
 	Index      int      `json:"luid,omitempty"`
@@ -97,11 +100,16 @@ func value(p gosnmp.SnmpPDU, min, max, scale float64) *float64 {
 	return &v
 }
 
+type agent interface {
+	Get([]string) (*gosnmp.SnmpPacket, error)
+	GetBulk([]string, uint8, uint32) (*gosnmp.SnmpPacket, error)
+}
+
 type table map[int]map[int]gosnmp.SnmpPDU
 
 // Fetch only the requested columns. Columns can end at different rows, and
 // agents can truncate a GetBulk response to fit their packet size.
-func read(c *gosnmp.GoSNMP, root string, cols ...int) (table, error) {
+func read(c agent, root string, cols ...int) (table, error) {
 	rows := table{}
 	for _, col := range cols {
 		prefix := root + strconv.Itoa(col)
@@ -145,11 +153,14 @@ func Poll(ctx context.Context, id int, ip, community string) ([]Device, error) {
 		return nil, errors.New("Cannot reach the AP")
 	}
 	defer c.Conn.Close()
+	return pollAP(c, AP(id, ip))
+}
+
+func pollAP(c agent, ap Device) ([]Device, error) {
 	res, err := c.Get([]string{description, name, carrier})
 	if err != nil || res.Error != gosnmp.NoError {
 		return nil, errors.New("No SNMP response. Check the AP address, community and access rules.")
 	}
-	ap := AP(id, ip)
 	for _, p := range res.Variables {
 		switch p.Name {
 		case description:
@@ -166,7 +177,7 @@ func Poll(ctx context.Context, id int, ip, community string) ([]Device, error) {
 	}
 	desc := " " + strings.ToUpper(ap.Version) + " "
 	if !strings.Contains(desc, " CANOPY ") || !strings.Contains(desc, " AP ") {
-		return nil, errors.New("This address did not report a Cambium Canopy AP")
+		return pollEPMP(c, ap)
 	}
 	// Keep optional radio fields independent of the required session table.
 	for _, oids := range radioOIDs {

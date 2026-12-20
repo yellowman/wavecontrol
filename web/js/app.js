@@ -1,23 +1,23 @@
 import {radioOverlay} from './map-radios.js?v=1'
-import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=5'
+import {views,drilldownDevices,externalData,channelColumns} from './drilldown.js?v=6'
 import {linkBudget} from './path-loss.js?v=5'
 import {lossText} from './radio-display.js?v=7'
-import { pmpTable, pmpTargets } from './cambium.js?v=10'
+import { pmpTable, pmpTargets } from './cambium.js?v=11'
 import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=13'
 import { api, auth, ws, sync } from './api.js?v=30'
-import { store, liveStatusPatch } from './store.js?v=31'
-import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
+import { store, liveStatusPatch } from './store.js?v=32'
+import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=7'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
 import { matchingTargets, scheduledJobRequest, schedulerTargets } from './scheduler.js?v=1'
-import { preferredSignal } from './dashboard-sort.js?v=9'
+import { preferredSignal } from './dashboard-sort.js?v=10'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
 import { radioWindow, renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=102'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=103'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=42'
+} from './virtual-integration.js?v=43'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -6826,7 +6826,7 @@ function renderAssociationsContent() {
     const rows = store.pmp.devices
     const aps = rows.filter(d=>d.role==='ap').length
     const active = rows.filter(d=>d.role==='sta' && d.status==='online').length
-    summaryEl.innerHTML = `<div class="interference-summary"><strong>${aps} APs · ${rows.length-aps} subscribers</strong><span>${active} in session</span><span>Lowest downlink quality first within each AP</span></div>`
+    summaryEl.innerHTML = `<div class="interference-summary"><strong>${aps} APs · ${rows.length-aps} subscribers</strong><span>${active} in session</span><span>Weakest downlink first within each AP</span></div>`
     tabContent.innerHTML = `<div class="admin-content tarana-results">${pmpTable(rows,filter)}</div>`
     return
   }
@@ -11362,7 +11362,7 @@ async function refreshPMP(user = store.user) {
     feed = await api.inventory('cambium')
   } catch {
     feed = { revision: 'unavailable', devices: store.pmp.devices.map(d => ({
-      id:d.id, ap_id:d.ap_id, parent_id:d.parent_id, role:d.role, platform:d.platform,
+      id:d.id, ap_id:d.ap_id, parent_id:d.parent_id, role:d.role, platform:d.platform, family:d.family,
       hostname:d.hostname, product:d.product, ip_address:d.ip_address, mac:d.mac, last_seen:d.last_seen,
       status:'unknown', status_reason:'WaveControl unavailable'
     })) }
@@ -11414,7 +11414,7 @@ function setupDiscovery(modal,bulk) {
     secret.placeholder = edit ? 'Leave blank to keep the saved community' : 'Read-only SNMPv2c community'
     title.textContent = edit ? 'Edit Cambium AP' : original.title
     subtitle.textContent = edit ? 'Changing the IP requires the community for the new address.'
-      : pmp ? 'Only APs are polled. Subscribers appear automatically from the AP session table.' : original.subtitle
+      : pmp ? 'PMP and ePMP are detected automatically. Only APs are polled.' : original.subtitle
     button.textContent = edit ? 'Verify & Save' : pmp ? (bulk ? 'Add APs' : 'Add AP') : original.button
     modal.querySelector('.bulk-results')?.classList.add('hidden')
   }

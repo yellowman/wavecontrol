@@ -66,7 +66,7 @@ function rebuildChildIndex(devices) {
 export const DASHBOARD_OPTIONS = {
   types: {
     airmax: 'airMAX', airfiber: 'airFiber', ltu: 'LTU', wave60: 'Wave 60',
-    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', tarana: 'Tarana', cambium: 'Cambium PMP', other: 'Other'
+    waveMlo5: 'Wave MLO5', waveMlo6: 'Wave MLO6', tarana: 'Tarana', cambium: 'Cambium PMP / ePMP', other: 'Other'
   },
   bands: { ...RADIO_BAND_LABELS, unknown: 'Unknown' }
 }

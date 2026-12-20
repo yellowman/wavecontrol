@@ -1,15 +1,15 @@
 import {DashboardWindow} from './dashboard-window.js?v=1'
 import {dashboardBudget} from './path-loss.js?v=5'
 import {deviceRates,rateTable,lossText,lossSection,fmt} from './radio-display.js?v=7'
-import { pmpDetails } from './cambium.js?v=10'
+import { pmpDetails } from './cambium.js?v=11'
 import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=13'
-import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
-import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
+import { interferenceLevel, interferenceThresholds } from './interference.js?v=7'
+import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=32'
 import { api } from './api.js?v=30'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
-} from './dashboard-sort.js?v=9'
+} from './dashboard-sort.js?v=10'
 import { 
   VirtualTable, placeRows,
   shouldUseVirtualTable, 
@@ -18,7 +18,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=42'
+} from './virtual-integration.js?v=43'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -830,7 +830,7 @@ function renderSignalCells(device, cols) {
     if (!cols[col.key]) continue
     const signal = col.read(device)
     const quality = signal && device.id > 0 ? getSignalClassFromQuality(signalQualityForColumn(device, col), signal, col.band) : ''
-    const band = device.platform === 'cambium' ? 'Cambium · AP receive power' : device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
+    const band = device.platform === 'cambium' ? (col.downlink ? 'Cambium · SM receive power' : 'Cambium · AP receive power') : device.telemetryd ? 'Tarana · weakest RN carrier' : col.band === '60ghz' ? '60 GHz Radio' : linkLabel
     const direction = col.downlink ? 'Downlink' : 'Uplink'
     const value = signal ? (device.telemetryd ? Number(signal.toFixed(1)) : signal) : ''
     const css = col.key === 'signal60' ? 'cell-signal-60' : col.key === 'signal5' ? 'cell-signal-5ghz' : ''
@@ -904,7 +904,7 @@ function renderDeviceRowContent(device, cols) {
 }
 
 function renderDeviceActions(device, deviceName) {
-  if (device.platform === 'cambium') return '<span title="Read only · SNMP">PMP</span>'
+  if (device.platform === 'cambium') return `<span title="Read only · SNMP">${device.family === 'epmp' ? 'ePMP' : 'PMP'}</span>`
   if (device.telemetryd) return '<span title="Read only · telemetryd">Tarana</span>'
   if (store.reviewingHiddenRadios) {
     return `<button class="btn btn-xs btn-secondary btn-restore-radio" type="button" data-id="${device.id}"
@@ -1303,7 +1303,7 @@ function renderDirBadgeSolo(quality, badgeText, title) {
 export function renderDirectionalCell(device) {
   if (!device) return ''
   if (device.platform === 'cambium' || device.telemetryd) {
-    const quality = device.platform === 'cambium'
+    const quality = device.platform === 'cambium' && device.family !== 'epmp'
     const format = v => !Number.isFinite(v) ? '' : quality ? v + '%' : v.toFixed(1)
     const dl = format(quality ? device.dl_quality : device.dl_snr)
     const ul = format(quality ? device.ul_quality : device.ul_snr)

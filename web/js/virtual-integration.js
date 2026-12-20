@@ -11,8 +11,8 @@ import { taranaMatches } from './tarana.js?v=13'
 //
 
 export { VirtualTable, placeRows } from './virtual-table.js?v=14'
-import { store } from './store.js?v=31'
-import { sortDashboardDevices } from './dashboard-sort.js?v=9'
+import { store } from './store.js?v=32'
+import { sortDashboardDevices } from './dashboard-sort.js?v=10'
 
 // =============================================================================
 // CONFIGURATION

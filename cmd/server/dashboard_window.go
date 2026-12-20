@@ -129,6 +129,7 @@ func dashboardFeed[T any](w http.ResponseWriter, r *http.Request, rows []T, id f
 func compactCambium(d *cambium.Device) {
 	v := d.Measurements
 	d.Measurements = cambium.Measurements{SASPower: v.SASPower, RX: v.RX, Horizontal: v.Horizontal, Vertical: v.Vertical, Distance: v.Distance}
+	d.STARX = v.STARX
 	d.ConfiguredGain = v.ConfiguredGain
 	d.Last, d.Width = "", nil
 }

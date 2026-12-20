@@ -30,3 +30,18 @@ test('quality and details escape device labels and restrict controls',()=>{
   assert.match(pmpDetails(ap,rows,true),/data-pmp-edit/)
   assert.doesNotMatch(pmpDetails(sm,rows,true),/data-pmp-edit|<script>/)
 })
+
+test('ePMP uses both receivers, SNR and MCS codes alongside PMP quality',()=>{
+  const tower={...ap,id:-100,family:'epmp',ssid:'Sector <A>'}
+  const radio={...tower,id:-101,role:'sta',parent_id:tower.id,sta_rx:-57,ap_rx:-64,dl_snr:25,ul_snr:18,dl_mcs:16,ul_mcs:0,dl_link_mbps:120,session_time:'3h'}
+  const devices=[ap,sm,tower,radio]
+  assert.equal(getSTASignal5GHz(radio),-57)
+  assert.equal(getSignal5GHz(radio),-64)
+  const table=pmpTable(devices)
+  assert.match(table,/90%.*78%/s)
+  assert.match(table,/-57 dBm.*-64 dBm.*25 dB.*18 dB/s)
+  const detail=pmpDetails(radio,devices,false)
+  assert.match(detail,/Link rate.*120.*Downlink.*-57 dBm.*Uplink.*-64 dBm.*MCS code.*>0</s)
+  assert.match(detail,/Sector &lt;A&gt;/)
+  assert.doesNotMatch(detail,/Session limit|Quality|<A>/)
+})
