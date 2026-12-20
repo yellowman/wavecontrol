@@ -1,12 +1,22 @@
 # waveControl
 
-Device management and monitoring system for Ubiquiti Wave (60GHz, 5GHz/6GHz MLO), LTU, and airMAX (M/AC) wireless devices. Provides real-time visibility into device stats only available through the Ubiquiti HTTP API, with a focus on radio-specific metrics like per-chain signal levels. Includes a Zabbix bridge to retrieve these statistics since they are not available from the Ubiquiti device SNMP server.
+waveControl manages Ubiquiti radios and monitors Cambium and Tarana networks in one dashboard.
 
-## Cambium PMP and ePMP through AP polling
+| Platform | How waveControl collects data |
+|---|---|
+| Ubiquiti Wave, LTU, airFiber and airMAX | Logs in to the radio over HTTP or HTTPS and reads its REST API or AirOS CGI endpoints. |
+| Cambium PMP and ePMP | Polls each AP directly using **SNMPv2c over UDP 161**. The AP supplies subscriber data. |
+| Tarana | Reads base nodes and remote nodes from the telemetryd collector’s HTTP or HTTPS API. |
+
+The Zabbix bridge exposes Ubiquiti measurements such as per-chain signal levels that the radio’s SNMP agent omits.
+
+## Cambium PMP and ePMP over SNMPv2c
+
+WaveControl reads subscriber sessions from the AP’s SNMP tables. It never logs in to the Cambium web interface, contacts cnMaestro or polls individual subscriber modules.
 
 Choose **+ ADD → Cambium PMP / ePMP** and enter the AP management IPv4 address and read-only SNMPv2c community. For **+ BULK**, paste one AP address per line or separate addresses with commas. One community applies to that batch. Only failed addresses remain in the retry list. WaveControl verifies each AP before saving it. Select the AP on the dashboard to edit its address or community, or remove it. Editing the address requires re-entering the community.
 
-WaveControl polls only the AP over UDP 161. Keep this traffic on a trusted management network because SNMPv2c sends the community in clear text. Only AP addresses and encrypted communities persist. Subscriber rows follow the session table. They disappear when the AP no longer lists them. Cambium devices are excluded from native polling, device operations and alert rules.
+Keep SNMP traffic on a trusted management network because SNMPv2c sends the community in clear text. Only AP addresses and encrypted communities persist. Subscriber rows follow the session table. They disappear when the AP no longer lists them. Cambium monitoring is read-only. Device operations and alert rules apply to Ubiquiti radios.
 
 WaveControl identifies PMP and ePMP automatically. Mixed batches work with one community. **Quality → Cambium** lists the weakest downlinks first within each AP.
 
@@ -1150,6 +1160,10 @@ ws.onmessage = (event) => {
 
 ## Supported Platforms
 
+See [Cambium SNMP polling](#cambium-pmp-and-epmp-over-snmpv2c) and [Tarana through telemetryd](#tarana-through-telemetryd) for setup and measurements.
+
+### Ubiquiti HTTP and HTTPS endpoints
+
 | Platform | API Type | Login | Status Endpoint | Features |
 |----------|----------|-------|-----------------|----------|
 | Wave 60GHz (GMC/GMP/MGMP) | REST JSON | `/api/v1.0/user/login` | `/api/v1.0/statistics` | Full stats, peers, GPS |
@@ -1164,7 +1178,8 @@ ws.onmessage = (event) => {
 
 ### Auto-Detection
 
-When adding a device, waveControl automatically detects the platform:
+When you choose Ubiquiti in **+ ADD** or **+ BULK**, waveControl detects the radio family in two steps.
+
 1. First tries Wave/LTU API (`/api/v1.0/user/login`)
 2. Falls back to airMAX API (`/login.cgi` + `/status.cgi`)
 
