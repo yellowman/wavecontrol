@@ -24,7 +24,7 @@ Browse base nodes and remote nodes in Dashboard, the device tree and Map. Use **
 
 ## Screenshots
 
-These sample views use fictional rural Washington tower sites, customer stations, placeholder metrics, and documentation-only IP addresses. Map lines represent only known parent-AP-to-STA associations. Click any image to open the full-size PNG.
+These screenshots show **1,000 access points and 10,000 customer radios** across a fictional rural Washington network. All names, private IP addresses, and measurements are synthetic. The map shows a closer view of one area, with each customer linked to its parent AP. Click any image for the full-size PNG.
 
 <table>
   <tr>

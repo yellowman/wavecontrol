@@ -1,11 +1,13 @@
 # README screenshots
 
-The PNGs in this directory are deterministic sample views for the project README. They use WaveControl's production stylesheet with fictional rural Washington tower sites, fictional customer-station labels, placeholder metrics, and RFC 5737 documentation-only IP addresses; they contain no real customer data or credentials.
-
-Regenerate all seven images from the repository root with:
+Run from the repository root with Node.js 22.4 or newer and a local Chromium installation.
 
 ```sh
-python3 verification_ui_reports/generate_readme_screenshots.py
+WAVECONTROL_CHROMIUM=/usr/bin/chromium node docs/screenshots/capture.mjs
 ```
 
-The generator requires Python 3 and Playwright for Python. It uses `WAVECONTROL_CHROMIUM` when set, otherwise `/usr/bin/chromium` when present, and finally Playwright's managed Chromium. The map preview is an offline, deterministic fictional rural Washington topology, so regeneration never depends on a map-tile service. Every map line carries an explicit AP and STA identity, and the generator rejects AP-to-AP, STA-to-STA, inferred site-to-site, missing-parent, duplicate-parent, or unlinked-STA examples. It also fails when a fixture introduces page-level horizontal overflow, produces an implausibly small image, restores any removed dashboard pill (`NO ALERTS` or a connected-peer count in the table or tree), paints dashboard signal cells with severity-colored backgrounds instead of coloring only the signal values, or drops representative tower/customer content.
+The executable defaults to `chrome` on PATH. The script overwrites the seven 1920 × 1080 PNGs here. Review them before committing.
+
+Chromium opens the repository's web UI in a temporary profile. DevTools intercepts requests and serves local files, mock API responses and a fictional basemap. The UI draws the links from the simulated parent IDs. No running WaveControl instance, credentials, map service or npm packages are needed.
+
+The fixture contains 1,000 Wave, airMAX and LTU APs with 10,000 customer radios. It uses invented names, private addresses and locally administered MACs. Timestamps are relative to capture time. The script checks the Quality totals, page width, missing values and image size.
