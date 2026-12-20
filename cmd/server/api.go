@@ -770,7 +770,7 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 	if devices == nil {
 		devices = []map[string]any{}
 	}
-	writeJSON(w, devices)
+	writeInventory(w, r, devices)
 }
 
 func getPeerSignal(peer *stats.PeerStats) int {
