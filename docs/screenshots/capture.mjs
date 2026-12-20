@@ -79,8 +79,17 @@ async function run() {
     await delay(850)
     const text = await evaluate('document.body.innerText')
     if (/\b(undefined|NaN)\b/i.test(text)) throw Error(name+' contains invalid values')
-    if (name === 'quality' && !/1000\s+APs\s+1000\s+online\s+10000\s+clients/i.test(text.replaceAll(',', ''))) {
+    if (name === 'quality' && !/700\s+APs\s+700\s+online\s+7000\s+clients/i.test(text.replaceAll(',', ''))) {
       throw Error('Check fleet totals ' + text.slice(text.indexOf('Signal Levels'), text.indexOf('Signal Levels')+350))
+    }
+    const labels = {
+      drilldown:['Tarana BN', 'PMP 450m', 'ePMP 3000'],
+      tarana:['100 BN', '1000 RN', 'Potential capacity', 'Reported path loss'],
+      pmp:['200 APs', '2000 subscribers', 'PMP 450b SM', 'Session limit'],
+      epmp:['Force 300-25', 'MCS code', 'Link rate']
+    }
+    for (const label of labels[name] || []) {
+      if (!text.toLowerCase().includes(label.toLowerCase())) throw Error(name+' missing '+label)
     }
     console.log('Capturing',name)
     if (await evaluate('document.documentElement.scrollWidth > innerWidth')) throw Error(name+' overflows')
@@ -117,8 +126,32 @@ async function run() {
     if (page === 'associations') {
       await until(()=>evaluate('!!document.querySelector(".assoc-row")'))
       await click('.assoc-row')
+      await capture('quality')
+      await click('[data-tab="tarana"]')
+      await until(()=>evaluate('!!document.querySelector(".tarana-sta [data-tarana-id]")'))
+      await click('.tarana-sta [data-tarana-id]')
+      await capture('tarana')
+      await click('#detailPanel .panel-close')
+      await click('[data-tab="cambium"]')
+      for (const family of ['pmp','epmp']) {
+        if (family === 'epmp') {
+          await evaluate(`
+            const input = document.querySelector('#assocSearch')
+            input.value = 'ePMP'
+            input.dispatchEvent(new Event('input', {bubbles:true}))
+          `)
+          await until(()=>evaluate('!!document.querySelector(".tarana-ap")?.innerText.includes("ePMP")'))
+        }
+        await click('.tarana-results tr:not(.tarana-ap) [data-pmp-id]')
+        await capture(family)
+        await click('#detailPanel .panel-close')
+      }
+      continue
     }
-    if (page === 'drilldown') await until(()=>evaluate('document.body.innerText.includes("Alder Ridge 01")'))
+    if (page === 'drilldown') {
+      await until(()=>evaluate('!!document.querySelector("#drilldownTable tbody tr")'))
+      await click('#drilldownTable th[data-col="host"]')
+    }
     if (page === 'reports') await until(()=>evaluate('document.body.innerText.includes("Network Health")'))
     if (page==="map") {
       await until(()=>evaluate('!!window.previewMap?.attributionControl'))
@@ -132,7 +165,7 @@ async function run() {
       `)
       await until(()=>evaluate('document.querySelectorAll(".leaflet-tile-loaded").length > 10'))
     }
-    await capture(page==='associations'?'quality':page)
+    await capture(page)
   }
   await call('Browser.close')
 }

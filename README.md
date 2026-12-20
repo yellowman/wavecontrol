@@ -24,7 +24,9 @@ Browse base nodes and remote nodes in Dashboard, the device tree and Map. Use **
 
 ## Screenshots
 
-These screenshots show **1,000 access points and 10,000 customer radios** across a fictional rural Washington network. All names, private IP addresses, and measurements are synthetic. The map shows a closer view of one area, with each customer linked to its parent AP. Click any image for the full-size PNG.
+These screenshots show **1,000 access points and 10,000 customer radios** across a fictional rural Washington network. The fleet includes 700 Ubiquiti APs, 100 Tarana base nodes, 100 Cambium PMP APs and 100 Cambium ePMP APs. Site names, addresses and readings are synthetic. Click any image for the full-size PNG.
+
+**Drilldown** lists all 1,000 APs together. **Quality** groups radios by the measurements they report. Signal Levels covers 7,000 Ubiquiti stations, Tarana covers 1,000 remote nodes, and Cambium covers 2,000 subscriber modules.
 
 <table>
   <tr>
@@ -40,7 +42,12 @@ These screenshots show **1,000 access points and 10,000 customer radios** across
     <td width="50%"><strong>Quality</strong><br><a href="docs/screenshots/quality.png"><img src="docs/screenshots/quality.png" alt="waveControl signal quality screen"></a></td>
   </tr>
   <tr>
-    <td colspan="2"><strong>Map</strong><br><a href="docs/screenshots/map.png"><img src="docs/screenshots/map.png" alt="waveControl rural Washington network map with tower APs connected only to their associated customer STAs"></a></td>
+    <td width="50%"><strong>Tarana · RN path loss and carrier capacity</strong><br><a href="docs/screenshots/tarana.png"><img src="docs/screenshots/tarana.png" alt="Tarana remote nodes with path loss, traffic and potential capacity for one RN"></a></td>
+    <td width="50%"><strong>Cambium PMP · 450b link quality</strong><br><a href="docs/screenshots/pmp.png"><img src="docs/screenshots/pmp.png" alt="PMP 450m subscriber sessions with downlink quality and uplink power for a 450b SM"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><strong>Cambium ePMP · simulated Force 300-25</strong><br><a href="docs/screenshots/epmp.png"><img src="docs/screenshots/epmp.png" alt="Simulated ePMP subscriber signals, SNR, MCS codes and link rate"></a></td>
+    <td width="50%"><strong>Map · local AP and subscriber links</strong><br><a href="docs/screenshots/map.png"><img src="docs/screenshots/map.png" alt="waveControl rural Washington network map with tower APs connected only to their associated customer STAs"></a></td>
   </tr>
 </table>
 
