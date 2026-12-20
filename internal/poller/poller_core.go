@@ -49,7 +49,7 @@ type Poller struct {
 	mgmtPrefixes []*net.IPNet
 
 	// Worker pool
-	jobs chan pollJob
+	jobs *pollQueue
 	wg   sync.WaitGroup
 
 	// HTTP client for device API calls (shared, connection pooled)
@@ -199,10 +199,6 @@ func NewPoller(db *sql.DB, store *stats.Store, wsHub *websocket.Hub, cfg Config)
 		cfg.STACreds = append([]Credential(nil), cfg.APCreds...)
 	}
 
-	// Calculate job queue size based on expected device count
-	// Queue should hold at least one full poll cycle
-	jobQueueSize := 2500 // Enough for 2000+ APs
-
 	// Default transport (insecure for backward compatibility)
 	defaultTransport := &http.Transport{
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -232,7 +228,7 @@ func NewPoller(db *sql.DB, store *stats.Store, wsHub *websocket.Hub, cfg Config)
 		tlsManager:        cfg.TLSManager,
 		ultraDebug:        cfg.UltraDebug,
 		secretStore:       cfg.SecretStore,
-		jobs:              make(chan pollJob, jobQueueSize),
+		jobs:              newPollQueue(),
 		circuitState:      make(map[string]*circuitBreaker),
 		pollCycles:        make(map[string]int),
 		emptyPeerPolls:    make(map[int64]int),
@@ -401,8 +397,8 @@ func (p *Poller) enrichPeersWithMAC(peers []*stats.PeerStats) {
 // shouldSkip checks if device is in backoff due to circuit breaker
 func (p *Poller) shouldSkip(ip string) bool {
 	p.circuitMu.RLock()
+	defer p.circuitMu.RUnlock()
 	cb, ok := p.circuitState[ip]
-	p.circuitMu.RUnlock()
 
 	if !ok {
 		return false
@@ -444,7 +440,8 @@ func (p *Poller) recordFailure(ip string, unreachable bool) {
 
 	if cb.failures >= maxFailures {
 		// Exponential backoff: 1min, 2min, 4min, 8min, 15min max
-		backoff := baseBackoff * time.Duration(1<<(cb.failures-maxFailures))
+		// Bound the exponent before shifting, even after days of failures.
+		backoff := baseBackoff << min(cb.failures-maxFailures, 4)
 		if backoff > maxBackoff {
 			backoff = maxBackoff
 		}
@@ -457,8 +454,8 @@ func (p *Poller) recordFailure(ip string, unreachable bool) {
 // otherwise returns "unknown"
 func (p *Poller) getDeviceStatus(ip string, unreachable bool) string {
 	p.circuitMu.RLock()
+	defer p.circuitMu.RUnlock()
 	cb := p.circuitState[ip]
-	p.circuitMu.RUnlock()
 
 	if !unreachable {
 		// Device responded (TCP RST, auth fail, HTTP error) - always "unknown"
@@ -589,7 +586,7 @@ func (p *Poller) Start(ctx context.Context) {
 		case <-ctx.Done():
 			// One final coarse availability sync before shutdown.
 			p.syncLastSeenToDB()
-			close(p.jobs)
+			p.jobs.stop()
 			p.wg.Wait()
 			return
 		case newInterval := <-p.intervalChanged:
@@ -647,9 +644,7 @@ func (p *Poller) RefreshDevice(ip string) {
 		return
 	}
 
-	// Clear circuit breaker on manual refresh
-	p.recordSuccess(ip)
-	log.Printf("RefreshDevice %s: cleared circuit breaker, queuing poll", ip)
+	log.Printf("RefreshDevice %s: queuing priority poll", ip)
 
 	job := pollJob{
 		DeviceID: deviceID,
@@ -669,11 +664,8 @@ func (p *Poller) RefreshDevice(ip string) {
 		return
 	}
 
-	select {
-	case p.jobs <- job:
-		log.Printf("RefreshDevice %s: queued for poll", ip)
-	default:
-		log.Printf("RefreshDevice %s: queue full, skipping", ip)
+	if err := p.jobs.refresh(job); err != nil {
+		log.Printf("RefreshDevice %s: %v", ip, err)
 	}
 }
 
@@ -703,9 +695,7 @@ func (p *Poller) RefreshDeviceByID(deviceID int64) error {
 		return fmt.Errorf("device id %d not found: %w", deviceID, err)
 	}
 
-	// Clear circuit breaker on manual refresh
-	p.recordSuccess(ip)
-	log.Printf("RefreshDeviceByID %d (%s): cleared circuit breaker, queuing poll", deviceID, ip)
+	log.Printf("RefreshDeviceByID %d (%s): queuing priority poll", deviceID, ip)
 
 	job := pollJob{
 		DeviceID: deviceID,
@@ -724,12 +714,7 @@ func (p *Poller) RefreshDeviceByID(deviceID int64) error {
 		return err
 	}
 
-	select {
-	case p.jobs <- job:
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("timeout queueing poll for device id %d", deviceID)
-	}
+	return p.jobs.refresh(job)
 }
 
 // pollAllDevices queues all devices that should be directly polled:
@@ -763,9 +748,8 @@ func (p *Poller) pollAllDevices() {
 	}
 	defer rows.Close()
 
-	queued := 0
+	var jobs []pollJob
 	skipped := 0
-enqueue:
 	for rows.Next() {
 		var job pollJob
 		var username, password, platform, role sql.NullString
@@ -796,22 +780,17 @@ enqueue:
 			continue
 		}
 
-		select {
-		case p.jobs <- job:
-			queued++
-		default:
-			log.Printf("pollAllDevices: queue full at %d devices", queued)
-			break enqueue // Break outer loop, not just select
-		}
+		jobs = append(jobs, job)
 	}
-
+	if err := rows.Err(); err != nil {
+		log.Printf("pollAllDevices: inventory read failed: %v", err)
+		return
+	}
+	p.jobs.schedule(jobs)
 	p.store.SetLastPoll(time.Now())
 	p.store.RecordThroughputSample() // Record throughput history
-	if skipped > 0 {
-		p.logDebug("Queued %d devices, skipped %d (backoff)", queued, skipped)
-	} else {
-		p.logDebug("Queued %d devices for polling", queued)
-	}
+	waiting, running := p.jobs.counts()
+	p.logDebug("Poll scan: %d eligible, %d in backoff, %d waiting, %d running", len(jobs), skipped, waiting, running)
 }
 
 // breakStaParentLoops clears obviously-invalid STA parent relationships so affected
@@ -861,16 +840,19 @@ func (p *Poller) breakStaParentLoops() {
 func (p *Poller) worker(ctx context.Context) {
 	defer p.wg.Done()
 
-	for {
-		select {
-		case <-ctx.Done():
+	for ctx.Err() == nil {
+		job, manual, ok := p.jobs.next()
+		if !ok {
 			return
-		case job, ok := <-p.jobs:
-			if !ok {
-				return
-			}
+		}
+		if manual {
+			// An in-flight failure may have reopened backoff after refresh.
+			p.recordSuccess(job.IP)
+		}
+		if manual || !p.shouldSkip(job.IP) {
 			p.pollDevice(job)
 		}
+		p.jobs.done(job.DeviceID)
 	}
 }
 

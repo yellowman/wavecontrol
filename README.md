@@ -791,6 +791,8 @@ Alert rules and occurrences are managed on the Alerts page; global SMTP, Zabbix 
 
 ### Poller Configuration (Admin only)
 
+The poller settings show running and waiting polls. Each scan updates pending jobs in place and skips radios already being polled. Manual refreshes take priority and use the latest inventory identity. If a poll is running, repeated refreshes request one follow-up.
+
 Ubiquiti polls reuse authenticated Wave and AirOS sessions automatically. Login state stays in memory and is discarded on restart, a change of radio identity or credentials, or after 15 minutes without polling. The poller releases idle per-radio sockets after each poll. A closed TCP connection alone does not require another login. An expired session gets one renewal attempt per poll. Manual operations such as firmware upgrades and backups authenticate separately.
 
 Configurable via Settings page or API (`GET/PATCH /api/wavecontrol/poller/config`):

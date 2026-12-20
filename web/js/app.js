@@ -4306,11 +4306,32 @@ async function loadPollerSettings() {
         </div>
       </div>
       <div class="settings-actions">
+        <span id="pollerActivity"></span>
         <button class="btn btn-secondary" id="savePollerConfig">Save poller settings</button>
         <span id="pollerSaved" class="save-indicator hidden">Saved</span>
       </div>
     `
     
+    const activity = container.querySelector('#pollerActivity')
+    function showActivity(data) {
+      if (Number.isInteger(data.running) && Number.isInteger(data.waiting)) {
+        activity.textContent = data.running + ' running · ' + data.waiting + ' waiting'
+      }
+    }
+    showActivity(config)
+    async function refreshActivity() {
+      if (!activity.isConnected) return
+      if (!document.hidden && activity.getClientRects().length) {
+        try {
+          showActivity(await api.getPollerConfig())
+        } catch {
+          activity.textContent = 'Poll status unavailable'
+        }
+      }
+      if (activity.isConnected) setTimeout(refreshActivity, 5000)
+    }
+    setTimeout(refreshActivity, 5000)
+
     document.getElementById('savePollerConfig')?.addEventListener('click', async () => {
       const btn = document.getElementById('savePollerConfig')
       btn.disabled = true

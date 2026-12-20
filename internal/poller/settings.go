@@ -382,6 +382,8 @@ func extractFlavor(firmware string) string {
 
 // RuntimeConfig holds runtime-configurable poller settings
 type RuntimeConfig struct {
+	Waiting      int `json:"waiting"`
+	Running      int `json:"running"`
 	PollInterval int `json:"poll_interval"` // seconds
 	ApsPerWorker int `json:"aps_per_worker"`
 	WorkerCount  int `json:"worker_count"` // read-only, calculated
@@ -406,7 +408,9 @@ func (p *Poller) GetRuntimeConfig() RuntimeConfig {
 		}
 	}
 
+	waiting, running := p.jobs.counts()
 	return RuntimeConfig{
+		Waiting: waiting, Running: running,
 		PollInterval: interval,
 		ApsPerWorker: apsPerWorker,
 		WorkerCount:  cfgSnap.workerCount,
