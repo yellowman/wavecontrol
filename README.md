@@ -46,9 +46,11 @@ waveControl is designed from the ground up to handle **large ISP deployments wit
 
 ### Dashboard scrolling
 
-The device tree, table, and host details share one page scrollbar. Columns wrap when space is tight. Selecting a device opens its details beside the current rows. On phones, the details overlay the list.
+The AP tree scrolls independently. The table and host details share the page scrollbar. Columns wrap when space is tight. Selecting a device opens its details beside the current rows. On phones, the details overlay the list.
 
-Above 500 devices, the table renders the visible rows and a buffer on each side. Search, sorting, and filtering use the full inventory in memory. The browser batches WebSocket updates to keep scrolling responsive.
+Navigation becomes available after the server confirms the session. Dashboard and Map use a compressed index for search, sorting, filters, status counts and map coordinates. The visible tab refreshes the index every 30 seconds. Quality, Drilldown and Config request full inventory when opened.
+
+Above 40 devices, the dashboard fetches detailed readings for the visible rows, a scroll buffer and the selected host. It reuses overlapping rows, drops details outside the window and cancels superseded requests on large jumps. WebSocket change notices identify which APs to refresh. The dashboard batches requests for the affected rows.
 
 ### Sort the dashboard
 
@@ -84,7 +86,7 @@ Click **View N hidden** beside the row count or in **Focus** (◉) to review jus
 
 ### Monitoring
 - **Real-time Stats**: Per-chain signal levels, TX/RX rates, capacity, airtime
-- **WebSocket Updates**: Live stats push without polling
+- **WebSocket Updates**: Live change notices for the dashboard and full statistics for fleet views
 - **Alerting**: Ubiquiti AP/STA rules with scope/role targeting, persistence, explicit or automatic severity, acknowledgement/recovery lifecycle, per-channel delivery state, and durable email, webhook, Zabbix, or sysmon-web delivery
 - **Map View**: Leaflet/OpenStreetMap with GPS markers and signal-colored links
 - **KMZ Export**: Export device locations to Google Earth (APs-only or all devices)
@@ -348,7 +350,7 @@ test database to include the inventory, timestamp and alert persistence tests.
 Each test uses a private session with temporary tables. CI starts a temporary
 PostgreSQL instance that only listens on a local Unix socket.
 
-With Node.js 22 or later, run `node --test tests/dashboard.test.mjs` to check dashboard sorting, radio filters, and virtual scrolling.
+With Node.js 22 or later, run `node --test tests/dashboard*.test.mjs` to check dashboard sorting, radio filters, and virtual scrolling.
 
 Install from the same source tree after a successful build:
 
@@ -874,6 +876,8 @@ Protected browser API requests use the HttpOnly cookie. State-changing requests 
 
 ### Devices
 - `GET /api/wavecontrol/devices` - List all devices with live stats
+- `GET /api/wavecontrol/devices?view=index` - Get the compact dashboard index
+- `GET /api/wavecontrol/devices?view=window&ids=1,2` - Get details for up to 256 requested IDs. The same two views work on `/api/wavecontrol/cambium` and `/api/wavecontrol/telemetryd` with their negative IDs.
 - `POST /api/wavecontrol/devices` - Add single device
 - `POST /api/wavecontrol/devices/bulk-add` - Add multiple APs
 - `GET /api/wavecontrol/devices/{id}` - Get device with full stats
