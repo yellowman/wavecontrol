@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+']
   pull_request:
 
 permissions:
@@ -117,3 +118,56 @@ jobs:
           }
           $Result = Start-Process -FilePath (Join-Path $Root 'app\wavecontrol.exe') -ArgumentList '-help' -Wait -PassThru
           if ($Result.ExitCode -ne 0) { throw 'Cannot run installed executable' }
+
+      - name: Build ARM64 and verify both Windows archives
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          .\windows\build.ps1 -Architecture arm64 -SkipTests
+          New-Item -ItemType Directory -Path release | Out-Null
+          $MachineTypes = @{amd64=0x8664; arm64=0xaa64}
+          foreach ($Arch in @('amd64', 'arm64')) {
+              $Package = Join-Path $PWD "dist/windows-$Arch"
+              $Zip = Join-Path $PWD "release/wavecontrol-windows-$Arch.zip"
+              $Check = Join-Path $env:RUNNER_TEMP "verify-$Arch"
+              [IO.Compression.ZipFile]::CreateFromDirectory($Package, $Zip)
+              [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Check)
+              foreach ($File in @('setup.bat','setup.ps1','start-wavecontrol.bat','run-wavecontrol.ps1','web/index.html','schema.sql','wavecontrol.env.example')) {
+                  if (!(Test-Path -LiteralPath (Join-Path $Check $File) -PathType Leaf)) { throw "Missing $File in $Zip" }
+              }
+              $Expected = ((Get-Content (Join-Path $Check 'wavecontrol.exe.sha256') -Raw) -split '\s+')[0]
+              $Exe = Join-Path $Check 'wavecontrol.exe'
+              if ((Get-FileHash $Exe -Algorithm SHA256).Hash -ne $Expected) { throw "Invalid checksum in $Zip" }
+              $Bytes = [IO.File]::ReadAllBytes($Exe)
+              $Machine = [BitConverter]::ToUInt16($Bytes, [BitConverter]::ToInt32($Bytes, 60) + 4)
+              if ($Machine -ne $MachineTypes[$Arch]) { throw "Wrong architecture in $Zip" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: windows-packages
+          path: release/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [test, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-packages
+      - name: Publish Windows installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum wavecontrol-windows-{amd64,arm64}.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "WaveControl $GITHUB_REF_NAME" \
+            --notes 'Download amd64 for Windows x64 or arm64 for Windows on ARM. Extract the ZIP and run setup.bat. Quick setup requires PostgreSQL 14+ with an empty wavecontrol database owned by the wavecontrol role. See WINDOWS_HOST.md in the ZIP for upgrades and remote databases.' \
+            wavecontrol-windows-{amd64,arm64}.zip SHA256SUMS
