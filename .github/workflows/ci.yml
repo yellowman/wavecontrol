@@ -34,6 +34,15 @@ jobs:
           trap 'pg_ctl -D "$tmp/db" -m fast -w stop' EXIT
           export WAVECONTROL_TEST_DATABASE="host=$tmp dbname=postgres sslmode=disable"
           go test ./...
+          go build -o "$tmp/wavecontrol" ./cmd/server
+          export WAVECONTROL_DSN="$WAVECONTROL_TEST_DATABASE"
+          export WAVECONTROL_JWT_SECRET="$(openssl rand -hex 48)"
+          export WAVECONTROL_DATA_KEY="$(openssl rand -hex 32)"
+          export WAVECONTROL_BOOTSTRAP_USERNAME=installer
+          if "$tmp/wavecontrol" -init-db; then exit 1; fi
+          export WAVECONTROL_BOOTSTRAP_PASSWORD="$(openssl rand -hex 24)"
+          "$tmp/wavecontrol" -init-db
+          if "$tmp/wavecontrol" -init-db; then exit 1; fi
 
       - name: Build server
         run: go build ./cmd/server

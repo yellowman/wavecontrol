@@ -47,6 +47,7 @@ import (
 )
 
 var (
+	flagInitDB     = flag.Bool("init-db", false, "Initialize an empty database from schema.sql and create the first administrator, then exit")
 	flagDebug      = flag.Bool("d", false, "Debug mode (foreground, verbose logging)")
 	flagWeb        = flag.Bool("web", false, "Run as standalone HTTP server (implies -d)")
 	flagAddr       = flag.String("addr", "", "Listen address (default: from settings or 127.0.0.1:8080)")
@@ -106,8 +107,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Debug mode if -d or -web specified
-	debugMode = *flagDebug || *flagWeb
+	// Database setup also runs synchronously in the foreground.
+	debugMode = *flagDebug || *flagWeb || *flagInitDB
 
 	// Initialize logging first
 	initLogging()
@@ -170,6 +171,14 @@ func main() {
 		logFatal("db ping: %v", err)
 	}
 	logDebug("database connected")
+
+	if *flagInitDB {
+		if err := initializeDatabase(db); err != nil {
+			logFatal("initialize database: %v", err)
+		}
+		log.Print("Database and first administrator created")
+		return
+	}
 
 	// Check if schema is loaded
 	if err := checkSchema(db); err != nil {
@@ -411,6 +420,50 @@ func ensureBootstrapAdmin(db *sql.DB) error {
 		return nil
 	}
 
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := createAdmin(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Print("Created initial administrator account from bootstrap environment")
+	return nil
+}
+
+// initializeDatabase is an explicit first-install operation. A failed bootstrap
+// must leave the database empty so setup can be retried with corrected input.
+func initializeDatabase(db *sql.DB) error {
+	schema, err := os.ReadFile("schema.sql")
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var occupied bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema'))").Scan(&occupied); err != nil {
+		return err
+	}
+	if occupied {
+		return errors.New("database is not empty; use the existing configuration and data key")
+	}
+	if _, err := tx.Exec(string(schema)); err != nil {
+		return fmt.Errorf("import schema: %w", err)
+	}
+	if err := createAdmin(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func createAdmin(tx *sql.Tx) error {
 	username := strings.TrimSpace(os.Getenv("WAVECONTROL_BOOTSTRAP_USERNAME"))
 	password := os.Getenv("WAVECONTROL_BOOTSTRAP_PASSWORD")
 	if username == "" || password == "" {
@@ -423,11 +476,6 @@ func ensureBootstrapAdmin(db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("bootstrap password: %w", err)
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var id int64
 	if err := tx.QueryRow(`
 		INSERT INTO users (username, password, status, auth_version)
@@ -445,10 +493,6 @@ func ensureBootstrapAdmin(db *sql.DB) error {
 	if rows, _ := result.RowsAffected(); rows != 1 {
 		return errors.New("administrator role is missing from the database")
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	log.Printf("Created initial administrator account %q from bootstrap environment", username)
 	return nil
 }
 
