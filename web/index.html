@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg"/>
   <link rel="stylesheet" href="/vendor/leaflet-1.9.4-bdc-2197b48/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
-  <link rel="stylesheet" href="css/styles.css?v=93"/>
+  <link rel="stylesheet" href="css/styles.css?v=94"/>
 </head>
 <body class="not-authed">
   <div id="networkBanner" class="network-banner hidden">Checking connection...</div>
@@ -81,7 +81,14 @@
           <a href="#" data-page="logs" class="sidebar-link">> Logs</a>
         </div>
       </aside>
-      <main id="app" class="main-content"></main>
+      <main id="app" class="main-content">
+        <div class="login-page" role="status">
+          <div class="login-container">
+            <div class="login-logo"><img src="waveControl_wordmark.svg" alt="waveControl" /></div>
+            <span>Checking session…</span>
+          </div>
+        </div>
+      </main>
       <div class="detail-column">
         <aside class="detail-panel hidden" id="detailPanel"></aside>
       </div>
@@ -491,6 +498,6 @@
   <script src="/vendor/leaflet-1.9.4-bdc-2197b48/leaflet.js"
           integrity="sha256-e98817osL5jSg0YBY+liy1jUB2p4z8PG+msUFHIPZlk=" crossorigin="anonymous"></script>
   <script src="js/jszip.min.js"></script>
-  <script type="module" src="js/app.js?v=174"></script>
+  <script type="module" src="js/app.js?v=175"></script>
 </body>
 </html>

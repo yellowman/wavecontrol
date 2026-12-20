@@ -9196,3 +9196,26 @@ body:is(.page-alerts, .page-settings, .page-config, .page-scheduler, .page-firmw
 .detail-body .radio-rates th:first-child { text-align: left; width: 48%; }
 .detail-body .radio-rates thead th { background: var(--bg-3); color: var(--text-0); }
 .detail-body .radio-rates tbody th { color: var(--text-1); font-weight: 400; }
+
+.inventory-status {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  justify-content: center;
+  min-height: 12rem;
+  padding: 1rem;
+  color: var(--text-1);
+}
+.inventory-status[role="status"]::before {
+  content: '';
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--border-light);
+  border-top-color: var(--cyan);
+  border-radius: 50%;
+  animation: inventory-spin .8s linear infinite;
+}
+@keyframes inventory-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .inventory-status[role="status"]::before { animation: none; }
+}

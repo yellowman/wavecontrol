@@ -607,31 +607,74 @@ function updateNavVisibility() {
   }
 }
 
-// Resume session
+// Only radio views need to wait for the inventory. Leave independent views
+// mounted when it arrives so navigation, form edits and scroll position survive.
+let inventoryState = 'loading'
+let inventoryLoad
+const inventoryPages = new Set(['dashboard','devices','associations','map','drilldown','config'])
+
+function setInventoryState(state) {
+  inventoryState = state
+  for (const el of document.querySelectorAll('.header-status,.header-search,.sidebar-controls')) {
+    el.inert = state !== 'ready'
+  }
+  if (state !== 'ready') {
+    for (const id of ['countOnline','countOffline','countUnknown']) document.getElementById(id).textContent = '…'
+    document.getElementById('deviceTree').textContent = state === 'loading' ? 'Loading radios…' : 'Radios unavailable'
+  }
+}
+
+function renderInventoryWait(main, page) {
+  const label = document.querySelector(`.header-tabs [data-page="${page}"]`)?.textContent.trim() || 'Dashboard'
+  if (inventoryState === 'loading') {
+    main.innerHTML = '<div class="inventory-status" role="status"></div>'
+    main.firstElementChild.textContent = `Loading radios for ${label}…`
+  } else {
+    main.innerHTML = '<div class="inventory-status" role="alert">Could not load radios. <button type="button" class="btn btn-secondary">Try again</button></div>'
+    main.querySelector('button').onclick = () => { inventoryLoad = loadInventory(store.user) }
+  }
+}
+
 async function init() {
+  let me
   try {
-    // The server-side HttpOnly cookie is the sole source of session truth.
-    const me = await api.me({ handleAuthFailure: false })
+    me = await api.me({ handleAuthFailure: false })
+  } catch (e) {
+    auth.clear()
+    store.set({ user: null })
+    showLoginPage()
+    updateAuthClass()
+    return
+  }
+  store.set({ user: me, currentPage: 'dashboard' })
+  updateNavVisibility()
+  updateAuthClass()
+  inventoryLoad = loadInventory(me)
+  refreshUltraDebugBadge()
+  refreshAlertNavBadge()
+}
+
+async function loadInventory(me) {
+  setInventoryState('loading')
+  if (inventoryPages.has(store.currentPage)) renderCurrentPage()
+  try {
     const [devices, settings, telemetry] = await Promise.all([
       api.devices(),
       api.get('/quality/thresholds').catch(() => ({})),
       api.get('/telemetryd').catch(() => null)
     ])
+    if (store.user !== me) return
     store.set({
-      user: me,
       telemetry: { ...telemetry, devices: telemetry?.devices || [] },
       settings: settings || {},
-      devices: Array.isArray(devices) ? devices : [],
-      currentPage: 'dashboard'
+      devices: Array.isArray(devices) ? devices : []
     })
-    scheduleTelemetryRefresh(me)
-    refreshPMP(me)
-    updateNavVisibility()
+    setInventoryState('ready')
     updateCounts()
     renderTree()
-    renderCurrentPage()
-    refreshUltraDebugBadge()
-    refreshAlertNavBadge()
+    if (inventoryPages.has(store.currentPage)) renderCurrentPage()
+    scheduleTelemetryRefresh(me)
+    refreshPMP(me)
     ws.connect()
     ws.startPing()
     lastFullReconcileAt = Date.now()
@@ -645,11 +688,16 @@ async function init() {
       }
     })
   } catch (e) {
-    auth.clear()
-    store.set({ user: null })
-    showLoginPage()
+    if (store.user !== me) return
+    console.error('Inventory load failed', e)
+    setInventoryState('failed')
+    if (inventoryPages.has(store.currentPage)) renderCurrentPage()
   }
-  updateAuthClass()
+}
+
+async function requireInventory() {
+  await inventoryLoad
+  if (inventoryState !== 'ready') throw new Error('Reload radios from Dashboard and try again.')
 }
 
 // Poll the WaveControl memory cache independently of native radio updates.
@@ -3295,6 +3343,7 @@ async function renderAlertsPage(container, view = 'open', keepPosition = false) 
   })
   page.querySelector('#refreshAlerts')?.addEventListener('click', () => renderAlertsPage(container, view))
   try {
+    if (view === 'editor') await requireInventory()
     const [rules, alerts, sites, channels, summary] = await Promise.all([
       view === 'rules' || view === 'presets' ? api.alertRules() : [],
       view === 'open' || view === 'history' ? api.alerts(alertStatusFilter === 'all' ? '' : alertStatusFilter, view === 'open' ? 500 : 100) : [],
@@ -3361,6 +3410,10 @@ function renderCurrentPage(section) {
     detailPanel?.classList.add('hidden')
   }
   
+  if (inventoryState !== 'ready' && inventoryPages.has(page)) {
+    renderInventoryWait(main, page)
+    return
+  }
   switch (page) {
     case 'dashboard':
     case 'devices':
@@ -5352,6 +5405,7 @@ function setupJobForm(page, create, selectView) {
 
   async function loadTargets() {
     try {
+      await requireInventory()
       const [regions, sites] = await Promise.all([api.regions(), api.sites()])
       if (!page.isConnected) return
       rows = schedulerTargets(store.devices || [], sites || [], regions || [])
@@ -12100,7 +12154,7 @@ async function checkNetwork() {
 // Poll for updates (fallback when WebSocket is stale or disconnected).
 // IMPORTANT: This must not reset virtual scroll or steal focus on large installs.
 async function pollDevices() {
-  if (!store.user || !networkOk) return
+  if (!store.user || !networkOk || inventoryState !== 'ready') return
 
   // If WebSocket is connected and we have seen realtime updates recently,
   // skip polling entirely to avoid disruptive full refreshes.
