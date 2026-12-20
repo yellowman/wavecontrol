@@ -22,3 +22,30 @@ func TestBroadcastOnlyEncodesForSubscribers(t *testing.T) {
 		t.Fatal("missing broadcast")
 	}
 }
+
+func TestWindowOnlyGetsInvalidations(t *testing.T) {
+	h := NewHub()
+	window, fleet := &Client{}, &Client{}
+	window.windowed.Store(true)
+	h.clients[window] = true
+	data := &countEncoding{}
+	h.BroadcastStatsUpdate(42, "", "", "sample")
+	if frame := <-h.broadcast; frame.forClient(window) == nil || frame.full != nil {
+		t.Fatal("expected only a notice")
+	}
+	h.BroadcastStatsUpdate(42, "", "", data)
+	<-h.broadcast
+	if data.calls != 0 {
+		t.Fatal("encoded unused AP details")
+	}
+	h.clients[fleet] = true
+	h.BroadcastStatsUpdate(42, "", "", data)
+	f := <-h.broadcast
+	if data.calls != 1 || f.forClient(fleet) == nil || f.forClient(window) == nil || string(f.forClient(window)) == string(f.full) {
+		t.Fatal("subscriptions crossed")
+	}
+	h.BroadcastJobUpdate(1, "ok", nil)
+	if (<-h.broadcast).forClient(window) == nil {
+		t.Fatal("missing job update")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -50,17 +51,31 @@ type Message struct {
 
 // Client represents a connected websocket client
 type Client struct {
-	hub    *Hub
-	conn   *websocket.Conn
-	send   chan []byte
-	userID int
+	hub      *Hub
+	conn     *websocket.Conn
+	send     chan []byte
+	userID   int
+	windowed atomic.Bool
+}
+
+type frame struct {
+	stats  bool
+	full   []byte
+	notice []byte
+}
+
+func (f frame) forClient(c *Client) []byte {
+	if f.stats && c.windowed.Load() {
+		return f.notice
+	}
+	return f.full
 }
 
 // Hub maintains the set of active clients and broadcasts messages
 type Hub struct {
 	mu             sync.RWMutex
 	clients        map[*Client]bool
-	broadcast      chan []byte
+	broadcast      chan frame
 	register       chan *Client
 	unregister     chan *Client
 	allowedOrigins []string // Empty = same-origin only; "*" = allow all
@@ -70,7 +85,7 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{
 		clients:        make(map[*Client]bool),
-		broadcast:      make(chan []byte, wsBroadcastBuffer),
+		broadcast:      make(chan frame, wsBroadcastBuffer),
 		register:       make(chan *Client),
 		unregister:     make(chan *Client),
 		allowedOrigins: []string{}, // Default: same-origin only
@@ -80,7 +95,7 @@ func NewHub() *Hub {
 // enqueueDropOldest tries to enqueue msg onto ch without blocking.
 // If the channel is full, it drops one oldest message and retries once.
 // Returns true if msg was enqueued.
-func enqueueDropOldest(ch chan []byte, msg []byte) bool {
+func enqueueDropOldest[T any](ch chan T, msg T) bool {
 	select {
 	case ch <- msg:
 		return true
@@ -189,7 +204,9 @@ func (h *Hub) Run(ctx context.Context) {
 			for client := range h.clients {
 				// Non-blocking: if the client is backed up, drop an older message to make
 				// room for the newest state (avoids stale online/offline in the UI).
-				_ = enqueueDropOldest(client.send, message)
+				if data := message.forClient(client); data != nil {
+					_ = enqueueDropOldest(client.send, data)
+				}
 			}
 			h.mu.RUnlock()
 		}
@@ -204,13 +221,39 @@ func (h *Hub) Broadcast(msg Message) {
 		return
 	}
 	msg.Timestamp = time.Now().Unix()
-	data, err := json.Marshal(msg)
-	if err != nil {
-		log.Printf("WebSocket marshal error: %v", err)
-		return
+	var f frame
+	full := true
+	if msg.Type == MsgStatsUpdate {
+		f.stats = true
+		// The dashboard batches invalidations for the APs in its window. Legacy
+		// and fleet-wide views still receive the complete live event.
+		full = false
+		windowed := false
+		h.mu.RLock()
+		for c := range h.clients {
+			if c.windowed.Load() {
+				windowed = true
+			} else {
+				full = true
+			}
+			if full && windowed {
+				break
+			}
+		}
+		h.mu.RUnlock()
+		if windowed {
+			f.notice, _ = json.Marshal(Message{Type: "stats_changed", DeviceID: msg.DeviceID, Timestamp: msg.Timestamp})
+		}
 	}
-
-	if !enqueueDropOldest(h.broadcast, data) {
+	if full {
+		data, err := json.Marshal(msg)
+		if err != nil {
+			log.Printf("WebSocket marshal error: %v", err)
+			return
+		}
+		f.full = data
+	}
+	if !enqueueDropOldest(h.broadcast, f) {
 		log.Printf("WebSocket broadcast channel full")
 	}
 }
@@ -278,6 +321,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request, userID int) {
 		userID: userID,
 	}
 
+	client.windowed.Store(r.URL.Query().Get("view") == "window")
 	h.register <- client
 
 	go client.writePump()
@@ -311,7 +355,13 @@ func (c *Client) readPump() {
 		var msg struct {
 			Type string `json:"type"`
 		}
-		if json.Unmarshal(message, &msg) == nil && msg.Type == "ping" {
+		if json.Unmarshal(message, &msg) != nil {
+			continue
+		}
+		switch msg.Type {
+		case "window", "fleet":
+			c.windowed.Store(msg.Type == "window")
+		case "ping":
 			pong, _ := json.Marshal(Message{Type: MsgPong, Timestamp: time.Now().Unix()})
 			select {
 			case c.send <- pong:
