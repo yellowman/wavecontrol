@@ -35,10 +35,10 @@ func acceptsInventoryGzip(h http.Header) bool {
 	return false
 }
 
-func writeInventory(w http.ResponseWriter, r *http.Request, devices []map[string]any) {
+func writeInventory(w http.ResponseWriter, r *http.Request, devices any) {
 	w.Header().Add("Vary", "Accept-Encoding")
 	w.Header().Set("Cache-Control", "no-store")
-	if len(devices) == 0 || !acceptsInventoryGzip(r.Header) {
+	if !acceptsInventoryGzip(r.Header) {
 		writeJSON(w, devices)
 		return
 	}

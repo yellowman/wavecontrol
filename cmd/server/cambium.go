@@ -122,7 +122,13 @@ func (f *pmpFleet) handler(a *API) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method == "GET" {
 			if a.requireView(w, r) {
-				writeJSON(w, f.view())
+				v := f.view()
+				rows, ok := dashboardFeed(w, r, v["devices"].([]cambium.Device), func(d cambium.Device) int64 { return d.ID }, compactCambium)
+				if !ok {
+					return
+				}
+				v["devices"] = rows
+				writeInventory(w, r, v)
 			}
 			return
 		}

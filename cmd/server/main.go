@@ -39,6 +39,7 @@ import (
 	"github.com/yellowman/wavecontrol/internal/scheduler"
 	"github.com/yellowman/wavecontrol/internal/secrets"
 	"github.com/yellowman/wavecontrol/internal/stats"
+	"github.com/yellowman/wavecontrol/internal/telemetryd"
 	"github.com/yellowman/wavecontrol/internal/tlsutil"
 	"github.com/yellowman/wavecontrol/internal/udebug"
 	"github.com/yellowman/wavecontrol/internal/websocket"
@@ -985,7 +986,13 @@ func buildRouter(pmp *pmpFleet, feed *collectors, db *sql.DB, jwtSecret []byte, 
 			priv.Delete("/collectors/{id}", feed.handler(api))
 			priv.Get("/telemetryd", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
-				writeJSON(w, feed.View())
+				v := feed.View()
+				devices, ok := dashboardFeed(w, r, v.Devices, func(d telemetryd.Device) int64 { return d.ID }, compactTarana)
+				if !ok {
+					return
+				}
+				v.Devices = devices
+				writeInventory(w, r, v)
 			})
 			priv.Get("/telemetryd/{id}", func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")

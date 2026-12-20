@@ -414,7 +414,20 @@ func (a *API) Ping(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.DB.Query(`
+	ids, ok := dashboardIDs(w, r, false)
+	if !ok {
+		return
+	}
+	indexOnly := r.URL.Query().Get("view") == "index"
+	var args []any
+	scope := ""
+	if ids != nil {
+		// Include the parent in the local merge to get the same AP peer reading
+		// as the full inventory. Only requested IDs go back to the browser.
+		scope = " WHERE d.id=ANY($1) OR d.id IN (SELECT parent_id FROM devices WHERE id=ANY($1)) "
+		args = append(args, pq.Array(ids))
+	}
+	rows, err := a.DB.QueryContext(r.Context(), `
 		SELECT d.id,
 		       lower(d.mac) AS mac,
 		       host(d.ip_address) AS ip_address,
@@ -428,7 +441,7 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		FROM devices d
 		LEFT JOIN sites s ON d.site_id = s.id
 		LEFT JOIN regions r ON s.region_id = r.id
-		ORDER BY COALESCE(d.parent_id, d.id), d.parent_id NULLS FIRST, d.hostname`)
+		`+scope+`ORDER BY COALESCE(d.parent_id, d.id), d.parent_id NULLS FIRST, d.hostname`, args...)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
@@ -455,12 +468,13 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		var radiusM, downMbps, upMbps, latencyMS sql.NullFloat64
 		var tech sql.NullInt64
 		var bizres sql.NullString
-		if rows.Scan(&id, &mac, &ipAddr, &hostname, &product, &model, &platform, &flavor, &fw, &fwVer,
+		if err := rows.Scan(&id, &mac, &ipAddr, &hostname, &product, &model, &platform, &flavor, &fw, &fwVer,
 			&parentID, &parentMAC, &lastSeen, &role, &managed, &alertable, &alertSilencedUntil, &alertNotes, &ssid, &frequency, &channelWidth, &gpsLat, &gpsLon,
 			&antennaModel, &antennaOverride, &antennaAzimuthDeg, &antennaDowntiltDeg, &antennaElectricalDowntiltDeg, &antennaBeamH, &antennaBeamV,
 			&radiusM, &tech, &downMbps, &upMbps, &latencyMS, &bizres,
-			&siteID, &siteName, &regionName) != nil {
-			continue
+			&siteID, &siteName, &regionName); err != nil {
+			http.Error(w, "Could not read inventory", 500)
+			return
 		}
 
 		ipHost := ipAddr.String // host(ip_address) ensures no "/32" suffix
@@ -511,48 +525,50 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			d["gps_lon"] = gpsLon.Float64
 		}
 
-		// Optional antenna modeling / planning fields (Config UI)
-		d["antenna_model"] = antennaModel.String
-		d["antenna_override"] = antennaOverride.Bool
-		if antennaAzimuthDeg.Valid {
-			d["antenna_azimuth_deg"] = antennaAzimuthDeg.Float64
-		}
-		if antennaDowntiltDeg.Valid {
-			d["antenna_downtilt_deg"] = antennaDowntiltDeg.Float64
-		}
-		// Electrical downtilt defaults to 0; return 0 when unset for consistent UI behavior.
-		if antennaElectricalDowntiltDeg.Valid {
-			d["antenna_electrical_downtilt_deg"] = antennaElectricalDowntiltDeg.Float64
-		} else {
-			d["antenna_electrical_downtilt_deg"] = 0.0
-		}
-		if antennaBeamH.Valid {
-			d["antenna_beamwidth_h_deg"] = antennaBeamH.Float64
-		}
-		if antennaBeamV.Valid {
-			d["antenna_beamwidth_v_deg"] = antennaBeamV.Float64
-		}
+		if !indexOnly {
+			// Optional antenna modeling / planning fields (Config UI)
+			d["antenna_model"] = antennaModel.String
+			d["antenna_override"] = antennaOverride.Bool
+			if antennaAzimuthDeg.Valid {
+				d["antenna_azimuth_deg"] = antennaAzimuthDeg.Float64
+			}
+			if antennaDowntiltDeg.Valid {
+				d["antenna_downtilt_deg"] = antennaDowntiltDeg.Float64
+			}
+			// Electrical downtilt defaults to 0; return 0 when unset for consistent UI behavior.
+			if antennaElectricalDowntiltDeg.Valid {
+				d["antenna_electrical_downtilt_deg"] = antennaElectricalDowntiltDeg.Float64
+			} else {
+				d["antenna_electrical_downtilt_deg"] = 0.0
+			}
+			if antennaBeamH.Valid {
+				d["antenna_beamwidth_h_deg"] = antennaBeamH.Float64
+			}
+			if antennaBeamV.Valid {
+				d["antenna_beamwidth_v_deg"] = antennaBeamV.Float64
+			}
 
-		// Optional sector planning/export fields
-		if radiusM.Valid {
-			d["radius_m"] = radiusM.Float64
-		}
-		if tech.Valid {
-			d["tech"] = tech.Int64
-		}
-		if downMbps.Valid {
-			d["down_mbps"] = downMbps.Float64
-		}
-		if upMbps.Valid {
-			d["up_mbps"] = upMbps.Float64
-		}
-		if latencyMS.Valid {
-			d["latency_ms"] = latencyMS.Float64
-		}
-		if bizres.Valid {
-			d["bizres"] = bizres.String
-		}
+			// Optional sector planning/export fields
+			if radiusM.Valid {
+				d["radius_m"] = radiusM.Float64
+			}
+			if tech.Valid {
+				d["tech"] = tech.Int64
+			}
+			if downMbps.Valid {
+				d["down_mbps"] = downMbps.Float64
+			}
+			if upMbps.Valid {
+				d["up_mbps"] = upMbps.Float64
+			}
+			if latencyMS.Valid {
+				d["latency_ms"] = latencyMS.Float64
+			}
+			if bizres.Valid {
+				d["bizres"] = bizres.String
+			}
 
+		}
 		// Live stats merge MUST be keyed by MAC when a MAC exists.
 		// Falling back to IP for MAC-bearing DB rows causes cross-linking when an IP is reused
 		// by a different device (different MAC/platform). Only fall back to IP when the DB row
@@ -596,27 +612,29 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 				d["gps_lon"] = liveStats.GPS.Lon
 			}
 
-			// AP hardware stats
-			if len(liveStats.CPU) > 0 {
-				d["cpu"] = liveStats.CPU
-			}
-			if liveStats.RAM.Total > 0 {
-				d["ram"] = liveStats.RAM
-			}
-			if liveStats.Temperature.CPU > 0 {
-				d["temperature"] = liveStats.Temperature.CPU
-			}
-			if liveStats.PowerTime > 0 {
-				d["power_time"] = liveStats.PowerTime
-			}
-			if liveStats.Wireless.ServiceUptime > 0 {
-				d["service_uptime"] = liveStats.Wireless.ServiceUptime
-			}
-			if len(liveStats.Interfaces) > 0 {
-				d["interfaces"] = liveStats.Interfaces
-			}
-			if wireless := &liveStats.Wireless; wireless.RateType != "" {
-				d["rate_type"], d["tx_rate"], d["rx_rate"] = wireless.RateType, wireless.TxRate, wireless.RxRate
+			if !indexOnly {
+				// AP hardware stats
+				if len(liveStats.CPU) > 0 {
+					d["cpu"] = liveStats.CPU
+				}
+				if liveStats.RAM.Total > 0 {
+					d["ram"] = liveStats.RAM
+				}
+				if liveStats.Temperature.CPU > 0 {
+					d["temperature"] = liveStats.Temperature.CPU
+				}
+				if liveStats.PowerTime > 0 {
+					d["power_time"] = liveStats.PowerTime
+				}
+				if liveStats.Wireless.ServiceUptime > 0 {
+					d["service_uptime"] = liveStats.Wireless.ServiceUptime
+				}
+				if len(liveStats.Interfaces) > 0 {
+					d["interfaces"] = liveStats.Interfaces
+				}
+				if wireless := &liveStats.Wireless; wireless.RateType != "" {
+					d["rate_type"], d["tx_rate"], d["rx_rate"] = wireless.RateType, wireless.TxRate, wireless.RxRate
+				}
 			}
 			// Radio details for APs
 			if liveStats.Wireless.Radio60GHz != nil {
@@ -640,6 +658,10 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		devices = append(devices, d)
 	}
 
+	if rows.Err() != nil {
+		http.Error(w, "Incomplete inventory", 500)
+		return
+	}
 	// Compare with the same AP snapshot used for the parent row. Never
 	// borrow another station's readings just because its IP is shared.
 	for i, d := range devices {
@@ -660,46 +682,48 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 			devices[i]["signal_level"] = getPeerSignal(peer)
 			devices[i]["signal_per_chain"] = getPeerSignalPerChain(peer)
 			devices[i]["distance"] = peer.Distance
-			devices[i]["rate_type"] = peer.RateType
-			devices[i]["tx_rate"] = peer.TxRate
-			devices[i]["rx_rate"] = peer.RxRate
-			devices[i]["uptime"] = peer.Uptime
+			if !indexOnly {
+				devices[i]["rate_type"] = peer.RateType
+				devices[i]["tx_rate"] = peer.TxRate
+				devices[i]["rx_rate"] = peer.RxRate
+				devices[i]["uptime"] = peer.Uptime
 
-			// New fields
-			if peer.PowerTime > 0 {
-				devices[i]["power_time"] = peer.PowerTime
-			}
-			if peer.ServiceUptime > 0 {
-				devices[i]["service_uptime"] = peer.ServiceUptime
-			}
-			if peer.NetMode != "" {
-				devices[i]["net_mode"] = peer.NetMode
-			}
-			devices[i]["carrier_drop"] = peer.CarrierDrop
+				// New fields
+				if peer.PowerTime > 0 {
+					devices[i]["power_time"] = peer.PowerTime
+				}
+				if peer.ServiceUptime > 0 {
+					devices[i]["service_uptime"] = peer.ServiceUptime
+				}
+				if peer.NetMode != "" {
+					devices[i]["net_mode"] = peer.NetMode
+				}
+				devices[i]["carrier_drop"] = peer.CarrierDrop
 
-			// Orientation
-			if peer.Orientation != nil {
-				devices[i]["orientation"] = peer.Orientation
-			}
+				// Orientation
+				if peer.Orientation != nil {
+					devices[i]["orientation"] = peer.Orientation
+				}
 
-			// Hardware stats
-			if len(peer.CPU) > 0 {
-				devices[i]["cpu"] = peer.CPU
-			}
-			if peer.RAM.Total > 0 {
-				devices[i]["ram"] = peer.RAM
-			}
-			if peer.Temperature > 0 {
-				devices[i]["temperature"] = peer.Temperature
-			}
+				// Hardware stats
+				if len(peer.CPU) > 0 {
+					devices[i]["cpu"] = peer.CPU
+				}
+				if peer.RAM.Total > 0 {
+					devices[i]["ram"] = peer.RAM
+				}
+				if peer.Temperature > 0 {
+					devices[i]["temperature"] = peer.Temperature
+				}
 
-			// Interfaces
-			if len(peer.Interfaces) > 0 {
-				devices[i]["interfaces"] = peer.Interfaces
-			}
+				// Interfaces
+				if len(peer.Interfaces) > 0 {
+					devices[i]["interfaces"] = peer.Interfaces
+				}
 
-			if peer.LinkScore != nil {
-				devices[i]["link_score"] = peer.LinkScore
+				if peer.LinkScore != nil {
+					devices[i]["link_score"] = peer.LinkScore
+				}
 			}
 			if peer.Radio60GHz != nil {
 				devices[i]["radio_60ghz"] = peer.Radio60GHz
@@ -766,7 +790,16 @@ func (a *API) ListDevices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	a.attachIdentityMismatches(devices)
+	if ids != nil {
+		devices = slices.DeleteFunc(devices, func(d map[string]any) bool { return !slices.Contains(ids, d["id"].(int64)) })
+	}
+	if indexOnly {
+		for i, d := range devices {
+			devices[i] = dashboardIndex(d)
+		}
+	} else {
+		a.attachIdentityMismatches(devices)
+	}
 	if devices == nil {
 		devices = []map[string]any{}
 	}
@@ -1443,6 +1476,9 @@ func (a *API) GetDevice(w http.ResponseWriter, r *http.Request) {
 		liveStats = a.Stats.Get(ipAddr.String)
 	}
 	if liveStats != nil {
+		if r.URL.Query().Get("view") == "host" {
+			liveStats.Peers = nil
+		}
 		d["live_stats"] = liveStats
 		d["online"] = liveStats.Online
 		d["status"] = string(liveStats.Status)
