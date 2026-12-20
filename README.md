@@ -1,18 +1,16 @@
 # waveControl
 
-waveControl manages Ubiquiti radios and monitors Cambium and Tarana networks in one dashboard.
+## Ubiquiti polling over HTTP and HTTPS
 
-| Platform | How waveControl collects data |
-|---|---|
-| Ubiquiti Wave, LTU, airFiber and airMAX | Logs in to the radio over HTTP or HTTPS and reads its REST API or AirOS CGI endpoints. |
-| Cambium PMP and ePMP | Polls each AP directly using **SNMPv2c over UDP 161**. The AP supplies subscriber data. |
-| Tarana | Reads base nodes and remote nodes from the telemetryd collector’s HTTP or HTTPS API. |
+waveControl monitors and manages **Ubiquiti Wave, LTU, airFiber and airMAX** radios. Add an AP to see its connected stations, compare downlink and uplink signals, and investigate weak links. You can also configure alerts, back up radio configurations and schedule firmware upgrades.
+
+Choose **+ ADD → Ubiquiti** for one radio or **+ BULK** for multiple radios. waveControl detects the radio family, reads the [REST API or AirOS CGI endpoints](#ubiquiti-http-and-https-endpoints) and reuses authenticated sessions between polls.
 
 The Zabbix bridge exposes Ubiquiti measurements such as per-chain signal levels that the radio’s SNMP agent omits.
 
 ## Cambium PMP and ePMP over SNMPv2c
 
-WaveControl reads subscriber sessions from the AP’s SNMP tables. It never logs in to the Cambium web interface, contacts cnMaestro or polls individual subscriber modules.
+waveControl polls each Cambium AP directly over **UDP 161** and reads subscriber sessions from its SNMP tables. It never logs in to the Cambium web interface, contacts cnMaestro or polls individual subscriber modules.
 
 Choose **+ ADD → Cambium PMP / ePMP** and enter the AP management IPv4 address and read-only SNMPv2c community. For **+ BULK**, paste one AP address per line or separate addresses with commas. One community applies to that batch. Only failed addresses remain in the retry list. WaveControl verifies each AP before saving it. Select the AP on the dashboard to edit its address or community, or remove it. Editing the address requires re-entering the community.
 
@@ -25,6 +23,8 @@ WaveControl identifies PMP and ePMP automatically. Mixed batches work with one c
 **PMP** uses the Canopy session table. Downlink and uplink quality are percentages from the one-minute link quality table. **AP RX** is the uplink signal measured at the AP. Subscriber details include horizontal and vertical power and SNR, session rates, modulation, session duration and estimated distance. Missing measurements are blank.
 
 ## Tarana through telemetryd
+
+waveControl reads Tarana base nodes and remote nodes from the telemetryd collector’s HTTP or HTTPS API.
 
 In **Settings → Telemetryd**, choose **Add collector**, give it a unique name, enter its HTTP API base URL and bearer token, then choose **Save collector**. A trailing `/ui/` is accepted. Use HTTPS where available. HTTP exposes the token and readings in transit. The WaveControl process needs network access to each endpoint, including name resolution and trusted CA certificates inside any chroot.
 
