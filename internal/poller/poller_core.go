@@ -26,9 +26,10 @@ type TLSManager interface {
 
 // Poller handles background device polling
 type Poller struct {
-	db    *sql.DB
-	store *stats.Store
-	wsHub *websocket.Hub
+	sessions pollSessions
+	db       *sql.DB
+	store    *stats.Store
+	wsHub    *websocket.Hub
 
 	// Guards configuration fields that are reloaded at runtime.
 	configMu sync.RWMutex
@@ -105,6 +106,8 @@ var (
 )
 
 type pollJob struct {
+	session  *pollSession
+	fallback []Credential
 	DeviceID int64
 	SiteID   int64
 	MAC      string
@@ -733,6 +736,7 @@ func (p *Poller) RefreshDeviceByID(deviceID int64) error {
 //   - All APs (parent_id IS NULL)
 //   - Any explicitly "managed" device added via Add IP / Add Bulk
 func (p *Poller) pollAllDevices() {
+	p.sessions.prune(time.Now())
 	// Guardrail: break STA->STA parent loops.
 	//
 	// A legitimate STA should always have an AP parent. In the field, a topology loop
@@ -881,6 +885,10 @@ const (
 
 // pollDevice polls a single device
 func (p *Poller) pollDevice(job pollJob) {
+	job.fallback = p.cfgSnapshot().apCreds
+	job.session = p.sessions.acquire(sessionTarget{id: job.DeviceID}, job, job.fallback)
+	defer job.session.mu.Unlock()
+
 	// Bind inventory identity before any success/failure path mutates the in-memory stats store.
 	// Alert rules key state by stats.DeviceID, so failure-only polls must not leave the
 	// stats row at the zero-value device_id.
@@ -889,8 +897,8 @@ func (p *Poller) pollDevice(job pollJob) {
 	// Determine if this is AirMAX or Wave based on platform or auto-detect
 	platform := strings.ToLower(job.Platform)
 
-	// If explicitly AirMAX, only try that
-	if platform == "airmax" || platform == "ac" || platform == "m" {
+	// LTU radios can use AirOS too. Avoid probing Wave on every poll.
+	if platform == "airmax" || platform == "ac" || platform == "m" || job.session.air.Active() {
 		if p.pollDeviceAirMAX(job) == pollSuccess {
 			p.recordSuccess(job.IP)
 		}

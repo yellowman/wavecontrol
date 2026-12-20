@@ -44,6 +44,9 @@ jobs:
           "$tmp/wavecontrol" -init-db
           if "$tmp/wavecontrol" -init-db; then exit 1; fi
 
+      - name: Check concurrent poll sessions
+        run: go test -race ./internal/poller -run 'Session|DrilldownConnections'
+
       - name: Build server
         run: go build ./cmd/server
 

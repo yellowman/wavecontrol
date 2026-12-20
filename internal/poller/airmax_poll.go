@@ -18,25 +18,15 @@ import (
 // pollDeviceAirMAX polls using AirMAX API (login.cgi + status.cgi)
 func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 
-	// Get TLS-verified transport for this device (credentials will be sent)
-	var transport http.RoundTripper
+	transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	if p.tlsManager != nil {
 		transport = p.tlsManager.GetTransport(job.DeviceID)
 	}
-
-	// Ultra debug: when enabled for this device, wrap the transport to capture
-	// request/response details into the per-device ring buffer.
-	//
-	// If no TLS manager is configured, AirMAX clients normally create their own
-	// insecure transport. For ultra-debug we explicitly create one so we can wrap it.
-	baseTransport := transport
-	if baseTransport == nil && p.ultraDebug != nil && p.ultraDebug.IsEnabled(job.DeviceID) {
-		baseTransport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
-	}
+	defer transport.CloseIdleConnections()
+	var baseTransport http.RoundTripper = transport
 	if p.ultraDebug != nil && p.ultraDebug.IsEnabled(job.DeviceID) {
-		baseTransport = udebug.WrapTransport(p.ultraDebug, job.DeviceID, baseTransport, "airmax", udebug.DefaultCaptureLimit)
+		baseTransport = udebug.WrapTransport(p.ultraDebug, job.DeviceID, transport, "airmax", udebug.DefaultCaptureLimit)
 	}
-
 	client := airmax.NewClientWithTransport(job.IP, 10*time.Second, baseTransport)
 
 	// Build list of credentials to try (job credentials first, then AP credential pairs)
@@ -44,8 +34,7 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	if job.Username != "" && job.Password != "" {
 		creds = append(creds, airmax.Credential{Username: job.Username, Password: job.Password})
 	}
-	cfg := p.cfgSnapshot()
-	for _, c := range cfg.apCreds {
+	for _, c := range job.fallback {
 		// Skip if already added from job
 		if c.Username == job.Username && c.Password == job.Password {
 			continue
@@ -53,21 +42,13 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		creds = append(creds, airmax.Credential{Username: c.Username, Password: c.Password})
 	}
 
-	// Log credential count for debugging
-	p.logDebug("AirMAX %s: attempting login with %d credentials (job.Username=%q, apCreds=%d)",
-		job.IP, len(creds), job.Username, len(cfg.apCreds))
-
 	if len(creds) == 0 {
 		log.Printf("WARN: AirMAX %s: no credentials available", job.IP)
 		return pollNotThisType
 	}
 
-	// Try to authenticate with all credentials
-	err := client.LoginWithCredentials(creds)
-
-	p.logDebug("AirMAX %s: LoginWithCredentials returned err=%v", job.IP, err)
-
-	if err != nil {
+	status, loginFailed, err := job.session.air.Read(client, func() error { return client.LoginWithCredentials(creds) })
+	if loginFailed {
 		errStr := err.Error()
 		unreachable := isNetworkUnreachable(err)
 		status := p.getDeviceStatus(job.IP, unreachable)
@@ -88,10 +69,6 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 		return pollNotThisType // Auth failed - might not be AirMAX
 	}
 
-	p.logDebug("AirMAX %s: auth success, fetching status", job.IP)
-
-	// Fetch status
-	status, err := client.GetStatus()
 	if err != nil {
 		p.logDebug("AirMAX %s: status fetch failed: %v", job.IP, err)
 		// Device authenticated so it's reachable - mark as unknown, not offline
@@ -126,6 +103,7 @@ func (p *Poller) pollDeviceAirMAX(job pollJob) pollResult {
 	}
 	macRes := canonicalizeDeviceMACPreferred(job.MAC, eth0MAC, status.Wireless.APMAC)
 	if macRes.Mismatch {
+		job.session.clear()
 		return p.handleMACMismatch(job, "airmax", macRes.Observed)
 	}
 	if macRes.Canonical != "" {

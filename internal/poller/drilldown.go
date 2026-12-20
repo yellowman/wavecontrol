@@ -162,10 +162,15 @@ func (p *Poller) pollDrilldownHost(host, username, password string, deviceID int
 		return fmt.Errorf("no device credentials configured")
 	}
 
+	session := p.sessions.acquire(sessionTarget{id: deviceID, drilldown: host}, pollJob{IP: host, Username: username, Password: password}, nil)
+	defer session.mu.Unlock()
+
 	// Create HTTP client (use insecure transport for drilldown hosts)
 	baseTransport := &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
+
+	defer baseTransport.CloseIdleConnections()
 
 	// If ultra debug is enabled for this device OR this host, wrap the transport so
 	// all request/response cycles are captured into the in-memory ring buffer.
@@ -190,10 +195,11 @@ func (p *Poller) pollDrilldownHost(host, username, password string, deviceID int
 
 	// Try Wave API first
 	baseURL := "https://" + host
-	token, err := p.login(client, baseURL, username, password)
-	if err == nil {
-		// Wave device - fetch stats
-		statsData, err := p.fetchStats(client, baseURL, token)
+	if !session.air.Active() {
+		token, statsData, err := p.waveStats(session, client, baseURL, func() (string, error) { return p.login(client, baseURL, username, password) })
+		if err != nil && token != "" {
+			return fmt.Errorf("stats: %w", err)
+		}
 		if err == nil {
 			// Parse and store stats
 			deviceStats, _ := p.parseStats(statsData, "wave")
@@ -217,48 +223,42 @@ func (p *Poller) pollDrilldownHost(host, username, password string, deviceID int
 			}
 
 			p.logDebug("drilldown: polled Wave host %s", host)
-		} else {
-			return fmt.Errorf("stats: %w", err)
-		}
-	} else {
-		// Try AirMAX
-		airTransport := http.RoundTripper(baseTransport)
-		if debugOn {
-			airTransport = udebug.WrapTransportTargets(p.ultraDebug, deviceID, host, baseTransport, "drilldown:airmax", udebug.DefaultCaptureLimit)
-		}
-		airClient := airmax.NewClientWithTransport(host, 10*time.Second, airTransport)
-
-		err := airClient.Login(username, password)
-		if err == nil {
-			status, err := airClient.GetStatus()
-			if err == nil && status != nil {
-				deviceStats := p.convertAirMAXStats(status)
-				deviceStats.IP = host
-
-				// Parse config
-				if cfg := p.parseAirMAXConfig(status); cfg != nil {
-					deviceStats.Config = cfg
-				}
-
-				// Update memory store
-				p.store.Update(host, deviceStats)
-
-				// Broadcast via WebSocket
-				if p.wsHub != nil {
-					p.wsHub.BroadcastStatsUpdate(0, "", host, deviceStats)
-				}
-
-				p.logDebug("drilldown: polled AirMAX host %s", host)
-			} else {
-				if err != nil {
-					return fmt.Errorf("status: %w", err)
-				}
-				return fmt.Errorf("status: empty response")
-			}
-		} else {
-			return fmt.Errorf("login: %w", err)
+			return nil
 		}
 	}
+	// Try AirMAX
+	airTransport := http.RoundTripper(baseTransport)
+	if debugOn {
+		airTransport = udebug.WrapTransportTargets(p.ultraDebug, deviceID, host, baseTransport, "drilldown:airmax", udebug.DefaultCaptureLimit)
+	}
+	airClient := airmax.NewClientWithTransport(host, 10*time.Second, airTransport)
 
+	status, loginFailed, err := session.air.Read(airClient, func() error { return airClient.Login(username, password) })
+	if loginFailed {
+		return fmt.Errorf("login: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("status: %w", err)
+	}
+	if status == nil {
+		return fmt.Errorf("status: empty response")
+	}
+	deviceStats := p.convertAirMAXStats(status)
+	deviceStats.IP = host
+
+	// Parse config
+	if cfg := p.parseAirMAXConfig(status); cfg != nil {
+		deviceStats.Config = cfg
+	}
+
+	// Update memory store
+	p.store.Update(host, deviceStats)
+
+	// Broadcast via WebSocket
+	if p.wsHub != nil {
+		p.wsHub.BroadcastStatsUpdate(0, "", host, deviceStats)
+	}
+
+	p.logDebug("drilldown: polled AirMAX host %s", host)
 	return nil
 }

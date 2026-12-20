@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -86,6 +87,8 @@ func (p *Poller) login(client *http.Client, baseURL, username, password string) 
 	return token, nil
 }
 
+var errSessionExpired = errors.New("Wave session expired")
+
 // fetchStats gets /api/v1.0/statistics using provided client
 func (p *Poller) fetchStats(client *http.Client, baseURL, token string) ([]byte, error) {
 	req, err := http.NewRequest("GET", baseURL+"/api/v1.0/statistics", nil)
@@ -102,10 +105,23 @@ func (p *Poller) fetchStats(client *http.Client, baseURL, token string) ([]byte,
 
 	if resp.StatusCode != 200 {
 		io.Copy(io.Discard, resp.Body)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return nil, errSessionExpired
+		}
 		return nil, fmt.Errorf("status %d", resp.StatusCode)
 	}
 
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if b := bytes.TrimSpace(data); len(b) == 0 || b[0] != '[' {
+		if (resp.Request != nil && strings.Contains(resp.Request.URL.Path, "login")) || (len(b) > 0 && b[0] == '<' && bytes.Contains(bytes.ToLower(b), []byte("login"))) {
+			return nil, errSessionExpired
+		}
+		return nil, errors.New("unexpected Wave statistics response")
+	}
+	return data, nil
 }
 
 // FetchDeviceBackup retrieves config backup from a device using the same auth as polling

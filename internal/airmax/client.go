@@ -1416,6 +1416,10 @@ func (c *Client) GetStatus() (*Status, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden ||
+		(resp.Request != nil && resp.Request.URL.Path == "/login.cgi") {
+		return nil, errSessionExpired
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status.cgi returned %d", resp.StatusCode)
 	}
@@ -1425,6 +1429,12 @@ func (c *Client) GetStatus() (*Status, error) {
 		return nil, fmt.Errorf("status.cgi read failed: %w", err)
 	}
 
+	if b := bytes.TrimSpace(body); len(b) > 0 && b[0] == '<' {
+		page := strings.ToLower(string(b))
+		if strings.Contains(page, "login.cgi") || (strings.Contains(page, "username") && strings.Contains(page, "password")) {
+			return nil, errSessionExpired
+		}
+	}
 	// First try strict unmarshal
 	var status Status
 	if err := json.Unmarshal(body, &status); err == nil {

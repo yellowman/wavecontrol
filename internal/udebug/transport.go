@@ -375,3 +375,10 @@ func minInt(a, b int) int {
 	}
 	return b
 }
+
+// CloseIdleConnections forwards cleanup for wrapped per-poll transports.
+func (t *Transport) CloseIdleConnections() {
+	if c, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}

@@ -24,22 +24,28 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 	// Get HTTP client for this device (uses TLS manager for cert verification)
 	client := p.getDeviceClient(job.DeviceID)
 
-	// Try to authenticate - first with job credentials, then AP credential pairs
-	token, err := p.login(client, baseURL, job.Username, job.Password)
-	if err != nil && !isNetworkUnreachable(err) {
-		// Try all AP credential pairs, but stop on network errors
-		for _, cred := range p.cfgSnapshot().apCreds {
-			if cred.Username == job.Username && cred.Password == job.Password {
-				continue // Already tried this one
-			}
-			token, err = p.login(client, baseURL, cred.Username, cred.Password)
-			if err == nil || isNetworkUnreachable(err) {
-				break
+	if p.tlsManager != nil {
+		defer client.CloseIdleConnections()
+	}
+	token, statsData, err := p.waveStats(job.session, client, baseURL, func() (string, error) {
+		// Try to authenticate - first with job credentials, then AP credential pairs
+		token, err := p.login(client, baseURL, job.Username, job.Password)
+		if err != nil && !isNetworkUnreachable(err) {
+			// Try all AP credential pairs, but stop on network errors
+			for _, cred := range job.fallback {
+				if cred.Username == job.Username && cred.Password == job.Password {
+					continue // Already tried this one
+				}
+				token, err = p.login(client, baseURL, cred.Username, cred.Password)
+				if err == nil || isNetworkUnreachable(err) {
+					break
+				}
 			}
 		}
-	}
 
-	if err != nil {
+		return token, err
+	})
+	if err != nil && token == "" {
 		// AirMAX devices may return 401/403 on this Wave login URL, often with HTML.
 		// Treat JSON-ish 401/403 as a reachable Wave endpoint with bad creds (unknown),
 		// otherwise fall back to AirMAX probing.
@@ -63,8 +69,6 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 		return pollNotThisType
 	}
 
-	// Fetch statistics
-	statsData, err := p.fetchStats(client, baseURL, token)
 	if err != nil {
 		p.logDebug("pollDeviceWave %s: stats fetch failed: %v", job.IP, err)
 		// Device authenticated so it's reachable - mark as unknown, not offline
@@ -90,6 +94,7 @@ func (p *Poller) pollDeviceWave(job pollJob) pollResult {
 	// do not apply stats to the wrong device (common when an IP is reassigned).
 	macRes := canonicalizeDeviceMAC(job.MAC, deviceStats.MAC)
 	if macRes.Mismatch {
+		job.session.clear()
 		return p.handleMACMismatch(job, "wave", macRes.Observed)
 	}
 	if macRes.Canonical != "" {
