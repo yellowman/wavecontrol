@@ -4,7 +4,7 @@ import {linkBudget} from './path-loss.js?v=5'
 import {lossText} from './radio-display.js?v=7'
 import { pmpTable, pmpTargets } from './cambium.js?v=10'
 import { refreshTaranaRows, taranaMatches, taranaSummary, taranaTable } from './tarana.js?v=13'
-import { api, auth, ws, sync } from './api.js?v=29'
+import { api, auth, ws, sync } from './api.js?v=30'
 import { store, liveStatusPatch } from './store.js?v=31'
 import { DEFAULT_INTERFERENCE_THRESHOLDS, interferenceSummary } from './interference.js?v=6'
 import { computeMismatches, deviceIP } from './mismatches.js?v=1'
@@ -12,12 +12,12 @@ import { matchingTargets, scheduledJobRequest, schedulerTargets } from './schedu
 import { preferredSignal } from './dashboard-sort.js?v=9'
 import { bindReportRows, reportWindowThreshold, sortReportRows } from './report-table.js?v=1'
 import { formatCompareValue, matchingChainCopies, measuredSpread, performanceView, reportHistorySamples, reportRate, reportTimestamp } from './report-data.js?v=3'
-import { renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
+import { radioWindow, renderDevices, renderTree, scheduleDashboardOrderUpdate, renderLogs, renderDeviceDetail, scrollToDevice, updateDashboardSelection, renderDirectionalCell, showToast,
          showJobPanel, hideJobPanel, toggleJobPanel, updateJobProgress, updateJobStatus,
-         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=101'
+         addJobEvent, startTrackedJob, trackJob, getActiveJobCount, cleanupVirtualTable, refreshDeviceTableRow } from './components.js?v=102'
 import { 
   wsBatcher, shouldUseVirtualTable, setUpdateCountsCallback, setVirtualBatchFlushCallback, refreshVirtualRowClasses
-} from './virtual-integration.js?v=41'
+} from './virtual-integration.js?v=42'
 
 const remoteSignalFields = [
   'remote_signal', 'remote_signal_combined', 'remote_signal_per_chain', 'remote_signal_quality', 'remote_noise_floor'
@@ -611,7 +611,9 @@ function updateNavVisibility() {
 // mounted when it arrives so navigation, form edits and scroll position survive.
 let inventoryState = 'loading'
 let inventoryLoad
-const inventoryPages = new Set(['dashboard','devices','associations','map','drilldown','config'])
+let inventoryRequest
+const fleetPages = new Set(['associations','drilldown','config'])
+const inventoryPages = new Set(['dashboard','devices','map',...fleetPages])
 
 function setInventoryState(state) {
   inventoryState = state
@@ -655,28 +657,44 @@ async function init() {
 }
 
 async function loadInventory(me) {
+  inventoryRequest?.abort()
+  const controller = inventoryRequest = new AbortController()
+  const signal = controller.signal
+  clearTimeout(telemetryTimer)
+  clearTimeout(pmpTimer)
+  ++pmpRequest
+  radioWindow.clear()
+  // Keep full websocket bursts off the connection until a fleet view is ready.
+  ws.setWindowed(true)
+  api.windowed = !fleetPages.has(store.currentPage)
   setInventoryState('loading')
   if (inventoryPages.has(store.currentPage)) renderCurrentPage()
   try {
-    const [devices, settings, telemetry] = await Promise.all([
-      api.devices(),
+    const [devices, settings, telemetry, pmp] = await Promise.all([
+      api.devices(signal),
       api.get('/quality/thresholds').catch(() => ({})),
-      api.get('/telemetryd').catch(() => null)
+      api.inventory('telemetryd',signal).catch(() => null),
+      api.inventory('cambium',signal).catch(() => null)
     ])
-    if (store.user !== me) return
+    if (signal.aborted || store.user !== me) return
+    if (!Array.isArray(devices)) throw new Error('Invalid inventory response')
     store.set({
+      pmp: { ...pmp, devices: pmp?.devices || [] },
       telemetry: { ...telemetry, devices: telemetry?.devices || [] },
       settings: settings || {},
-      devices: Array.isArray(devices) ? devices : []
+      devices
     })
     setInventoryState('ready')
     updateCounts()
     renderTree()
     if (inventoryPages.has(store.currentPage)) renderCurrentPage()
     scheduleTelemetryRefresh(me)
-    refreshPMP(me)
-    ws.connect()
-    ws.startPing()
+    pmpTimer = setTimeout(() => refreshPMP(me), pmp ? 30000 : 3000)
+    ws.setWindowed(api.windowed)
+    if (!ws.socket) {
+      ws.connect()
+      ws.startPing()
+    }
     lastFullReconcileAt = Date.now()
     setUpdateCountsCallback(updateCounts)
     setVirtualBatchFlushCallback(() => {
@@ -688,7 +706,7 @@ async function loadInventory(me) {
       }
     })
   } catch (e) {
-    if (store.user !== me) return
+    if (signal.aborted || store.user !== me) return
     console.error('Inventory load failed', e)
     setInventoryState('failed')
     if (inventoryPages.has(store.currentPage)) renderCurrentPage()
@@ -704,11 +722,12 @@ async function requireInventory() {
 let telemetryTimer
 function scheduleTelemetryRefresh(user, delay = 30000) {
   clearTimeout(telemetryTimer)
+  const request = inventoryRequest
   telemetryTimer = setTimeout(async () => {
     if (store.user !== user) return
     let feed
     try {
-      feed = await api.get('/telemetryd')
+      feed = await api.inventory('telemetryd')
     } catch {
       // A timed-out browser request must not leave radios green indefinitely.
       feed = { ...store.telemetry, problem: 'WaveControl telemetry unavailable', streams: 0,
@@ -718,7 +737,7 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
           collector: d.collector, collector_error: 'Telemetry unavailable', telemetryd: d.telemetryd, last_seen: d.last_seen, status: 'unknown', status_reason: 'Telemetry unavailable'
         })) }
     }
-    if (store.user !== user) return
+    if (store.user !== user || inventoryRequest !== request) return
     scheduleTelemetryRefresh(user, feed.problem?.includes("Waiting for telemetryd") ? 3000 : 30000)
     if (feed.revision === store.telemetry.revision && feed.enabled === store.telemetry.enabled && feed.problem === store.telemetry.problem) return
     const previous = store.telemetry.devices
@@ -726,6 +745,7 @@ function scheduleTelemetryRefresh(user, delay = 30000) {
     const changed = feed.problem !== store.telemetry.problem || previous.length !== devices.length || devices.some((d,i) =>
       ['id','parent_id','hostname','status','collector','ip_address'].some(k => d[k] !== previous[i][k]))
     store.set({ telemetry: { ...feed, devices: refreshTaranaRows(previous, devices) } })
+    radioWindow.refresh('tarana')
     if (store.currentPage === 'drilldown') renderDrilldownBody()
     if (changed) { renderTree(store.treeFilter); updateCounts() }
     if (['dashboard','devices'].includes(store.currentPage)) {
@@ -817,7 +837,13 @@ async function reconcileSelectedDevice(force = false) {
     const fresh = await api.device(selectedId)
     if (!fresh || fresh.id === undefined || fresh.id === null) return
     const current = store.getDeviceById(fresh.id)
-    if (!current) return
+    if (!current || store.selectedDevice !== selectedId) return
+    if (api.windowed) {
+      Object.assign(radioWindow.display(current),fresh)
+      updateDetailPanel(current)
+      markDeviceRealtime(current.id)
+      return
+    }
 
     const oldIp = current.ip_address
     const oldParent = current.parent_id
@@ -888,6 +914,11 @@ async function runSyncWatchdog() {
 
 // Handle websocket messages
 ws.on(msg => {
+  if (msg.type === 'stats_changed') {
+    if (api.windowed && !document.hidden) radioWindow.invalidate(msg.device_id)
+    return
+  }
+  if (msg.type === 'stats_update' && (api.windowed || inventoryState !== 'ready')) return
   // Only log non-stats messages to reduce console spam
   if (msg.type !== 'stats_update') {
     console.log('WS received:', msg.type, msg)
@@ -1239,6 +1270,7 @@ ws.on(msg => {
       const oldSite = dev.site_name
 
       Object.assign(dev, patch)
+      Object.assign(radioWindow.display(dev),patch)
       markDeviceRealtime(dev.id)
 
       // Keep STA child index accurate for the Quality page and other hierarchy views
@@ -1530,6 +1562,8 @@ function get5GHzCombined(device) {
 
 // Show login page
 function showLoginPage() {
+  inventoryRequest?.abort()
+  radioWindow.clear()
   disposeMap()
   cleanupVirtualTable()
   updateBodyPageClass(null)
@@ -1613,6 +1647,7 @@ function showLoginPage() {
 
 // Update status counts in header
 function updateCounts() {
+  if (inventoryState !== 'ready') return
   const { counts, unknownTitle } = store.statusSummary
   document.getElementById('countOnline').textContent = counts.online
   document.getElementById('countOffline').textContent = counts.offline
@@ -3410,6 +3445,11 @@ function renderCurrentPage(section) {
     detailPanel?.classList.add('hidden')
   }
   
+  const needsWindow = !fleetPages.has(page)
+  if (store.user && needsWindow !== api.windowed) {
+    inventoryLoad = loadInventory(store.user)
+    if (inventoryPages.has(page)) return
+  }
   if (inventoryState !== 'ready' && inventoryPages.has(page)) {
     renderInventoryWait(main, page)
     return
@@ -10908,6 +10948,8 @@ store.on(() => {
   // position before the browser clamps it to a newly shortened document.
   const detailPanel = document.getElementById('detailPanel')
   const dashboard = ['dashboard', 'devices'].includes(store.currentPage)
+  if (!dashboard) radioWindow.clear()
+  else if (!store.selectedDevice) radioWindow.select(null)
   const wasHidden = detailPanel.classList.contains('hidden')
   const changed = detailPanel.dataset.deviceId !== String(store.selectedDevice)
   const y = dashboard ? window.scrollY : 0
@@ -11317,7 +11359,7 @@ async function refreshPMP(user = store.user) {
   const request = ++pmpRequest
   let feed
   try {
-    feed = await api.get('/cambium')
+    feed = await api.inventory('cambium')
   } catch {
     feed = { revision: 'unavailable', devices: store.pmp.devices.map(d => ({
       id:d.id, ap_id:d.ap_id, parent_id:d.parent_id, role:d.role, platform:d.platform,
@@ -11333,6 +11375,7 @@ async function refreshPMP(user = store.user) {
     ['id','hostname','status','frequency','ip_address','parent_id','gps_lat','gps_lon'].some(k=>d[k]!==previous[i][k]))
   const selected = store.selectedDevice
   store.set({pmp: {...feed,devices:refreshTaranaRows(previous,feed.devices)}})
+  radioWindow.refresh('cambium')
   if (selected < 0 && !store.getDeviceById(selected)) document.getElementById('detailPanel')?.classList.add('hidden')
   if (changed) renderTree(store.treeFilter)
   if (store.currentPage === 'drilldown') renderDrilldownBody()
@@ -11928,6 +11971,7 @@ window.updateDeviceAlerting = async function(deviceId, patch) {
     const resp = await api.updateDeviceAlerting(deviceId, patch)
     const updated = resp?.device || { id: deviceId, ...patch }
     Object.assign(device, updated)
+    Object.assign(radioWindow.display(device),updated)
     store.set({ devices: store.devices })
     updateDetailPanel(device)
     await refreshAlertNavBadge()
@@ -11949,7 +11993,7 @@ window.editDeviceAlertNotes = async function(deviceId) {
     eyebrow: 'Alert context',
     message: 'These notes appear with device alerting controls and help operators understand exceptions or escalation details.',
     label: 'Operator notes',
-    value: device.alert_notes || '',
+    value: radioWindow.display(device).alert_notes || '',
     placeholder: 'Add maintenance, escalation, or customer-impact context…',
     multiline: true,
     rows: 6,
@@ -12153,8 +12197,31 @@ async function checkNetwork() {
 
 // Poll for updates (fallback when WebSocket is stale or disconnected).
 // IMPORTANT: This must not reset virtual scroll or steal focus on large installs.
+let pollingIndex = false
 async function pollDevices() {
   if (!store.user || !networkOk || inventoryState !== 'ready') return
+
+  if (api.windowed) {
+    if (pollingIndex || document.hidden) return
+    const signal = inventoryRequest.signal
+    pollingIndex = true
+    try {
+      const devices = await api.devices(signal)
+      if (signal.aborted || !store.user || !Array.isArray(devices)) return
+      const next = refreshTaranaRows(store.devices,devices)
+      const selected = store.selectedDevice
+      store.set({devices:next,...(selected > 0 && !next.some(d=>d.id===selected) ? {selectedDevice:null} : {})})
+      renderTree()
+      if (store.currentPage === 'map') initMap()
+      if (['dashboard','devices'].includes(store.currentPage)) {
+        renderDevices(document.getElementById('app'))
+        radioWindow.refresh()
+      }
+    } catch (err) {
+      if (!signal.aborted) console.warn('Could not refresh radio index',err)
+    } finally { pollingIndex = false }
+    return
+  }
 
   // If WebSocket is connected and we have seen realtime updates recently,
   // skip polling entirely to avoid disruptive full refreshes.
@@ -12165,8 +12232,9 @@ async function pollDevices() {
   }
 
   try {
-    const devices = await api.devices()
-    if (!Array.isArray(devices)) return
+    const signal = inventoryRequest.signal
+    const devices = await api.devices(signal)
+    if (signal.aborted || !Array.isArray(devices)) return
 
     const current = store.devices || []
 

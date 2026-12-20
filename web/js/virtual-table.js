@@ -22,6 +22,7 @@ export class VirtualTable {
     // Optional with defaults
     this.rowHeight = options.rowHeight || 40
     this.bufferSize = options.bufferSize || 32
+    this.onWindow = options.onWindow
     this.onRowClick = options.onRowClick
     this.getRowId = options.getRowId || (d => d.id)
     this.getRowIp = options.getRowIp || (d => d.ip_address)
@@ -228,6 +229,7 @@ export class VirtualTable {
       }
     }
     placeRows(this.tbody, rows)
+    this.onWindow?.(this.data.slice(this.bufferStart,this.bufferEnd))
 
     this._log('Rendered', this.rowCache.size, 'rows')
   }

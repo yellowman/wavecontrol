@@ -104,6 +104,7 @@ async function request(method, path, body = null, options = {}) {
   }
   if (body !== null) opts.body = JSON.stringify(body)
 
+  if (options.signal) opts.signal = options.signal
   const resp = await fetch(BASE + path, opts)
   if (resp.status === 401) {
     auth.clear()
@@ -179,12 +180,30 @@ export const api = {
   },
   
   // Devices
-  async devices() {
-    return request('GET', '/devices')
+  windowed: true,
+  async inventory(source, signal) {
+    const path = '/' + source + (this.windowed ? '?view=index' : '')
+    return request('GET', path, null, {signal})
+  },
+  async devices(signal) {
+    return this.inventory('devices',signal)
+  },
+  async windowRows(rows, signal) {
+    const groups = new Map()
+    for (const row of rows) {
+      const source = row.id > 0 ? 'devices' : row.telemetryd ? 'telemetryd' : 'cambium'
+      if (!groups.has(source)) groups.set(source,[])
+      groups.get(source).push(row.id)
+    }
+    const results = await Promise.all([...groups].map(async ([source,ids])=>{
+      const data = await request('GET', `/${source}?view=window&ids=${ids.join(',')}`, null, {signal})
+      return source === 'devices' ? data : data.devices
+    }))
+    return results.flat()
   },
   
   async device(id) {
-    return request('GET', `/devices/${id}`)
+    return request('GET', `/devices/${id}${this.windowed ? "?view=host" : ""}`)
   },
   
   async addDevice(ip, username, password, siteId = null) {
@@ -673,6 +692,14 @@ export const ws = {
   reconnectAttempts: 0,
   maxReconnectAttempts: 10,
   
+  windowed: true,
+  setWindowed(value) {
+    this.windowed = value
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({type: value ? 'window' : 'fleet'}))
+    }
+  },
+
   connect() {
     if (!auth.isAuthenticated()) return
     
@@ -680,7 +707,7 @@ export const ws = {
     this.reconnectAttempts = 0
     
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const url = `${protocol}//${location.host}${BASE}/ws`
+    const url = `${protocol}//${location.host}${BASE}/ws${this.windowed ? '?view=window' : ''}`
     
     try {
       this.socket = new WebSocket(url)
@@ -688,6 +715,7 @@ export const ws = {
       this.socket.onopen = () => {
         console.log('WebSocket connected')
         this.reconnectAttempts = 0
+        this.setWindowed(this.windowed)
         sync.markWSOpen()
       }
       

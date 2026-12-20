@@ -1,10 +1,11 @@
+import {DashboardWindow} from './dashboard-window.js?v=1'
 import {dashboardBudget} from './path-loss.js?v=5'
 import {deviceRates,rateTable,lossText,lossSection,fmt} from './radio-display.js?v=7'
 import { pmpDetails } from './cambium.js?v=10'
 import { taranaMatches, taranaDetails, measurementList } from './tarana.js?v=13'
 import { interferenceLevel, interferenceThresholds } from './interference.js?v=6'
 import { store, getLinkRadio, getRadioBandKey, RADIO_BAND_LABELS, DASHBOARD_OPTIONS } from './store.js?v=31'
-import { api } from './api.js?v=29'
+import { api } from './api.js?v=30'
 import {
   dashboardName, compareDashboardNames, dashboardComparator, groupDashboardDevices, isDashboardRoot,
   getDisplayFirmware, getCapacity, signalColumns, signalQualityForColumn, stationLinkSource, preferredSignal
@@ -17,7 +18,7 @@ import {
   VIRTUAL_THRESHOLD,
   triggerUpdateCounts,
   scrollToDeviceById
-} from './virtual-integration.js?v=41'
+} from './virtual-integration.js?v=42'
 
 
 async function requestConfirmation(message, options = {}) {
@@ -532,6 +533,20 @@ function toggleDeviceRow(row, id) {
 
 // Only indent a station when its actual parent is present in this view.
 let dashboardRoots = null
+export const radioWindow = new DashboardWindow(
+  (rows, signal) => api.windowRows(rows,signal),
+  rows => {
+    for (const row of rows) {
+      refreshDeviceTableRow(row.id)
+      if (store.selectedDevice === row.id) renderDeviceDetail(document.getElementById('detailPanel'),row)
+    }
+  }
+)
+
+function trackRows(rows) {
+  if (api.windowed) radioWindow.viewport(rows)
+}
+
 let dashboardRows = []
 let dashboardOrderTimer = null
 
@@ -623,6 +638,7 @@ export function renderDevices(container) {
 
 // Regular (non-virtual) device rendering
 function renderDevicesRegular(container, sorted) {
+  trackRows(sorted)
   const cols = store.columns
   container.innerHTML = `
     <div class="devices-split-view">
@@ -705,6 +721,7 @@ function renderDevicesVirtual(container, sorted) {
       // Create new VirtualTable instance
       virtualTableInstance = new VirtualTable({
         container: vtContainer,
+        onWindow: trackRows,
         rowHeight: 40,
         renderRow: (d) => renderDeviceRowContent(d, store.columns),
         renderHeader: () => header,
@@ -831,6 +848,7 @@ function renderSignalHealth(device) {
 
 // Render canonical row cells for both table modes.
 function renderDeviceRowContent(device, cols) {
+  device = radioWindow.display(device)
   const nested = !isDashboardRoot(device) && dashboardRoots?.has(device.parent_id)
   const status = store.getStatus(device)
   
@@ -1484,6 +1502,15 @@ function renderTaranaPanel(panel, device) {
 
 export function renderDeviceDetail(panel, device) {
   if (!panel || !device) return
+  if (api.windowed && store.selectedDevice === device.id) {
+    radioWindow.select(device)
+    const detail = radioWindow.display(device)
+    if (detail === device) {
+      panel.innerHTML = '<div class="inventory-status" role="status">Loading radio…</div>'
+      return
+    }
+    device = detail
+  }
   if (device.platform === 'cambium') {
     const key = device.id + '/' + store.pmp.revision + '/' + store.columns.uncertainLoss
     if (panel._pmpKey === key && panel.querySelector('[data-pmp-details]')) return

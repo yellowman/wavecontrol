@@ -10,7 +10,7 @@ import { taranaMatches } from './tarana.js?v=13'
 // 4. Re-exports VirtualTable class
 //
 
-export { VirtualTable, placeRows } from './virtual-table.js?v=13'
+export { VirtualTable, placeRows } from './virtual-table.js?v=14'
 import { store } from './store.js?v=31'
 import { sortDashboardDevices } from './dashboard-sort.js?v=9'
 
@@ -27,7 +27,8 @@ export const VIRTUAL_THRESHOLD = 500
 
 export function shouldUseVirtualTable() {
   const count = store.browseDevices.length || 0
-  return count > VIRTUAL_THRESHOLD
+  // Keep row requests bounded even when a small fleet fits below the tree threshold.
+  return count > 40
 }
 
 // =============================================================================
