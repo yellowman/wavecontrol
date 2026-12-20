@@ -112,3 +112,31 @@ func TestBackoffRemainsCapped(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreachableRadioRetriesAndRecovers(t *testing.T) {
+	p := NewPoller(nil, nil, nil, Config{})
+	const ip = "192.0.2.2"
+	for i, delay := range []time.Duration{0, 0, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
+		if p.shouldSkip(ip) {
+			t.Fatalf("radio still skipped on attempt %d after retry became due", i+1)
+		}
+		p.recordFailure(ip, true)
+		if delay == 0 {
+			continue
+		}
+		cb := p.circuitState[ip]
+		if !p.shouldSkip(ip) || cb.nextRetry.Sub(cb.lastFail).Round(time.Second) != delay {
+			t.Fatalf("attempt %d: expected %s backoff", i+1, delay)
+		}
+		// Simulate a scan after the deadline without sleeping in the test.
+		cb.nextRetry = time.Now().Add(-time.Second)
+	}
+	if p.shouldSkip(ip) {
+		t.Fatal("stopped retrying at maximum backoff")
+	}
+	p.recordSuccess(ip)
+	p.recordFailure(ip, true)
+	if p.shouldSkip(ip) || p.getDeviceStatus(ip, true) != "unknown" {
+		t.Fatal("successful poll did not clear the previous failures")
+	}
+}
